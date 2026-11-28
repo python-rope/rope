@@ -899,6 +899,28 @@ class PatchedASTTest(unittest.TestCase):
             "If", ["if", " ", NameConstant, "", ":", "\n    ", "Pass", "\n", "If"]
         )
 
+    def test_if_node_elif_without_space(self):
+        source = dedent("""\
+            if(True):
+                pass
+            elif(False):
+                pass
+            else:
+                pass
+        """)
+        ast_frag = patchedast.get_patched_ast(source, True)
+        checker = _ResultChecker(self, ast_frag)
+        checker.check_region("If", 0, len(source) - 1)
+        checker.check_children(
+            "If", ["if", "(", NameConstant, ")", ":", "\n    ", "Pass", "\n", "If"]
+        )
+        elif_checker = _ResultChecker(self, ast_frag.body[0].orelse[0])
+        elif_checker.check_region("If", 19, len(source) - 1)
+        elif_checker.check_children(
+            "If",
+            ["elif", "(", NameConstant, ")", ":", "\n    ", "Pass", "\n", "else", "", ":", "\n    ", "Pass"],
+        )
+
     def test_if_node3(self):
         source = dedent("""\
             if True:
