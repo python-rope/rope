@@ -1,5 +1,6 @@
 # **Upcoming release**
 
+- #923 Report files skipped because of syntax errors when renaming or inlining. (@Rajat-malhotra0)
 - #859 Fix `find_definition`/Rename not resolving `async def` methods called via `self` (@gadievron)
 - #895 patchedast Starred and keyword now consumes their syntactically expected and ** (@lieryan)
 - #896 patchedast cleanup and refactoring (@lieryan)
