@@ -85,7 +85,7 @@ def _names_from_importfrom(
     # When we process imports, we want to include names in it's own package.
     if node.level == 0:
         return
-    if not node.module or package_name is node.module.split(".")[0]:
+    if not node.module or package_name == node.module.split(".")[0]:
         return
     for name in node.names:
         if isinstance(name, ast.alias):
