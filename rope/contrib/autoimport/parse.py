@@ -90,10 +90,8 @@ def _names_from_importfrom(
     for name in node.names:
         if isinstance(name, ast.alias):
             real_name = name.asname if name.asname else name.name
-        else:
-            real_name = name
-        if underlined or not real_name.startswith("_"):
-            yield PartialName(real_name, get_type_ast(node))
+            if underlined or not real_name.startswith("_"):
+                yield PartialName(real_name, get_type_ast(node))
 
 
 def get_type_object(imported_object) -> NameType:
