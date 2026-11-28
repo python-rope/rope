@@ -337,6 +337,7 @@ class _ResourceOperations:
             data = rope.base.fscommands.unicode_to_file_data(
                 contents,
                 newlines=resource.newlines,
+                preserve_utf8_bom=resource.has_utf8_bom,
             )
         else:
             data = contents
