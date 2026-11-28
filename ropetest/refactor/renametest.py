@@ -330,8 +330,14 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
         self.assertEqual(expected, refactored)
 
     def test_renaming_occurrence_in_t_string(self):
-        code = 'a = 20\na_string = f(t"{a}(", ")")\n'
-        expected = 'new_var = 20\na_string = f(t"{new_var}(", ")")\n'
+        code = dedent("""\
+            a = 20
+            a_string = f(t"{a}(", ")")
+        """)
+        expected = dedent("""\
+            new_var = 20
+            a_string = f(t"{new_var}(", ")")
+        """)
         refactored = self._local_rename(code, 0, "new_var")
         self.assertEqual(expected, refactored)
 

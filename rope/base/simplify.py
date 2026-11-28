@@ -27,8 +27,7 @@ def real_code(source):
         if source[start] == "#":
             replacement = " " * (end - start)
         elif any(
-            prefix in matchgroups.get("prefix", "").lower()
-            for prefix in ("f", "t")
+            prefix in matchgroups.get("prefix", "").lower() for prefix in ("f", "t")
         ):
             replacement = None
         else:
