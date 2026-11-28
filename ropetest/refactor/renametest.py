@@ -329,6 +329,7 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
         refactored = self._local_rename(code, 2, "new_var")
         self.assertEqual(expected, refactored)
 
+    @testutils.only_for_versions_higher("3.14")
     def test_renaming_occurrence_in_t_string(self):
         code = dedent("""\
             a = 20
