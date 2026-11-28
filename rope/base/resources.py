@@ -29,6 +29,7 @@ from and writing to the resource, moving the resource, etc.
 import os
 import re
 import warnings
+from codecs import BOM_UTF8
 from pathlib import Path
 
 from rope.base import change, exceptions, fscommands
@@ -125,12 +126,14 @@ class File(Resource):
 
     def __init__(self, project, name):
         self.newlines = None
+        self.has_utf8_bom = False
         super().__init__(project, name)
 
     def read(self):
         data = self.read_bytes()
         try:
             content, self.newlines = fscommands.file_data_to_unicode(data)
+            self.has_utf8_bom = isinstance(data, bytes) and data.startswith(BOM_UTF8)
             return content
         except UnicodeDecodeError as e:
             raise exceptions.ModuleDecodeError(self.path, e.reason)
