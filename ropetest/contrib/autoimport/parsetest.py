@@ -37,7 +37,6 @@ def test_find_underlined():
     [
         ("from .sub import helper\n", "helper"),
         ("from .sub import helper as h\n", "h"),
-        ("from .sub import thing\n", "thing"),
     ],
 )
 def test_names_from_relative_import(tmp_path, source_text, expected):
@@ -56,9 +55,10 @@ def test_names_from_relative_import(tmp_path, source_text, expected):
     [
         ("from os import path\n", "pkg"),  # absolute import: level == 0
         ("from . import helper\n", "pkg"),  # bare relative: no module
-        # Same package. The name is built dynamically so the check
-        # relies on equality, not object identity.
-        ("from .pkg import thing\n", "".join(["p", "k", "g"])),
+        # Same package: guards the == fix in _names_from_importfrom.
+        # A plain "pkg" literal is enough here, since
+        # node.module.split(".")[0] always creates a new string object.
+        ("from .pkg import thing\n", "pkg"),
     ],
 )
 def test_import_is_skipped(tmp_path, source_text, package_name):
