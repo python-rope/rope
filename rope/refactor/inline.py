@@ -469,8 +469,10 @@ class _DefinitionGenerator:
             to_be_inlined = [prefix + item for item in to_be_inlined]
             for item in all_names:
                 pyname = guest[item]
+                # Keyword argument names in calls refer to parameters
+                # of the callee, not to the variables being renamed.
                 occurrence_finder = occurrences.create_finder(
-                    self.project, item, pyname
+                    self.project, item, pyname, keywords=False
                 )
                 source = rename.rename_in_module(
                     occurrence_finder, prefix + item, pymodule=guest
