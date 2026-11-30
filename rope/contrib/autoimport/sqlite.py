@@ -15,9 +15,10 @@ from datetime import datetime
 from hashlib import sha256
 from itertools import chain
 from pathlib import Path
-from threading import local
+from threading import Lock, Thread, current_thread, local
 from typing import (
     TYPE_CHECKING,
+    Dict,
     Generator,
     Iterable,
     Iterator,
@@ -142,6 +143,9 @@ class AutoImport:
                 "`AutoImport(memory=True)` explicitly.",
                 DeprecationWarning,
             )
+        self._closed = False
+        self._connections: Dict[Thread, sqlite3.Connection] = {}
+        self._connections_lock = Lock()
         self.thread_local = local()
         self.connection = self.create_database_connection(
             project=project,
@@ -186,10 +190,23 @@ class AutoImport:
             else:
                 project_hash = calculate_project_hash(project.ropefolder.real_path)
             return sqlite3.connect(
-                f"file:rope-{project_hash}:?mode=memory&cache=shared", uri=True
+                f"file:rope-{project_hash}:?mode=memory&cache=shared",
+                uri=True,
+                # Allow closing from another thread after the owner has exited.
+                check_same_thread=False,
             )
         else:
-            return sqlite3.connect(project.ropefolder.pathlib / "autoimport.db")
+            return sqlite3.connect(
+                project.ropefolder.pathlib / "autoimport.db", check_same_thread=False
+            )
+
+    @staticmethod
+    def _close_connections(connections: Iterable[sqlite3.Connection]) -> None:
+        """Commit and close all connections, even if some of them fail."""
+        with contextlib.ExitStack() as stack:
+            for conn in connections:
+                stack.callback(conn.close)
+                stack.callback(conn.commit)
 
     @property
     def connection(self) -> sqlite3.Connection:
@@ -198,16 +215,30 @@ class AutoImport:
 
         This makes sure AutoImport can be shared across threads.
         """
+        if self._closed:
+            raise exceptions.RopeError("AutoImport instance has been closed")
         if not hasattr(self.thread_local, "connection"):
-            self.thread_local.connection = self.create_database_connection(
+            conn = self.create_database_connection(
                 project=self.project,
                 memory=self.memory,
             )
+            try:
+                self.connection = conn
+            except BaseException:
+                conn.close()
+                raise
         return self.thread_local.connection
 
     @connection.setter
     def connection(self, value: sqlite3.Connection):
-        self.thread_local.connection = value
+        """Replace this thread's connection; the caller must close the old one."""
+        with self._connections_lock:
+            if self._closed:
+                raise exceptions.RopeError("AutoImport instance has been closed")
+            finished = [t for t in self._connections if not t.is_alive()]
+            self._close_connections([self._connections.pop(t) for t in finished])
+            self._connections[current_thread()] = value
+            self.thread_local.connection = value
 
     def _setup_db(self):
         models.Metadata.create_table(self.connection)
@@ -457,10 +488,39 @@ class AutoImport:
         self._del_if_exist(module)
         self.generate_modules_cache([module])
 
+    def close_thread_connection(self):
+        """Close the SQLite connection owned by the current thread."""
+        conn = vars(self.thread_local).pop("connection", None)
+        if conn is not None:
+            with self._connections_lock:
+                if self._connections.get(current_thread()) is conn:
+                    del self._connections[current_thread()]
+            self._close_connections([conn])
+
     def close(self):
-        """Close the autoimport database."""
-        self.connection.commit()
-        self.connection.close()
+        """Close the autoimport database, including worker threads' connections.
+
+        Raises ``RopeError`` if another live thread still owns a connection.
+        """
+        with self._connections_lock:
+            if self._closed:
+                return
+            if any(
+                t is not current_thread() and t.is_alive() for t in self._connections
+            ):
+                raise exceptions.RopeError(
+                    "Cannot close AutoImport while other threads own connections"
+                )
+            self._closed = True
+            connections = list(self._connections.values())
+            self._connections.clear()
+        self._close_connections(connections)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        self.close()
 
     def get_name_locations(self, name):
         """Return a list of ``(resource, lineno)`` tuples."""

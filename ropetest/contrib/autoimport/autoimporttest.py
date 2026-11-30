@@ -2,10 +2,12 @@ import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from textwrap import dedent
+from threading import Event
 from unittest.mock import ANY, patch
 
 import pytest
 
+from rope.base import exceptions
 from rope.base.project import Project
 from rope.base.resources import File, Folder
 from rope.contrib.autoimport import models
@@ -46,16 +48,16 @@ def test_autoimport_connection_parameter_with_in_memory(
     project: Project,
     autoimport: AutoImport,
 ):
-    connection = AutoImport.create_database_connection(memory=True)
-    assert is_in_memory_database(connection)
+    with closing(AutoImport.create_database_connection(memory=True)) as connection:
+        assert is_in_memory_database(connection)
 
 
 def test_autoimport_connection_parameter_with_project(
     project: Project,
     autoimport: AutoImport,
 ):
-    connection = AutoImport.create_database_connection(project=project)
-    assert not is_in_memory_database(connection)
+    with closing(AutoImport.create_database_connection(project=project)) as connection:
+        assert not is_in_memory_database(connection)
 
 
 def test_autoimport_create_database_connection_conflicting_parameter(
@@ -115,12 +117,70 @@ def test_multithreading(
     mod1.write(dedent("""\
         foo
     """))
-    autoimport = AutoImport(project, memory=False)
-    autoimport.generate_cache([mod1_init])
+    with AutoImport(project, memory=False) as autoimport:
+        autoimport.generate_cache([mod1_init])
+        with ThreadPoolExecutor(1) as tp:
+            results = tp.submit(autoimport.search, "foo", True).result()
+        assert [("from pkg1 import foo", "foo")] == results
 
-    tp = ThreadPoolExecutor(1)
-    results = tp.submit(autoimport.search, "foo", True).result()
-    assert [("from pkg1 import foo", "foo")] == results
+
+def assert_closed(conn: sqlite3.Connection):
+    with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
+        conn.execute("SELECT 1")
+
+
+@pytest.mark.parametrize("memory", [True, False])
+def test_close_closes_worker_connections(project: Project, memory: bool):
+    with AutoImport(project, memory=memory) as ai:
+        workers = []
+        for _ in range(3):
+            with ThreadPoolExecutor(1) as tp:
+                workers.append(tp.submit(lambda: ai.connection).result())
+        # Connections of finished threads are reaped on registration.
+        assert len(ai._connections) == 2
+        for conn in workers[:-1]:
+            assert_closed(conn)
+        main = ai.connection
+    for conn in [main, *workers]:
+        assert_closed(conn)
+    with pytest.raises(exceptions.RopeError, match="has been closed"):
+        ai.connection
+    ai.close()  # idempotent
+
+
+def test_close_refuses_while_worker_owns_connection(project: Project):
+    started, release, finish = Event(), Event(), Event()
+    with AutoImport(project, memory=True) as ai:
+
+        def worker():
+            ai.connection.execute("SELECT 1")
+            started.set()
+            assert release.wait(timeout=5)
+            ai.close_thread_connection()
+            finish.set()
+
+        with ThreadPoolExecutor(1) as tp:
+            future = tp.submit(worker)
+            assert started.wait(timeout=5)
+            with pytest.raises(exceptions.RopeError, match="other threads"):
+                ai.close()
+            assert not ai._closed
+            release.set()
+            assert finish.wait(timeout=5)
+            # The worker has released its connection, so closing succeeds.
+            ai.close()
+            assert ai._closed and not ai._connections
+            future.result(timeout=5)
+
+
+def test_connection_setter_replaces_existing(project: Project):
+    with AutoImport(project, memory=True) as ai:
+        with closing(ai.connection) as old_conn:
+            conn = AutoImport.create_database_connection(memory=True)
+            ai.connection = conn
+            assert ai.connection is conn
+            assert old_conn not in ai._connections.values()
+    assert_closed(conn)
 
 
 def test_connection(project: Project, project2: Project):
