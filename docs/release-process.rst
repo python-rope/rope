@@ -16,6 +16,8 @@ Release
 4. Run ``make release``: it folds the fragments from ``changelog.d/``
    into ``CHANGELOG.md`` (``git rm``-ing the fragments) and builds the
    documentation; ``make changelog-preview`` shows the result in advance
+   (without ``make``: ``python bin/news.py collect`` and
+   ``python bin/news.py preview``)
 5. Review ``CHANGELOG.md``, then ``git commit -a && git push``
 6. Tag the release with the tag annotation containing the release information,
    ``python bin/tag-release.py``
