@@ -1,8 +1,3 @@
-# **Upcoming release**
-
-- #223 Add regression tests for restructuring and patchedast with `elif(` written without a space (@mcepl)
-
-
 # Release 1.16.0
 
 - #859 Fix `find_definition`/Rename not resolving `async def` methods called via `self` (@gadievron)
