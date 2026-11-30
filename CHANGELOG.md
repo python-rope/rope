@@ -1,5 +1,11 @@
 # **Upcoming release**
 
+- #223 Add regression tests for restructuring and patchedast with `elif(` written without a space (@mcepl)
+- #924, #930 Refuse new names already in use in extract method/variable, introduce parameter and method object (@aliassar)
+
+
+# Release 1.16.0
+
 - #859 Fix `find_definition`/Rename not resolving `async def` methods called via `self` (@gadievron)
 - #895 patchedast Starred and keyword now consumes their syntactically expected and ** (@lieryan)
 - #896 patchedast cleanup and refactoring (@lieryan)
@@ -12,7 +18,8 @@
 - #937 Preserve non-ASCII argument expressions and default values when changing function signatures (@Jinyong-Li)
 - #826, #940 Keep star imports in other modules when inlining a function or method (@chinghar)
 - #948, #949 Don't treat string prefixes such as the `f` in `f"..."` as occurrences when renaming a variable named `f`, `b`, `u`, `rf`, etc. (@aliassar)
-- #924, #930 Refuse new names already in use in extract method/variable, introduce parameter and method object (@aliassar)
+- #913, #915 Fix simplify.real_code blanks t-strings, so renames inside them edit the wrong offset (@sean0407)
+- #906 Find textual occurrence offsets through the tokenizer (@marlon-costa-dc)
 
 # Release 1.15.1
 
