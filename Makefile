@@ -4,15 +4,18 @@
 # (one file per PR, see changelog.d/README.md) and are only merged
 # into CHANGELOG.md at release time, so that pull requests do not
 # keep conflicting on the top of CHANGELOG.md. The real work is done
-# by bin/news; this Makefile is kept portable (GNU make, BSD make).
+# by bin/news.py, which contributors can also run directly
+# (`python bin/news.py 1234`, works on Windows); this Makefile is
+# only a convenience and is kept portable (GNU make, BSD make).
 
-NEWS = ./bin/news
+PYTHON ?= python3
+NEWS = $(PYTHON) bin/news.py
 
 .PHONY: help news changelog-preview changelog docs release
 
 help:
 	@echo "make news N=<issue/PR>     write a changelog fragment in \$$EDITOR"
-	@echo "                           (or bin/news <issue/PR>)"
+	@echo "                           (or python bin/news.py <issue/PR>)"
 	@echo "make changelog-preview     show the pending changelog entries"
 	@echo "make changelog             fold fragments into CHANGELOG.md"
 	@echo "make docs                  build the HTML documentation"

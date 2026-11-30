@@ -114,9 +114,10 @@ Follow the instructions on GitHub_ on how to setup Git and fork the
 
 Please do not edit ``CHANGELOG.md`` directly. Instead, add a small
 changelog fragment named after the issue or pull request number to the
-``changelog.d/`` directory. Running ``bin/news 1234`` (or
-``make news N=1234``) opens your ``$EDITOR`` with a template and
-creates ``changelog.d/1234.md``, e.g.::
+``changelog.d/`` directory, e.g. ``changelog.d/1234.md``. You can
+create it with any text editor, or run ``python bin/news.py 1234``,
+which opens your editor with a template. The fragment is a Markdown
+list item::
 
     - #1234 Fix renaming of keyword arguments when inlining a method
       whose body conflicts with names in the host scope. (@yourname)
