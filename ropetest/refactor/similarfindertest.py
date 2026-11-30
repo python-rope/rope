@@ -365,3 +365,39 @@ class TemplateTest(unittest.TestCase):
     def test_substituting_multiple_names(self):
         template = similarfinder.CodeTemplate("${a}, ${b}\n")
         self.assertEqual("1, 2\n", template.substitute({"a": "1", "b": "2"}))
+
+    def test_finding_names_in_fstrings(self):
+        template = similarfinder.CodeTemplate('f"${a}" + F"${b}"\n')
+        self.assertEqual({"a", "b"}, set(template.get_names()))
+
+    def test_finding_names_in_fstrings_with_hash(self):
+        template = similarfinder.CodeTemplate(
+            "f'#${a}' + rf\"#${b}\" + fR'''#\n${c}'''\n"
+        )
+        self.assertEqual({"a", "b", "c"}, set(template.get_names()))
+        self.assertEqual(
+            "f'#1' + rf\"#2\" + fR'''#\n3'''\n",
+            template.substitute({"a": "1", "b": "2", "c": "3"}),
+        )
+
+    def test_ignoring_comments_after_fstrings(self):
+        template = similarfinder.CodeTemplate('f"#${a}"  # ${b}\n')
+        self.assertEqual({"a"}, set(template.get_names()))
+
+    def test_ignoring_matches_in_prefixed_strings(self):
+        template = similarfinder.CodeTemplate("b'#${a}' + r'${b}' + elif'#${c}'\n")
+        self.assertEqual({}.keys(), template.get_names())
+
+    def test_finding_names_after_fstrings_with_nested_quotes(self):
+        template = similarfinder.CodeTemplate('f"{d["#"]}${a}" + ${b}  # ${c}\n')
+        self.assertEqual({"a", "b"}, set(template.get_names()))
+
+    def test_finding_names_after_fstrings_with_format_specs(self):
+        template = similarfinder.CodeTemplate(
+            "f\"{x:'^{w}}#${a}\" + ${b}  # ${c}\n"
+        )
+        self.assertEqual({"a", "b"}, set(template.get_names()))
+
+    def test_finding_names_after_nested_fstrings(self):
+        template = similarfinder.CodeTemplate("f\"{f'#{y}'}${a}\" + ${b}  # ${c}\n")
+        self.assertEqual({"a", "b"}, set(template.get_names()))

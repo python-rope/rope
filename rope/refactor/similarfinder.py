@@ -269,7 +269,11 @@ class StatementMatch(Match):
 
 
 class CodeTemplate:
-    _dollar_name_pattern = r"(?P<name>\$\{[^\s\$\}]*\})"
+    _name_pattern = re.compile(r"\$\{[^\s\$\}]*\}")
+    _fstring_start_pattern = (
+        r"""\b(?P<fstring>[rR][fF]|[fF][rR]?)(?P<quote>'''|"{3}|'|")"""
+    )
+    _match_pattern = None
 
     def __init__(self, template):
         self.template = template
@@ -282,45 +286,43 @@ class CodeTemplate:
                 (
                     codeanalyze.get_comment_pattern(),
                     codeanalyze.get_string_pattern(),
-                    f"(?P<fstring>{codeanalyze.get_formatted_string_pattern()})",
-                    cls._dollar_name_pattern,
+                    cls._fstring_start_pattern,
+                    r"(?P<name>%s)" % cls._name_pattern.pattern,
                 )
             )
             cls._match_pattern = re.compile(pattern)
         return cls._match_pattern
 
     def _find_names(self):
+        """Collect ``${name}`` placeholders outside comments and strings
+
+        Placeholders inside f-strings are collected too, as they stand
+        for the expressions in their replacement fields.  F-strings
+        cannot be matched by a regular expression (since Python 3.12
+        they may contain nested strings using the same quotes), so
+        their extent is found by `_find_string_end()`; otherwise a
+        ``#`` in them, as in ``f"#{h}"``, would be taken for the start
+        of a comment hiding the rest of the line.
+        """
         self.names = {}
-        for match in CodeTemplate._get_pattern().finditer(self.template):
-            if "name" in match.groupdict() and match.group("name") is not None:
-                start, end = match.span("name")
-                name = self.template[start + 2 : end - 1]
-                if name not in self.names:
-                    self.names[name] = []
-                self.names[name].append((start, end))
+        pattern = self._get_pattern()
+        pos = 0
+        while (match := pattern.search(self.template, pos)) is not None:
+            pos = match.end()
+            if match.group("name") is not None:
+                self._add_name(*match.span("name"))
+            elif match.group("fstring") is not None:
+                pos = _find_string_end(
+                    self.template, pos, match.group("quote"), formatted=True
+                )
+                for name_match in self._name_pattern.finditer(
+                    self.template, match.start(), pos
+                ):
+                    self._add_name(*name_match.span())
 
-            elif "fstring" in match.groupdict() and match.group("fstring") is not None:
-                self._fstring_case(match)
-
-    def _fstring_case(self, fstring_match: re.Match):
-        """Needed because CodeTemplate._match_pattern short circuits
-        as soon as it sees a '#', even if that '#' is inside a f-string
-        that has a ${variable}."""
-
-        string_start, string_end = fstring_match.span("fstring")
-
-        for match in re.finditer(self._dollar_name_pattern, self.template):
-            if match.start("name") < string_start:
-                continue
-
-            if match.end("name") > string_end:
-                break
-
-            start, end = match.span("name")
-            name = self.template[start + 2 : end - 1]
-            if name not in self.names:
-                self.names[name] = []
-            self.names[name].append((start, end))
+    def _add_name(self, start, end):
+        name = self.template[start + 2 : end - 1]
+        self.names.setdefault(name, []).append((start, end))
 
     def get_names(self):
         return self.names.keys()
@@ -335,7 +337,96 @@ class CodeTemplate:
             return self.template
         return result
 
-    _match_pattern = None
+
+_string_prefix_chars = frozenset("bBfFrRtTuU")
+
+
+def _find_string_end(text, pos, quote, formatted):
+    """Return the offset just after the string whose body starts at `pos`
+
+    `quote` is the opening quote and `formatted` tells whether the
+    string has replacement fields.  The end of `text` (or of the line
+    for single-quoted strings) is returned for unterminated strings.
+    """
+    while pos < len(text):
+        char = text[pos]
+        if char == "\\":
+            pos += 2
+        elif text.startswith(quote, pos):
+            return pos + len(quote)
+        elif char == "\n" and len(quote) == 1:
+            return pos
+        elif formatted and text.startswith(("{{", "}}"), pos):
+            pos += 2
+        elif formatted and char == "{":
+            pos = _find_field_end(text, pos + 1, quote)
+        else:
+            pos += 1
+    return len(text)
+
+
+def _find_field_end(text, pos, quote):
+    """Return the offset after the f-string replacement field at `pos`
+
+    `pos` points just after the opening brace; `quote` is the quote
+    of the enclosing f-string.
+    """
+    depth = 0
+    while pos < len(text):
+        char = text[pos]
+        if char in "\"'":
+            start = pos
+            while start > 0 and text[start - 1] in _string_prefix_chars:
+                start -= 1
+            prefix = text[start:pos].lower()
+            nested_quote = char * 3 if text.startswith(char * 3, pos) else char
+            pos = _find_string_end(
+                text,
+                pos + len(nested_quote),
+                nested_quote,
+                formatted="f" in prefix or "t" in prefix,
+            )
+        elif char == "#":
+            newline = text.find("\n", pos)
+            pos = len(text) if newline == -1 else newline
+        elif char in "([{":
+            depth += 1
+            pos += 1
+        elif char in ")]":
+            depth -= 1
+            pos += 1
+        elif char == "}":
+            if depth == 0:
+                return pos + 1
+            depth -= 1
+            pos += 1
+        elif char == ":" and depth == 0:
+            return _find_format_spec_end(text, pos + 1, quote)
+        else:
+            pos += 1
+    return len(text)
+
+
+def _find_format_spec_end(text, pos, quote):
+    """Return the offset after the replacement field whose format
+    specification starts at `pos`
+
+    Quotes are literal characters in format specifications, but the
+    quote of the enclosing f-string still terminates it.
+    """
+    while pos < len(text):
+        char = text[pos]
+        if char == "\\":
+            pos += 2
+        elif text.startswith(quote, pos) or (char == "\n" and len(quote) == 1):
+            return pos
+        elif char == "{":
+            pos = _find_field_end(text, pos + 1, quote)
+        elif char == "}":
+            return pos + 1
+        else:
+            pos += 1
+    return len(text)
 
 
 class _RopeVariable:
