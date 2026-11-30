@@ -1,5 +1,6 @@
 # **Upcoming release**
 
+- #912 Patch class header keyword arguments so expression matching can find their source regions (@itisrmk)
 - #859 Fix `find_definition`/Rename not resolving `async def` methods called via `self` (@gadievron)
 - #895 patchedast Starred and keyword now consumes their syntactically expected and ** (@lieryan)
 - #896 patchedast cleanup and refactoring (@lieryan)
