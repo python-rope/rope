@@ -11,10 +11,12 @@ Release
 -------
 
 1. Ensure tickets assigned to Milestones are up to date
-2. Update ``CHANGELOG.md``
-3. Close milestone
-4. Increment version number in ``pyproject.toml``
-5. `git commit && git push`
+2. Close milestone
+3. Increment version number in ``pyproject.toml``
+4. Run ``make release``: it folds the fragments from ``changelog.d/``
+   into ``CHANGELOG.md`` (``git rm``-ing the fragments) and builds the
+   documentation; ``make changelog-preview`` shows the result in advance
+5. Review ``CHANGELOG.md``, then ``git commit -a && git push``
 6. Tag the release with the tag annotation containing the release information,
    ``python bin/tag-release.py``
 7. Create Github Release

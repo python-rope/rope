@@ -112,6 +112,21 @@ Follow the instructions on GitHub_ on how to setup Git and fork the
 `python-rope/rope`_ repository. Once your changes are ready, send a
 `pull request`_ for review.
 
+Please do not edit ``CHANGELOG.md`` directly. Instead, add a small
+changelog fragment named after the issue or pull request number to the
+``changelog.d/`` directory. Running ``bin/news 1234`` (or
+``make news N=1234``) opens your ``$EDITOR`` with a template and
+creates ``changelog.d/1234.md``, e.g.::
+
+    - #1234 Fix renaming of keyword arguments when inlining a method
+      whose body conflicts with names in the host scope. (@yourname)
+
+Longer entries explaining what changed and why are welcome.
+
+The fragments are collected into ``CHANGELOG.md`` at release time, which
+avoids merge conflicts between pull requests. See
+``changelog.d/README.md`` for details.
+
 
 Programming Style
 -----------------
