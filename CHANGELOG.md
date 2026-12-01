@@ -15,6 +15,7 @@ instead, see changelog.d/README.md.
 - #119, #928 Fix IndexError in rename and find occurrences when a `from` import is the last thing in a module without a trailing newline (@mcepl)
 - #921 Patch the else suite of try statements that also have a finally (@marlon-costa-dc)
 - #937 Preserve non-ASCII argument expressions and default values when changing function signatures (@Jinyong-Li)
+- #912 Include function return annotations when matching expressions by source region (@itisrmk)
 - #826, #940 Keep star imports in other modules when inlining a function or method (@chinghar)
 - #948, #949 Don't treat string prefixes such as the `f` in `f"..."` as occurrences when renaming a variable named `f`, `b`, `u`, `rf`, etc. (@aliassar)
 - #913, #915 Fix simplify.real_code blanks t-strings, so renames inside them edit the wrong offset (@sean0407)
