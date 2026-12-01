@@ -10,19 +10,16 @@ Pre-Release
 Release
 -------
 
-1. Ensure tickets assigned to Milestones are up to date
-2. Close milestone
-3. Increment version number in ``pyproject.toml``
-4. Run ``make release``: it folds the fragments from ``changelog.d/``
-   into ``CHANGELOG.md`` (``git rm``-ing the fragments) and builds the
-   documentation; ``make changelog-preview`` shows the result in advance
-   (without ``make``: ``python bin/news.py collect`` and
-   ``python bin/news.py preview``)
-5. Review ``CHANGELOG.md``, then ``git commit -a && git push``
-6. Tag the release with the tag annotation containing the release information,
+1. Increment version number in ``pyproject.toml`` and collect the
+   changelog entries: ``python bin/changelog.py collect``
+2. Ensure tickets assigned to Milestones are up to date and match
+   ``CHANGELOG.md``
+3. Close milestone
+4. ``git commit -a && git push``
+5. Tag the release with the tag annotation containing the release information,
    ``python bin/tag-release.py``
-7. Create Github Release
-8. Publish release announcements to GitHub Discussions
+6. Create Github Release
+7. Publish release announcements to GitHub Discussions
 
 
 Release Schedule

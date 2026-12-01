@@ -1,15 +1,7 @@
 #!/usr/bin/env python3
-"""Manage changelog fragments in changelog.d/ (see changelog.d/README.md).
+"""Manage changelog entries in changelog.d/ (see changelog.d/README.md)."""
 
-  python bin/news.py [add] <issue/PR> [text]  create changelog.d/<issue/PR>.md,
-                                              in an editor unless text given
-  python bin/news.py preview                  show the pending release section
-  python bin/news.py collect                  fold the fragments into CHANGELOG.md
-
-Only the standard library is used, so this works anywhere rope's
-test suite does, including Windows.
-"""
-
+import argparse
 import os
 import re
 import shlex
@@ -20,26 +12,18 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-NEWS_DIR = ROOT / "changelog.d"
+ENTRIES_DIR = ROOT / "changelog.d"
+TEMPLATE = ENTRIES_DIR / "TEMPLATE.md"
 CHANGELOG = ROOT / "CHANGELOG.md"
 PYPROJECT = ROOT / "pyproject.toml"
 
-# The first line ends with a space, so that the cursor lands after it.
-TEMPLATE = "- #{n} \n" + """
-# Describe your change for the changelog of the next release.
-#
-# The entry is a Markdown list item starting with the issue/PR
-# number; wrap long lines and indent continuation lines by two
-# spaces. Do not hesitate to write more than a one-liner: say
-# what changed, why, and what users of rope may notice.
-# Credit yourself at the end, e.g. (@your-github-handle).
-#
-# Lines starting with '# ' are removed. Leaving the entry empty
-# aborts.
-"""
+# Entries live in changelog.d/<N>.md (or <N>-<suffix>.md), one or
+# more per pull request, and are only folded into CHANGELOG.md at
+# release time, so that pull requests do not all conflict on the
+# top of CHANGELOG.md.
 
 
-class NewsError(Exception):
+class ChangelogError(Exception):
     pass
 
 
@@ -48,9 +32,7 @@ def read_text(path):
 
 
 def write_text(path, text):
-    # Keep LF line endings on Windows too.
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(text)
+    path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def version():
@@ -58,34 +40,34 @@ def version():
         r"""^version\s*=\s*['"]([^'"]+)['"]""", read_text(PYPROJECT), re.M
     )
     if match is None:
-        raise NewsError(f"Cannot find version in {PYPROJECT.name}")
+        raise ChangelogError(f"Cannot find version in {PYPROJECT.name}")
     return match.group(1)
 
 
-def fragment_key(path):
+def entry_key(path):
     """Sort by number, then 1234.md, 1234-2.md, …, 1234-10.md"""
     number = re.match(r"\d+", path.stem).group()
     suffix = path.stem[len(number) :]
     return int(number), len(suffix), suffix
 
 
-def fragments():
-    """Return the fragment files, sorted by issue/PR number"""
+def entry_files():
+    """Return the entry files, sorted by issue/PR number"""
     return sorted(
         (
             path
-            for path in NEWS_DIR.glob("*.md")
+            for path in ENTRIES_DIR.glob("*.md")
             if path.name[0].isdigit() and path.is_file()
         ),
-        key=fragment_key,
+        key=entry_key,
     )
 
 
-def fragment_path(n):
-    path = NEWS_DIR / f"{n}.md"
+def entry_path(n):
+    path = ENTRIES_DIR / f"{n}.md"
     suffix = 2
     while path.exists():
-        path = NEWS_DIR / f"{n}-{suffix}.md"
+        path = ENTRIES_DIR / f"{n}-{suffix}.md"
         suffix += 1
     return path
 
@@ -117,47 +99,49 @@ def editor_command():
 
 
 def clean_entry(text):
-    """Drop comment lines and surrounding blank lines"""
-    lines = [
-        line.rstrip() for line in text.splitlines() if not re.match(r"#( |$)", line)
-    ]
+    """Drop HTML comments, trailing whitespace and blank lines around"""
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    lines = [line.rstrip() for line in text.splitlines()]
     return "\n".join(lines).strip("\n")
 
 
 def cmd_add(n, text=None):
     if not re.fullmatch(r"\d+", n):
-        raise NewsError(f"Not an issue/PR number: {n!r}")
+        raise ChangelogError(f"Not an issue/PR number: {n!r}")
 
     if text:
         entry = f"- #{n} {text}"
     else:
+        template = read_text(TEMPLATE).replace("NNNN", n)
         # Edit in a private directory, so that an aborted edit
         # leaves nothing behind and the editor still sees a *.md
         # file name.
-        with tempfile.TemporaryDirectory(prefix="news.") as tmpdir:
+        with tempfile.TemporaryDirectory(prefix="changelog.") as tmpdir:
             tmp = Path(tmpdir) / f"{n}.md"
-            write_text(tmp, TEMPLATE.format(n=n))
+            write_text(tmp, template)
             try:
                 subprocess.run([*editor_command(), str(tmp)], check=True)
             except (OSError, subprocess.CalledProcessError) as err:
-                raise NewsError(f"Running the editor failed: {err}") from err
+                raise ChangelogError(f"Running the editor failed: {err}") from err
             entry = read_text(tmp)
+        if clean_entry(entry) == clean_entry(template):
+            raise ChangelogError("Entry left unchanged, nothing written.")
     entry = clean_entry(entry)
 
     if not re.sub(rf"^- #{n}", "", entry).strip():
-        raise NewsError("Empty entry, nothing written.")
+        raise ChangelogError("Empty entry, nothing written.")
 
-    path = fragment_path(n)
+    path = entry_path(n)
     write_text(path, entry + "\n")
     print(f"Created {path.relative_to(ROOT).as_posix()}:")
     print(entry)
 
 
 def release_section():
-    files = fragments()
+    files = entry_files()
     if not files:
-        raise NewsError(f"No fragments in {NEWS_DIR.name}/")
-    entries = "".join(read_text(path).rstrip("\n") + "\n" for path in files)
+        raise ChangelogError(f"No entries in {ENTRIES_DIR.name}/")
+    entries = "".join(clean_entry(read_text(path)) + "\n" for path in files)
     return f"# Release {version()}\n\n{entries}", files
 
 
@@ -171,17 +155,20 @@ def cmd_collect():
     heading = section.splitlines()[0]
     changelog = read_text(CHANGELOG)
     if heading in changelog.splitlines():
-        raise NewsError(
+        raise ChangelogError(
             f"{CHANGELOG.name} already has {heading!r}; "
             f"bump version in {PYPROJECT.name} first"
         )
 
-    write_text(CHANGELOG, f"{section}\n{changelog}")
+    # Keep whatever precedes the first release (the header).
+    match = re.search(r"^# Release ", changelog, re.M)
+    pos = match.start() if match else len(changelog)
+    write_text(CHANGELOG, f"{changelog[:pos]}{section}\n{changelog[pos:]}")
     for path in files:
         path.unlink()
     try:
         subprocess.run(
-            ["git", "add", "-A", NEWS_DIR.name, CHANGELOG.name],
+            ["git", "add", "-A", ENTRIES_DIR.name, CHANGELOG.name],
             cwd=ROOT,
             check=True,
         )
@@ -190,27 +177,34 @@ def cmd_collect():
     print(f"{CHANGELOG.name} updated for {version()}; review and commit.")
 
 
-def usage():
-    print(__doc__.split("\n\n")[1], file=sys.stderr)
-    return 2
+def parse_args(argv):
+    parser = argparse.ArgumentParser(prog="changelog.py", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    add = commands.add_parser(
+        "add",
+        help="add changelog.d/N.md (the default command)",
+        description="Add changelog.d/N.md, in an editor unless TEXT is given.",
+    )
+    add.add_argument("n", metavar="N", help="issue or pull request number")
+    add.add_argument("text", metavar="TEXT", nargs="?", help="the entry text")
+    commands.add_parser("preview", help="show the next release section")
+    commands.add_parser("collect", help="fold the entries into CHANGELOG.md")
+    # `changelog.py 1234 ...` is short for `changelog.py add 1234 ...`
+    if argv and argv[0].isdigit():
+        argv = ["add", *argv]
+    return parser.parse_args(argv)
 
 
 def main(argv):
-    if not argv:
-        return usage()
-    command, *args = argv
+    args = parse_args(argv)
     try:
-        if command == "add" and 1 <= len(args) <= 2:
-            cmd_add(*args)
-        elif command[0].isdigit() and len(args) <= 1:
-            cmd_add(command, *args)
-        elif command == "preview" and not args:
+        if args.command == "add":
+            cmd_add(args.n, args.text)
+        elif args.command == "preview":
             cmd_preview()
-        elif command == "collect" and not args:
-            cmd_collect()
         else:
-            return usage()
-    except NewsError as err:
+            cmd_collect()
+    except ChangelogError as err:
         print(err, file=sys.stderr)
         return 1
     return 0
