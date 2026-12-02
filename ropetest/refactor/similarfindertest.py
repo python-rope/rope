@@ -192,6 +192,18 @@ class SimilarFinderTest(unittest.TestCase):
         finder = self._create_finder(source)
         self.assertEqual(0, len(list(finder.get_matches("f(1)"))))
 
+    def test_matching_return_annotations(self):
+        for definition in ("def", "async def"):
+            for annotation in ("pkg.Result", 'Container[Name("(")]'):
+                with self.subTest(definition=definition, annotation=annotation):
+                    source = f"{definition} f() -> {annotation}:\n    pass\n"
+                    start = source.index(annotation)
+                    finder = self._create_finder(source)
+                    self.assertEqual(
+                        [(start, start + len(annotation))],
+                        list(finder.get_match_regions(annotation)),
+                    )
+
     def test_matching_nested_try_finally(self):
         source = dedent("""\
             if 1:

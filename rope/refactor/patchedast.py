@@ -454,6 +454,8 @@ class _PatchingASTWalker:
         children.append(node.name)
         self._add_type_params(node, children)
         children.extend(["(", node.args, ")"])
+        if node.returns is not None:
+            children.extend(["->", node.returns])
         children.append(":")
         children.extend(node.body)
         self._handle(node, children)
