@@ -401,3 +401,30 @@ class TemplateTest(unittest.TestCase):
     def test_finding_names_after_nested_fstrings(self):
         template = similarfinder.CodeTemplate("f\"{f'#{y}'}${a}\" + ${b}  # ${c}\n")
         self.assertEqual({"a", "b"}, set(template.get_names()))
+
+    def test_finding_names_after_fstrings_with_escaped_quotes(self):
+        template = similarfinder.CodeTemplate(
+            'f"\\"#${a}" + f"{x:\\"^5}#${b}" + ${c}  # ${d}\n'
+        )
+        self.assertEqual({"a", "b", "c"}, set(template.get_names()))
+
+    def test_finding_names_after_fstrings_with_escaped_braces(self):
+        template = similarfinder.CodeTemplate('f"{{#}}${a}" + ${b}  # ${c}\n')
+        self.assertEqual({"a", "b"}, set(template.get_names()))
+
+    def test_finding_names_after_fstrings_with_comments_in_fields(self):
+        template = similarfinder.CodeTemplate('f"""{x  # "\n}#${a}""" + ${b}  # ${c}\n')
+        self.assertEqual({"a", "b"}, set(template.get_names()))
+
+    def test_finding_names_after_unterminated_fstrings(self):
+        template = similarfinder.CodeTemplate('f"#${a}\n${b}  # ${c}\n')
+        self.assertEqual({"a", "b"}, set(template.get_names()))
+
+    def test_finding_names_after_unterminated_format_specs(self):
+        template = similarfinder.CodeTemplate('f"{x:>5"  # ${a}\n${b}\n')
+        self.assertEqual({"b"}, set(template.get_names()))
+
+    def test_finding_names_in_fstrings_at_end_of_template(self):
+        for code in ('f"#${a}', 'f"{${a}', 'f"{x:${a}'):
+            template = similarfinder.CodeTemplate(code)
+            self.assertEqual({"a"}, set(template.get_names()), code)
