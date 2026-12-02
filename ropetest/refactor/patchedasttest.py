@@ -706,6 +706,34 @@ class PatchedASTTest(unittest.TestCase):
             "arguments", [expected_child, "", ",", " ", "**", "", "p2"]
         )
 
+    def test_function_node_with_return_annotation(self):
+        source = dedent("""\
+            def f() -> A[F(d="(")]:
+                pass
+        """)
+        ast_frag = patchedast.get_patched_ast(source, True)
+        checker = _ResultChecker(self, ast_frag)
+        checker.check_region("Function", 0, len(source) - 1)
+        checker.check_children(
+            "Function",
+            ["def", " ", "f", "", "(", "", "arguments", "", ")", " ", "->", " ", "Subscript", "", ":", "\n    ", "Pass"],
+        )
+        start = source.index("A[")
+        checker.check_region("Subscript", start, source.index(":\n"))
+
+    def test_async_function_node_with_return_annotation(self):
+        source = dedent("""\
+            async def f() -> None:
+                pass
+        """)
+        ast_frag = patchedast.get_patched_ast(source, True)
+        checker = _ResultChecker(self, ast_frag)
+        checker.check_region("AsyncFunction", 0, len(source) - 1)
+        checker.check_children(
+            "AsyncFunction",
+            ["async", " ", "def", " ", "f", "", "(", "", "arguments", "", ")", " ", "->", " ", NameConstant, "", ":", "\n    ", "Pass"],
+        )
+
     def test_dict_node(self):
         source = "{1: 2, 3: 4}\n"
         ast_frag = patchedast.get_patched_ast(source, True)
