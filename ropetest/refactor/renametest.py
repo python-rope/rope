@@ -820,6 +820,24 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
             refactored,
         )
 
+    def test_renaming_import_from_unresolvable_module(self):
+        code = "from nosuchmod import thing\nresult = thing\n"
+        refactored = self._local_rename(code, code.rindex("thing"), "other")
+        self.assertEqual(
+            "from nosuchmod import thing as other\nresult = other\n",
+            refactored,
+        )
+
+    def test_renaming_relative_import_from_package_init(self):
+        pkg = testutils.create_package(self.project, "pkg")
+        init = pkg.get_child("__init__.py")
+        init.write("value = 1\n")
+        mod = testutils.create_module(self.project, "mod", pkg)
+        mod.write("from . import value\nresult = value\n")
+        self._rename(mod, mod.read().rindex("value"), "new_value")
+        self.assertEqual("new_value = 1\n", init.read())
+        self.assertEqual("from . import new_value\nresult = new_value\n", mod.read())
+
     def test_applying_all_changes_together(self):
         mod1 = testutils.create_module(self.project, "mod1")
         mod1.write(dedent("""\

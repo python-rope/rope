@@ -137,7 +137,10 @@ class Rename:
         return changes
 
     def _get_preserved_imports(self, resource):
-        """Find imported names whose definitions are outside the project."""
+        """Find imported names whose definitions are outside the project.
+
+        This is a generator on purpose; see `rename_in_module()`.
+        """
         pymodule = self.project.get_pymodule(resource)
         lines = codeanalyze.ASTLinesAdapter(pymodule.source_code)
         for node in ast.walk(pymodule.get_ast()):
@@ -268,7 +271,21 @@ def rename_in_module(
     writes=True,
     preserve_imports=None,
 ):
-    """Returns the changed source or `None` if there is no changes"""
+    """Returns the changed source or `None` if there is no changes
+
+    `preserve_imports` is an optional iterable of ``(offset, unaliased)``
+    pairs, one for each name in a ``from`` import whose module is outside
+    the project: `offset` is where the imported name starts and
+    `unaliased` tells whether it has no ``as`` alias yet.  Those names
+    are kept, and ``as <new_name>`` is added when there is no alias.
+
+    It is consumed only when an occurrence inside an import statement is
+    about to be renamed.  `Rename.get_changes()` passes a generator, so
+    the imports of a module are resolved (which calls
+    ``project.get_pymodule()``) only for modules that import the renamed
+    name.  Keep it lazy: building a list or dict up front would parse
+    every module in the project on each rename.
+    """
     if resource is not None:
         source_code = resource.read()
     else:
