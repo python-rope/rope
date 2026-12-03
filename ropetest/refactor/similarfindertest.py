@@ -54,6 +54,22 @@ class SimilarFinderTest(unittest.TestCase):
         finder = self._create_finder("")
         self.assertEqual([], list(finder.get_match_regions("10")))
 
+    def test_matching_expression_in_class_header(self):
+        expression = 'choose(")")'
+        for arguments in (
+            f"metaclass={expression}",
+            f"Base, metaclass={expression}",
+            f"metaclass={expression}, *bases, **options",
+        ):
+            with self.subTest(arguments=arguments):
+                source = f"class A({arguments}): pass\n"
+                start = source.index(expression)
+                finder = self._create_finder(source)
+                self.assertEqual(
+                    [(start, start + len(expression))],
+                    list(finder.get_match_regions(expression)),
+                )
+
     def test_constant_integer(self):
         source = "a = 10\n"
         finder = self._create_finder(source)
