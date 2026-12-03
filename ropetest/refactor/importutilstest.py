@@ -338,6 +338,20 @@ class ImportUtilsTest(unittest.TestCase):
         self.assertNotIn("from pkg1", imports.get_changed_source())
         self.assertIn("from typing import", imports.get_changed_source())
 
+    # Known limitation, see #993: only the names `Literal` and
+    # `Annotated` are special-cased, so an aliased `Literal` makes
+    # its value look like a forward reference and keeps the import.
+    @unittest.expectedFailure
+    def test_imports_not_used_by_aliased_literal_annotation_values(self):
+        self.mod.write(
+            "from typing import Literal as L\n"
+            "from pkg1 import mod1\n\n"
+            'value: L["mod1.Baz"]\n'
+        )
+        imports = self.import_tools.module_imports(self.project.get_module("mod"))
+        imports.remove_unused_imports()
+        self.assertNotIn("from pkg1", imports.get_changed_source())
+
     def test_invalid_string_annotation_does_not_crash_import_cleanup(self):
         self.mod.write('from pkg1 import mod1\n\nvalue: "invalid ["\n')
         imports = self.import_tools.module_imports(self.project.get_module("mod"))
