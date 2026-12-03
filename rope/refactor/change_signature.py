@@ -58,11 +58,16 @@ class ChangeSignature:
             self.pyname,
             instance=self.primary,
             in_hierarchy=in_hierarchy and self.is_method(),
+            skipped_resources=changes.skipped_resources,
         )
         if self.others:
             name, pyname = self.others
             constructor_finder = occurrences.create_finder(
-                self.project, name, pyname, only_calls=True
+                self.project,
+                name,
+                pyname,
+                only_calls=True,
+                skipped_resources=changes.skipped_resources,
             )
             finder = _MultipleFinders([finder, constructor_finder])
         for file in resources:
