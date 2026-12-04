@@ -152,6 +152,15 @@ def test_add_subpref_optional_list(project):
 
 
 class TestInvalidKeySyntax:
+    def test_set_malformed_key(self, project):
+        with pytest.warns(
+            RuntimeWarning,
+            match=r"Invalid pref key <aa\+xx>",
+        ), pytest.raises(
+            prefs.InvalidPreferenceKey,
+        ):
+            project.prefs.add("aa+xx", "test")
+
     def test_get_missing_prefix(self, project):
         assert project.prefs.automatic_soa is False
         with pytest.warns(

@@ -13,7 +13,7 @@ from pytoolconfig.sources import Source
 from rope.base.exceptions import InvalidPreferenceKey
 from rope.base.resources import Folder
 
-PREF_KEY_PATTERN = re.compile(r"[^\d\W]\w+(.[^\d\W]\w+)?")
+PREF_KEY_PATTERN = re.compile(r"[^\d\W]\w*(\.[^\d\W]\w*)?")
 
 
 @dataclass
