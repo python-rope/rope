@@ -1,6 +1,7 @@
 import pytest
 
-from rope.base.prefs import InvalidPreferenceKey
+from rope.base import prefs
+from rope.base.exceptions import InvalidPreferenceKey
 
 
 def test_get_pref(project):
@@ -128,12 +129,9 @@ def test_add_subpref_nonexistent_pref(project):
 
 def test_add_subpref_invalid_prefix(project):
     test_data = ("test", "data")
-    with pytest.warns(
-        RuntimeWarning,
-        match="Invalid pref key <invalid_prefix.nonexistent_pref>",
-    ):
-        with pytest.raises(InvalidPreferenceKey):
-            project.prefs.add("invalid_prefix.nonexistent_pref", test_data)
+
+    with pytest.raises(InvalidPreferenceKey):
+        project.prefs.add("invalid_prefix.nonexistent_pref", test_data)
 
     assert not hasattr(project.prefs, 'invalid_prefix')
     assert not hasattr(project.prefs, 'nonexistent_pref')
@@ -147,3 +145,63 @@ def test_add_subpref_optional_list(project):
     project.prefs.add("autoimport.some_list", test_data)
 
     assert project.prefs["autoimport.some_list"] == [test_data]
+
+
+class TestInvalidKeySyntax:
+    def test_get_missing_prefix(self, project):
+        assert project.prefs.automatic_soa is False
+        with pytest.warns(
+            RuntimeWarning,
+            match="Invalid pref key <.automatic_soa>",
+        ):
+            assert project.prefs[".automatic_soa"] is None
+        assert project.prefs.automatic_soa is False
+
+    def test_get_missing_subpref(self, project):
+        assert isinstance(project.prefs.imports, prefs.ImportPrefs)
+        with pytest.warns(
+            RuntimeWarning,
+            match="Invalid pref key <imports.>",
+        ):
+            assert project.prefs["imports."] is None
+        assert isinstance(project.prefs.imports, prefs.ImportPrefs)
+
+    def test_set_missing_prefix(self, project):
+        assert project.prefs.automatic_soa is False
+        with pytest.warns(
+            RuntimeWarning,
+            match="Invalid pref key <.automatic_soa>",
+        ):
+            project.prefs[".automatic_soa"] = None
+        assert project.prefs.automatic_soa is False
+
+    def test_set_missing_subpref(self, project):
+        assert isinstance(project.prefs.imports, prefs.ImportPrefs)
+        with pytest.warns(
+            RuntimeWarning,
+            match="Invalid pref key <imports.>",
+        ):
+            project.prefs["imports."] = None
+        assert isinstance(project.prefs.imports, prefs.ImportPrefs)
+
+    def test_add_missing_prefix(self, project):
+        assert project.prefs.dependencies is None
+        with pytest.warns(
+            RuntimeWarning,
+            match="Invalid pref key <.dependencies>",
+        ), pytest.raises(
+            prefs.InvalidPreferenceKey,
+        ):
+            project.prefs.add(".dependencies", "xyz")
+        assert project.prefs.dependencies is None
+
+    def test_add_missing_subpref(self, project):
+        assert isinstance(project.prefs.imports, prefs.ImportPrefs)
+        with pytest.warns(
+            RuntimeWarning,
+            match="Invalid pref key <imports.>",
+        ), pytest.raises(
+            prefs.InvalidPreferenceKey,
+        ):
+            project.prefs.add("imports.", "xyz")
+        assert isinstance(project.prefs.imports, prefs.ImportPrefs)

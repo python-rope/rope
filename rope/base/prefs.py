@@ -1,4 +1,5 @@
 """Rope preferences."""
+import re
 import warnings
 from dataclasses import asdict, dataclass
 from enum import Enum
@@ -9,11 +10,10 @@ from packaging.requirements import Requirement
 from pytoolconfig import PyToolConfig, UniversalKey, field
 from pytoolconfig.sources import Source
 
+from rope.base.exceptions import InvalidPreferenceKey
 from rope.base.resources import Folder
 
-
-class InvalidPreferenceKey(AttributeError):
-    pass
+PREF_KEY_PATTERN = re.compile(r"[^\d\W]\w+(.[^\d\W]\w+)?")
 
 
 @dataclass
@@ -262,6 +262,10 @@ class Prefs:
     )
 
     def _get_child_pref(self, key):
+        if not PREF_KEY_PATTERN.fullmatch(key):
+            warnings.warn(f"Invalid pref key <{key}>", RuntimeWarning)
+            raise InvalidPreferenceKey(f"Invalid key syntax: {key}", key)
+
         prefix, _, pref_name = key.rpartition(".")
         if prefix == "":
             pref = self
@@ -269,7 +273,9 @@ class Prefs:
             pref = getattr(self, prefix)
         else:
             warnings.warn(f"Invalid pref key <{key}>", RuntimeWarning)
-            raise InvalidPreferenceKey(key)
+            raise InvalidPreferenceKey(f"Unrecognized prefix: {prefix}", key)
+        if not hasattr(pref, pref_name):
+            warnings.warn(f"Invalid pref key <{key}>", RuntimeWarning)
         return pref, pref_name
 
     def set(self, key: str, value: Any):
@@ -282,9 +288,6 @@ class Prefs:
             except InvalidPreferenceKey:
                 pass
             else:
-                if not hasattr(pref, pref_name):
-                    warnings.warn(f"Invalid pref key <{key}>", RuntimeWarning)
-
                 setattr(pref, pref_name, value)
 
     def add(self, key: str, value: Any):
@@ -297,7 +300,7 @@ class Prefs:
         try:
             current = getattr(pref, pref_name)
         except AttributeError as e:
-            raise InvalidPreferenceKey(f"{key}: {str(e)}") from e
+            raise InvalidPreferenceKey(f"{key}: {str(e)}", key) from e
         if current is None:
             current = self[key] = []
         current.append(value)
@@ -306,7 +309,7 @@ class Prefs:
         """Get the value of the key preference"""
         try:
             pref, pref_name = self._get_child_pref(key)
-        except InvalidPreferenceKey:
+        except InvalidPreferenceKey as e:
             return default
         return getattr(pref, pref_name, default)
 

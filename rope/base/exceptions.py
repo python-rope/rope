@@ -6,6 +6,14 @@ class ResourceNotFoundError(RopeError):
     """Resource not found exception"""
 
 
+class InvalidPreferenceKey(RopeError, AttributeError):
+    """Invalid preference name"""
+
+    def __init__(self, msg, key):
+        self.key = key
+        super().__init__(msg)
+
+
 class RefactoringError(RopeError):
     """Errors for performing a refactoring"""
 
