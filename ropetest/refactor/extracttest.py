@@ -108,6 +108,67 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
+    def test_extract_function_with_fstring(self):
+        code = dedent("""\
+            def main():
+                h = 1
+                g = f"#{h}"
+                print(g)
+        """)
+        start, end = self._convert_line_range_to_offset(code, 3, 3)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+
+        expected = dedent("""\
+            def main():
+                h = 1
+                g = extracted(h)
+                print(g)
+
+            def extracted(h):
+                g = f"#{h}"
+                return g
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_function_with_fstring_expression(self):
+        code = dedent("""\
+            def main():
+                h = 1
+                g = f"#{h}"
+        """)
+        start = code.index('f"')
+        end = code.index('"\n') + 1
+        refactored = self.do_extract_method(code, start, end, "extracted")
+
+        expected = dedent("""\
+            def main():
+                h = 1
+                g = extracted(h)
+
+            def extracted(h):
+                return f"#{h}"
+        """)
+        self.assertEqual(expected, refactored)
+
+    @testutils.only_for_versions_higher("3.12")
+    def test_extract_function_with_fstrings_with_nested_quotes(self):
+        code = dedent("""\
+            def main(d, h):
+                g = f"{d["#"]}{h}" + f"#{h}"
+        """)
+        start = code.index('f"')
+        end = code.index('"\n') + 1
+        refactored = self.do_extract_method(code, start, end, "extracted")
+
+        expected = dedent("""\
+            def main(d, h):
+                g = extracted(d, h)
+
+            def extracted(d, h):
+                return f"{d["#"]}{h}" + f"#{h}"
+        """)
+        self.assertEqual(expected, refactored)
+
     def test_extract_function_containing_dict_generalized_unpacking(self):
         code = dedent("""\
             def a_func(dict1):
