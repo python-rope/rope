@@ -295,11 +295,12 @@ class Prefs:
         """
         pref, pref_name = self._get_child_pref(key)
         try:
-            if getattr(pref, pref_name) is None:
-                self[pref_name] = []
-            getattr(pref, pref_name).append(value)
+            current = getattr(pref, pref_name)
         except AttributeError as e:
             raise InvalidPreferenceKey(f"{key}: {str(e)}") from e
+        if current is None:
+            current = self[key] = []
+        current.append(value)
 
     def get(self, key: str, default: Any = None):
         """Get the value of the key preference"""

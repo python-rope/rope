@@ -46,6 +46,15 @@ def test_add_pref(project):
     assert project.prefs.python_files == ["*.py", "*.xxx"]
 
 
+def test_add_optional_list(project):
+    project.prefs["dependencies"] is None
+
+    test_data = ("test", "data")
+    project.prefs.add("dependencies", test_data)
+
+    assert project.prefs["dependencies"] == [test_data]
+
+
 def test_add_nonexistent_pref(project):
     with pytest.raises(
         AttributeError,
@@ -130,10 +139,11 @@ def test_add_subpref_invalid_prefix(project):
     assert not hasattr(project.prefs, 'nonexistent_pref')
 
 
+@pytest.mark.xfail(reason="currently there's no subpref with type of Optional[List]")
 def test_add_subpref_optional_list(project):
-    project.prefs["dependencies"] is None
+    project.prefs["autoimport.some_list"] is None
 
     test_data = ("test", "data")
-    project.prefs.add("dependencies", test_data)
+    project.prefs.add("autoimport.some_list", test_data)
 
-    project.prefs["dependencies"] == [test_data]
+    assert project.prefs["autoimport.some_list"] == [test_data]
