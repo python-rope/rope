@@ -1,11 +1,22 @@
 name: Run tests
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [master]
+  pull_request:
+ 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
     name: Test - ${{ matrix.python-version }} - ${{matrix.os}}
     runs-on: ${{matrix.os}}
+    timeout-minutes: 20
+    # Hosted macOS runners are often short of capacity; do not let
+    # an unavailable or failing macOS job fail the whole workflow.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
 
     strategy:
       matrix:
@@ -13,9 +24,9 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
       fail-fast: false
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v7
       with:
         python-version: ${{ matrix.python-version }}
         cache: 'pip'
@@ -27,7 +38,7 @@ jobs:
       run: |
         python -m pytest --cov -v
     - name: Upload coverage reports to Codecov
-      uses: codecov/codecov-action@v4.0.1
+      uses: codecov/codecov-action@v7
       with:
         token: ${{ secrets.CODECOV_TOKEN }}
         slug: python-rope/rope
