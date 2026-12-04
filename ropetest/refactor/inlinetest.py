@@ -37,6 +37,40 @@ class InlineTest(unittest.TestCase):
         refactored = self._inline(code, code.index("a_var") + 1)
         self.assertEqual("another_var = 10\n", refactored)
 
+    def test_refuses_abstract_method_inlining(self):
+        for import_line, decorator in [
+            ("from abc import abstractmethod", "abstractmethod"),
+            ("import abc", "abc.abstractmethod"),
+            ("from abc import abstractmethod as abstract", "abstract"),
+        ]:
+            with self.subTest(decorator=decorator):
+                code = (
+                    import_line + "\nclass Base:\n"
+                    "    @" + decorator + "\n"
+                    "    def method(self):\n        return 1\n"
+                    "Base().method()\n"
+                )
+                for offset in [code.index("def method") + 5, code.rindex("method")]:
+                    self.mod.write(code)
+                    with self.assertRaisesRegex(
+                        rope.base.exceptions.RefactoringError, "abstract method"
+                    ):
+                        inline.create_inline(self.project, self.mod, offset)
+                    self.assertEqual(self.mod.read(), code)
+
+    def test_same_named_custom_decorator_is_not_abstract(self):
+        code = dedent("""\
+            def abstractmethod(func):
+                return func
+            class Base:
+                @abstractmethod
+                def method(self):
+                    return 1
+            result = Base().method()
+        """)
+        refactored = self._inline(code, code.index("def method") + 5)
+        self.assertIn("result = 1", refactored)
+
     def test_empty_case(self):
         code = "a_var = 10\n"
         refactored = self._inline(code, code.index("a_var") + 1)
@@ -353,6 +387,26 @@ class InlineTest(unittest.TestCase):
         """))
         self._inline2(self.mod, self.mod.read().index("a_func") + 1)
         self.assertEqual("print(1)\n", self.mod.read())
+
+    def test_parameters_used_as_subscript_assignment_indices(self):
+        code = dedent("""\
+            registry = {}
+            def get_registry():
+                return registry
+            def register(name, value):
+                get_registry()[name] = value
+            register("cache", 42)
+        """)
+        refactored = self._inline(code, code.index("register") + 1)
+        self.assertEqual(
+            dedent("""\
+                registry = {}
+                def get_registry():
+                    return registry
+                get_registry()["cache"] = 42
+            """),
+            refactored,
+        )
 
     def test_parameters_renaming_for_passed_statements(self):
         self.mod.write(dedent("""\
@@ -822,6 +876,29 @@ class InlineTest(unittest.TestCase):
                 import sys
 
                 print(sys.version)
+            """),
+            self.mod2.read(),
+        )
+
+    def test_inlining_method_keeps_star_imports_in_the_dest_module(self):
+        self.mod.write(dedent("""\
+            class A:
+                def f(self):
+                    return 1
+        """))
+        self.mod2.write(dedent("""\
+            from os import *
+            from mod import A
+
+            print(A().f(), getcwd())
+        """))
+        self._inline2(self.mod, self.mod.read().index("f(self)"))
+        self.assertEqual(
+            dedent("""\
+                from os import *
+                from mod import A
+
+                print(1, getcwd())
             """),
             self.mod2.read(),
         )

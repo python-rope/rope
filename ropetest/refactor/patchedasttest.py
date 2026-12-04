@@ -706,6 +706,34 @@ class PatchedASTTest(unittest.TestCase):
             "arguments", [expected_child, "", ",", " ", "**", "", "p2"]
         )
 
+    def test_function_node_with_return_annotation(self):
+        source = dedent("""\
+            def f() -> A[F(d="(")]:
+                pass
+        """)
+        ast_frag = patchedast.get_patched_ast(source, True)
+        checker = _ResultChecker(self, ast_frag)
+        checker.check_region("Function", 0, len(source) - 1)
+        checker.check_children(
+            "Function",
+            ["def", " ", "f", "", "(", "", "arguments", "", ")", " ", "->", " ", "Subscript", "", ":", "\n    ", "Pass"],
+        )
+        start = source.index("A[")
+        checker.check_region("Subscript", start, source.index(":\n"))
+
+    def test_async_function_node_with_return_annotation(self):
+        source = dedent("""\
+            async def f() -> None:
+                pass
+        """)
+        ast_frag = patchedast.get_patched_ast(source, True)
+        checker = _ResultChecker(self, ast_frag)
+        checker.check_region("AsyncFunction", 0, len(source) - 1)
+        checker.check_children(
+            "AsyncFunction",
+            ["async", " ", "def", " ", "f", "", "(", "", "arguments", "", ")", " ", "->", " ", NameConstant, "", ":", "\n    ", "Pass"],
+        )
+
     def test_dict_node(self):
         source = "{1: 2, 3: 4}\n"
         ast_frag = patchedast.get_patched_ast(source, True)
@@ -897,6 +925,28 @@ class PatchedASTTest(unittest.TestCase):
         checker.check_region("If", 0, len(source) - 1)
         checker.check_children(
             "If", ["if", " ", NameConstant, "", ":", "\n    ", "Pass", "\n", "If"]
+        )
+
+    def test_if_node_elif_without_space(self):
+        source = dedent("""\
+            if(True):
+                pass
+            elif(False):
+                pass
+            else:
+                pass
+        """)
+        ast_frag = patchedast.get_patched_ast(source, True)
+        checker = _ResultChecker(self, ast_frag)
+        checker.check_region("If", 0, len(source) - 1)
+        checker.check_children(
+            "If", ["if", "(", NameConstant, ")", ":", "\n    ", "Pass", "\n", "If"]
+        )
+        elif_checker = _ResultChecker(self, ast_frag.body[0].orelse[0])
+        elif_checker.check_region("If", 19, len(source) - 1)
+        elif_checker.check_children(
+            "If",
+            ["elif", "(", NameConstant, ")", ":", "\n    ", "Pass", "\n", "else", "", ":", "\n    ", "Pass"],
         )
 
     def test_if_node3(self):
