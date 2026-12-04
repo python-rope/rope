@@ -1,3 +1,5 @@
+import warnings
+
 import pytest
 
 from rope.base import prefs
@@ -12,7 +14,9 @@ def test_get_pref(project):
 def test_get_nonexistent_pref(project):
     assert project.prefs["nonexistent_pref"] is None
     sentinel = object()
-    assert project.prefs.get("nonexistent_pref", sentinel) is sentinel
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert project.prefs.get("nonexistent_pref", sentinel) is sentinel
     assert not hasattr(project.prefs, "nonexistent_pref")
 
 

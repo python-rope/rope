@@ -274,8 +274,6 @@ class Prefs:
         else:
             warnings.warn(f"Invalid pref key <{key}>", RuntimeWarning)
             raise InvalidPreferenceKey(f"Unrecognized prefix: {prefix}", key)
-        if not hasattr(pref, pref_name):
-            warnings.warn(f"Invalid pref key <{key}>", RuntimeWarning)
         return pref, pref_name
 
     def set(self, key: str, value: Any):
@@ -288,6 +286,8 @@ class Prefs:
             except InvalidPreferenceKey:
                 pass
             else:
+                if not hasattr(pref, pref_name):
+                    warnings.warn(f"Invalid pref key <{key}>", RuntimeWarning)
                 setattr(pref, pref_name, value)
 
     def add(self, key: str, value: Any):
