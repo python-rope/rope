@@ -4,6 +4,8 @@ This module is here to help source code analysis.
 """
 
 import re
+import sys
+import tokenize
 
 from rope.base import codeanalyze, utils
 
@@ -53,10 +55,68 @@ def real_code(source):
 @utils.cached(7)
 def ignored_regions(source):
     """Return ignored regions like strings and comments in `source`"""
-    return [
-        (match.start(), match.end(), match.groupdict())
-        for match in _str.finditer(source)
-    ]
+    regions = []
+    match = _str.search(source)
+    while match is not None:
+        start, end = match.span()
+        if _stops_inside_replacement_field(match):
+            end = _template_string_end(source, start) or end
+        regions.append((start, end, match.groupdict()))
+        match = _str.search(source, end)
+    return regions
+
+
+def _stops_inside_replacement_field(match):
+    """Tell whether an f-string or t-string match ended inside a field
+
+    Since Python 3.12 (PEP 701) a replacement field may hold a string
+    that uses the same quote as the f-string around it, as in
+    `f"{d["k"]} {x}"`. The string pattern stops at that inner quote, so
+    the match has more opening braces than closing ones.
+    """
+    if sys.version_info < (3, 12):
+        return False
+    prefix = (match.group("prefix") or "").lower()
+    if "f" not in prefix and "t" not in prefix:
+        return False
+    text = match.group().replace("{{", "").replace("}}", "")
+    return text.count("{") > text.count("}")
+
+
+def _template_string_end(source, start):
+    """Return where the f-string or t-string at `start` ends
+
+    The tokenizer reads only as far as that string, starting at `start`.
+    Return `None` if it cannot tokenize it, e.g. when it is not closed.
+    """
+    starts = {tokenize.FSTRING_START, getattr(tokenize, "TSTRING_START", None)}
+    ends = {tokenize.FSTRING_END, getattr(tokenize, "TSTRING_END", None)}
+    line_starts = []
+    position = start
+
+    def readline():
+        nonlocal position
+        line_starts.append(position)
+        line_end = source.find("\n", position) + 1 or len(source)
+        line = source[position:line_end]
+        position = line_end
+        return line
+
+    depth = 0
+    try:
+        for token in tokenize.generate_tokens(readline):
+            if token.type in starts:
+                depth += 1
+            elif token.type in ends:
+                depth -= 1
+            elif depth == 0:
+                return None
+            if depth == 0:
+                row, column = token.end
+                return line_starts[row - 1] + column
+    except (tokenize.TokenError, SyntaxError):
+        pass
+    return None
 
 
 _str = re.compile(

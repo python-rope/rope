@@ -366,6 +366,21 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
         refactored = self._local_rename(code, 2, "new_var")
         self.assertEqual(expected, refactored)
 
+    @testutils.only_for_versions_higher("3.12")
+    def test_renaming_occurrence_after_f_string_field_reusing_outer_quotes(self):
+        code = dedent('''\
+            a_var = {"key": 20}
+            a_string = f"{a_var["key"]} and {a_var}"
+            other = f'{a_var['key']}'; print(a_var)
+        ''')
+        expected = dedent('''\
+            new_var = {"key": 20}
+            a_string = f"{new_var["key"]} and {new_var}"
+            other = f'{new_var['key']}'; print(new_var)
+        ''')
+        refactored = self._local_rename(code, 2, "new_var")
+        self.assertEqual(expected, refactored)
+
     def test_renaming_occurrence_in_f_string_format_spec(self):
         code = dedent("""\
             a_var = 4
