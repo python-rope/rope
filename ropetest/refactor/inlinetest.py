@@ -811,6 +811,54 @@ class InlineTest(unittest.TestCase):
             self.mod.read(),
         )
 
+    def test_inlining_method_keeps_keyword_names_on_name_conflict(self):
+        # Issue #757: when the host scope has a name that is also used
+        # in the inlined body (here ``self``), all names in the body get
+        # a unique prefix; keyword argument names must not be renamed.
+        self.mod.write(dedent("""\
+            class Word(str):
+                def translate_to(self, source, from_lang='auto', to_lang='en'):
+                    pass
+                def translate(self, from_lang='auto', to='en'):
+                    return self.translate_to('string', from_lang=from_lang, to_lang=to)
+        """))
+        self.mod2.write(dedent("""\
+            import mod
+            class WordTest(object):
+                def test_translate(self):
+                    return mod.Word('cat').translate(to='es')
+        """))
+        self._inline2(self.mod, self.mod.read().index("translate(") + 1)
+        self.assertEqual(
+            dedent("""\
+                import mod
+                class WordTest(object):
+                    def test_translate(self):
+                        return mod.Word('cat').translate_to('string', from_lang='auto', to_lang='es')
+            """),
+            self.mod2.read(),
+        )
+
+    def test_inlining_function_keeps_keyword_names_on_name_conflict(self):
+        self.mod.write(dedent("""\
+            def target(lang=None):
+                return lang
+            def a_func(lang):
+                return target(lang=lang)
+            def host(lang):
+                return a_func('en')
+        """))
+        self._inline2(self.mod, self.mod.read().index("a_func") + 1)
+        self.assertEqual(
+            dedent("""\
+                def target(lang=None):
+                    return lang
+                def host(lang):
+                    return target(lang='en')
+            """),
+            self.mod.read(),
+        )
+
     def test_simple_returns_with_backslashes(self):
         self.mod.write(dedent("""\
             def a_func():
