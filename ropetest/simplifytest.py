@@ -98,6 +98,11 @@ class SimplifyTest(unittest.TestCase):
         code = 'if a:\n    b = 1\n  c = 2\ns = f"{d["k"]} {x}"\n'
         self.assertEqual(code, simplify.real_code(code))
 
+    @testutils.only_for_versions_higher("3.12")
+    def test_unclosed_f_string_with_reused_quotes_keeps_pattern_match(self):
+        code = 's = f"{d["k"]\n'
+        self.assertEqual([(4, 10, {"prefix": "f"})], simplify.ignored_regions(code))
+
     @testutils.only_for_versions_higher("3.14")
     def test_simplifying_t_string_with_field_reusing_outer_quotes(self):
         code = 's = t"{d["k"]} {x}"\n'
