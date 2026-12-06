@@ -583,8 +583,12 @@ class _PatchingASTWalker:
         self._handle(node, children)
 
     def _DictComp(self, node):
-        children = ["{", *[node.key, ":", node.value], *node.generators, "}"]
-        self._handle(node, children)
+        if node.value is None:
+            # Python 3.15 stores the unpacked mapping in key, without a value.
+            item = ["**", node.key]
+        else:
+            item = [node.key, ":", node.value]
+        self._handle(node, ["{", *item, *node.generators, "}"])
 
     def _Module(self, node):
         self._handle(node, list(node.body), eat_spaces=True)
