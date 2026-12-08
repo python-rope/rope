@@ -116,6 +116,7 @@ class Rename:
             docs=docs,
             instance=self.old_instance,
             in_hierarchy=in_hierarchy and self.is_method(),
+            skipped_resources=changes.skipped_resources,
         )
         job_set = task_handle.create_jobset("Collecting Changes", len(resources))
         for file_ in resources:
