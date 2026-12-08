@@ -71,6 +71,12 @@ class SimplifyTest(unittest.TestCase):
         self.assertEqual('s = f"{d["k"]} {x}"\nt = "   "\n', simplify.real_code(code))
 
     @testutils.only_for_versions_higher("3.12")
+    def test_simplifying_f_string_with_quoted_brace_and_reused_quotes(self):
+        code = 's = f"{x.rstrip(\'}\')} {d["k"]}{y}"\nt = "..."\n'
+        expected = 's = f"{x.rstrip(\'}\')} {d["k"]}{y}"\nt = "   "\n'
+        self.assertEqual(expected, simplify.real_code(code))
+
+    @testutils.only_for_versions_higher("3.12")
     def test_simplifying_f_string_with_escaped_braces_and_reused_quotes(self):
         code = 's = f"}} {d["k"]} {x}"\n'
         self.assertEqual(code, simplify.real_code(code))
