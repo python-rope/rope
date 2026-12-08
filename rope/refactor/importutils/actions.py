@@ -42,7 +42,7 @@ class RelativeToAbsoluteVisitor(ImportInfoVisitor):
         if not import_info._are_name_and_alias_lists_equal(
             new_pairs, import_info.names_and_aliases
         ):
-            import_stmt.import_info = importinfo.NormalImport(new_pairs)
+            import_stmt.import_info = import_info._with_names(new_pairs)
 
     def _get_relative_to_absolute_list(self, import_info):
         result = []
@@ -64,7 +64,10 @@ class RelativeToAbsoluteVisitor(ImportInfoVisitor):
         absolute_name = libutils.modname(resource)
         if import_info.module_name != absolute_name:
             import_stmt.import_info = importinfo.FromImport(
-                absolute_name, 0, import_info.names_and_aliases
+                absolute_name,
+                0,
+                import_info.names_and_aliases,
+                is_lazy=import_info.is_lazy,
             )
 
 
@@ -90,7 +93,7 @@ class FilteringVisitor(ImportInfoVisitor):
             for name, alias in import_info.names_and_aliases
             if self.can_select(name, alias)
         ]
-        return importinfo.NormalImport(new_pairs)
+        return import_info._with_names(new_pairs)
 
     def visitFromImport(self, import_stmt, import_info):
         if _is_future(import_info):
@@ -105,9 +108,7 @@ class FilteringVisitor(ImportInfoVisitor):
             for name, alias in import_info.names_and_aliases:
                 if self.can_select(name, alias):
                     new_pairs.append((name, alias))
-        return importinfo.FromImport(
-            import_info.module_name, import_info.level, new_pairs
-        )
+        return import_info._with_names(new_pairs)
 
 
 class RemovingVisitor(ImportInfoVisitor):
@@ -138,6 +139,8 @@ class AddingVisitor(ImportInfoVisitor):
 
     def dispatch(self, import_):
         for import_info in self.import_list:
+            if import_info.is_lazy != import_.import_info.is_lazy:
+                continue
             self.import_info = import_info
             if ImportInfoVisitor.dispatch(self, import_):
                 return True
@@ -186,9 +189,7 @@ class AddingVisitor(ImportInfoVisitor):
             for pair in self.import_info.names_and_aliases:
                 if pair not in new_pairs:
                     new_pairs.append(pair)
-            import_stmt.import_info = importinfo.FromImport(
-                import_info.module_name, import_info.level, new_pairs
-            )
+            import_stmt.import_info = import_info._with_names(new_pairs)
             return True
 
 
@@ -206,9 +207,7 @@ class ExpandStarsVisitor(ImportInfoVisitor):
             new_pairs = [
                 (name, None) for name in import_info.get_imported_names(self.context)
             ]
-            new_import = importinfo.FromImport(
-                import_info.module_name, import_info.level, new_pairs
-            )
+            new_import = import_info._with_names(new_pairs)
             import_stmt.import_info = self.filtering.visitFromImport(None, new_import)
         else:
             self.filtering.dispatch(import_stmt)
@@ -237,7 +236,7 @@ class SelfImportVisitor(ImportInfoVisitor):
         if not import_info._are_name_and_alias_lists_equal(
             new_pairs, import_info.names_and_aliases
         ):
-            import_stmt.import_info = importinfo.NormalImport(new_pairs)
+            import_stmt.import_info = import_info._with_names(new_pairs)
 
     def visitFromImport(self, import_stmt, import_info):
         resource = import_info.get_imported_resource(self.context)
@@ -266,9 +265,7 @@ class SelfImportVisitor(ImportInfoVisitor):
         if not import_info._are_name_and_alias_lists_equal(
             new_pairs, import_info.names_and_aliases
         ):
-            import_stmt.import_info = importinfo.FromImport(
-                import_info.module_name, import_info.level, new_pairs
-            )
+            import_stmt.import_info = import_info._with_names(new_pairs)
 
     def _importing_names_from_self(self, import_info, import_stmt):
         if not import_info.is_star_import():
@@ -327,7 +324,9 @@ class LongImportVisitor(ImportInfoVisitor):
                 from_ = name[:last_dot]
                 imported = name[last_dot + 1 :]
                 self.new_imports.append(
-                    importinfo.FromImport(from_, 0, ((imported, None),))
+                    importinfo.FromImport(
+                        from_, 0, ((imported, None),), is_lazy=import_info.is_lazy
+                    )
                 )
 
     def _is_long(self, name):
@@ -355,9 +354,7 @@ class RemovePyNameVisitor(ImportInfoVisitor):
             except exceptions.AttributeNotFoundError:
                 pass
             new_pairs.append((name, alias))
-        return importinfo.FromImport(
-            import_info.module_name, import_info.level, new_pairs
-        )
+        return import_info._with_names(new_pairs)
 
     def dispatch(self, import_):
         result = ImportInfoVisitor.dispatch(self, import_)

@@ -435,7 +435,7 @@ class _PatchingASTWalker:
         self._handle_for_loop_node(node, is_async=True)
 
     def _ImportFrom(self, node):
-        children = ["from"]
+        children = ["lazy", "from"] if getattr(node, "is_lazy", False) else ["from"]
         if node.level:
             children.extend("." * node.level)
         if node.module:
@@ -548,7 +548,8 @@ class _PatchingASTWalker:
         return self._handle(node, [node.body, "if", node.test, "else", node.orelse])
 
     def _Import(self, node):
-        children = ["import", *self._child_nodes(node.names, ",")]
+        children = ["lazy", "import"] if getattr(node, "is_lazy", False) else ["import"]
+        children.extend(self._child_nodes(node.names, ","))
         self._handle(node, children)
 
     def _keyword(self, node):

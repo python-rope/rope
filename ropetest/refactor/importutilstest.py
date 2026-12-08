@@ -1112,6 +1112,49 @@ class ImportUtilsTest(unittest.TestCase):
             contents, self.import_tools.organize_imports(pymod, unused=False)
         )
 
+    @testutils.only_for("3.15")
+    def test_filtering_preserves_lazy_imports(self):
+        self.mod.write(dedent("""\
+            lazy import sys, os as unused
+            lazy from sys import stdout as out, stderr
+            print(sys, out)
+        """))
+        imports = self.import_tools.module_imports(self.project.get_pymodule(self.mod))
+        imports.remove_unused_imports()
+        self.assertEqual(dedent("""\
+            lazy import sys
+            lazy from sys import stdout as out
+            print(sys, out)
+        """), imports.get_changed_source())
+
+    @testutils.only_for("3.15")
+    def test_do_not_merge_eager_and_lazy_from_imports(self):
+        self.mod.write(dedent("""\
+            from sys import stdout
+            lazy from sys import stderr
+        """))
+        imports = self.import_tools.module_imports(self.project.get_pymodule(self.mod))
+        imports.remove_duplicates()
+        self.assertEqual(self.mod.read(), imports.get_changed_source())
+
+    @testutils.only_for("3.15")
+    def test_organize_splits_lazy_imports_without_making_them_eager(self):
+        self.project.prefs["split_imports"] = True
+        self.mod.write(dedent("""\
+            lazy import sys, os
+            lazy from pkg2 import mod3, mod4
+        """))
+        pymod = self.project.get_pymodule(self.mod)
+        self.assertEqual(
+            {
+                "lazy import os",
+                "lazy import sys",
+                "lazy from pkg2 import mod3",
+                "lazy from pkg2 import mod4",
+            },
+            set(self.import_tools.organize_imports(pymod, unused=False).splitlines()) - {""},
+        )
+
     def test_splitting_imports(self):
         self.mod.write(dedent("""\
             from pkg1 import mod1

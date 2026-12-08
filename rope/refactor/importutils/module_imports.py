@@ -258,13 +258,7 @@ class ModuleImports:
                 continue
             if len(import_info.names_and_aliases) > 1:
                 for name_and_alias in import_info.names_and_aliases:
-                    if hasattr(import_info, "module_name"):
-                        new_import = importinfo.FromImport(
-                            import_info.module_name, import_info.level, [name_and_alias]
-                        )
-                    else:
-                        new_import = importinfo.NormalImport([name_and_alias])
-                    self.add_import(new_import)
+                    self.add_import(import_info._with_names([name_and_alias]))
                 import_stmt.empty_import()
 
     def get_relative_to_absolute_list(self):
@@ -579,7 +573,10 @@ class _GlobalImportFinder:
     def visit_import(self, node, end_line):
         start_line = node.lineno
         import_statement = importinfo.ImportStatement(
-            importinfo.NormalImport(self._get_names(node.names)),
+            importinfo.NormalImport(
+                self._get_names(node.names),
+                is_lazy=bool(getattr(node, "is_lazy", False)),
+            ),
             start_line,
             end_line,
             self._get_text(start_line, end_line),
@@ -610,6 +607,7 @@ class _GlobalImportFinder:
             node.module or "",
             level,
             self._get_names(node.names),
+            is_lazy=bool(getattr(node, "is_lazy", False)),
         )
         start_line = node.lineno
         self.imports.append(
