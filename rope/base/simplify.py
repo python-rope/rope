@@ -72,15 +72,60 @@ def _stops_inside_replacement_field(match):
     Since Python 3.12 (PEP 701) a replacement field may hold a string
     that uses the same quote as the f-string around it, as in
     `f"{d["k"]} {x}"`. The string pattern stops at that inner quote, so
-    the match has more opening braces than closing ones.
+    the match is still inside a field where it ends.  Braces inside
+    strings within a field, as in `f"{s.rstrip('}')} {x}"`, are not
+    counted.  A string in a field that does not close before the match
+    ends, as `"k"` above, also means the match stopped inside a field.
     """
     if sys.version_info < (3, 12):
         return False
-    prefix = (match.group("prefix") or "").lower()
-    if "f" not in prefix and "t" not in prefix:
+    prefix = match.group("prefix") or ""
+    if "f" not in prefix.lower() and "t" not in prefix.lower():
         return False
-    text = match.group().replace("{{", "").replace("}}", "")
-    return text.count("{") > text.count("}")
+    text = match.group()
+    quote = text[len(prefix) : len(prefix) + 3]
+    if quote not in ('"""', "'''"):
+        quote = quote[0]
+    body = text[len(prefix) + len(quote) : len(text) - len(quote)]
+    depth = 0
+    i = 0
+    while i < len(body):
+        c = body[i]
+        if depth == 0:
+            if body.startswith(("{{", "}}"), i):
+                i += 2
+                continue
+            if c == "{":
+                depth = 1
+        elif c in "\"'":
+            inner = c * 3 if body.startswith(c * 3, i) else c
+            end = _string_end(body, i + len(inner), inner)
+            if end is None:
+                return True
+            i = end
+            continue
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+        i += 1
+    return depth > 0
+
+
+def _string_end(text, start, quote):
+    """Return the index after `quote` closing a string that starts at `start`
+
+    Return `None` if the string does not close within `text`.
+    """
+    i = start
+    while i < len(text):
+        if text[i] == "\\":
+            i += 2
+        elif text.startswith(quote, i):
+            return i + len(quote)
+        else:
+            i += 1
+    return None
 
 
 def _template_string_end(source, start):
