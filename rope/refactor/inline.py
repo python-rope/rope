@@ -440,16 +440,17 @@ class _DefinitionGenerator:
         mapping = functionutils.ArgumentMapping(self.definition_info, call_info)
         for param_name, value in mapping.param_dict.items():
             paramdict[param_name] = value
-        header = ""
+        assignments = []
         to_be_inlined = []
         for name, value in paramdict.items():
             if name != value and value is not None:
-                header += name + " = " + value.replace("\n", " ") + "\n"
+                assignments.append(name + " = " + value.replace("\n", " ") + "\n")
                 to_be_inlined.append(name)
-        return header, to_be_inlined
+        return assignments, to_be_inlined
 
     def _calculate_definition(self, primary, pyname, call, host_vars, returns):
-        header, to_be_inlined = self._calculate_header(primary, pyname, call)
+        assignments, to_be_inlined = self._calculate_header(primary, pyname, call)
+        header = "".join(assignments)
 
         source = header + self.body
         mod = libutils.get_string_module(self.project, source)
@@ -472,10 +473,23 @@ class _DefinitionGenerator:
                 occurrence_finder = occurrences.create_finder(
                     self.project, item, pyname
                 )
-                source = rename.rename_in_module(
-                    occurrence_finder, prefix + item, pymodule=guest
+                renamed = rename.rename_in_module(
+                    occurrence_finder,
+                    prefix + item,
+                    pymodule=guest,
+                    region=(len(header), len(source)),
                 )
-                guest = libutils.get_string_module(self.project, source, self.resource)
+                if renamed is not None:
+                    source = renamed
+                    guest = libutils.get_string_module(
+                        self.project, source, self.resource
+                    )
+
+            # Only the assignment targets belong to the callee. The argument
+            # expressions on their right-hand sides still use the caller's names.
+            source = (
+                "".join(prefix + line for line in assignments) + source[len(header) :]
+            )
 
         # parameters not reassigned inside the functions are now inlined.
         for name in to_be_inlined:
