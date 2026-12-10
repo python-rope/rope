@@ -1421,11 +1421,14 @@ Multiple interfaces implementation:
 Custom Source Folders
 =====================
 
-By default rope searches the project for finding source folders
-(folders that should be searched for finding modules).  You can add
-paths to that list using ``source_folders`` project config.  Note that
-rope guesses project source folders correctly most of the time.  You
-can also extend python path using ``python_path`` config.
+Rope looks for source folders when resolving imports. If the project root
+directly contains a Python package, Rope searches the root first, then a
+sibling ``src/`` directory if it exists and is not itself a package. Other
+directories alongside a root-level package are not searched automatically.
+
+Use the ``source_folders`` project setting to add source folders for other
+layouts or to give a folder priority over automatically discovered ones.
+You can also extend the Python path using the ``python_path`` setting.
 
 
 Version Control Systems Support
