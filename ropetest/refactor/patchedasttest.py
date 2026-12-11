@@ -91,6 +91,28 @@ class PatchedASTTest(unittest.TestCase):
             ],
         )
 
+    @testutils.only_for_versions_higher("3.14")
+    def test_template_string_regions_and_round_trip(self):
+        source = dedent("""\
+            rendered = render(t"café ({{{(value)=!r:>{width}}}}" t"{tail}", "(")
+            after = value
+            """)
+        root = patchedast.get_patched_ast(source, sorted_children=True)
+        self.assertEqual(source, patchedast.write_ast(root))
+        template = root.body[0].value.args[0]
+        self.assertEqual(
+            ast.get_source_segment(source, template), patchedast.write_ast(template)
+        )
+        for name in ["value", "width", "tail"]:
+            nodes = [
+                node
+                for node in ast.walk(template)
+                if isinstance(node, ast.Name) and node.id == name
+            ]
+            self.assertEqual(len(nodes), 1)
+            start, end = nodes[0].region
+            self.assertEqual(name, source[start:end])
+
     def test_operator_support_completeness(self):
         ast_ops = {
             n.__name__

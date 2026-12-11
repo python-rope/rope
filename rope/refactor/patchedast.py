@@ -386,6 +386,53 @@ class _PatchingASTWalker:
         children.append("}")
         self._handle(node, children)
 
+    def _TemplateStr(self, node):
+        self._handle_template_parts(node)
+
+    def _Interpolation(self, node):
+        self._handle_template_field(node)
+
+    def _handle_template_parts(self, node):
+        parts = []
+        next_start = self.ast_adapter[node][1]
+        for part in reversed(node.values):
+            start, end = self.ast_adapter[part]
+            if end > next_start:
+                # Debug fields can include their source in a synthesized
+                # literal constant as well as in the interpolation node.
+                continue
+            visit = (
+                self if isinstance(part, ast.Constant) else self._handle_template_field
+            )
+            parts.append((part, visit))
+            next_start = start
+        self._handle_positioned_children(node, reversed(parts))
+
+    def _handle_template_field(self, node):
+        parts = [(node.value, self)]
+        if node.format_spec is not None:
+            parts.append((node.format_spec, self._handle_template_parts))
+        self._handle_positioned_children(node, parts)
+
+    def _handle_positioned_children(self, node, parts):
+        # Template literals can contain punctuation that must not be read as
+        # Python tokens. Use the parser's regions for the literal gaps.
+        start, end = self.ast_adapter[node]
+        cursor = start
+        children = []
+        for child, visit in parts:
+            child_start, child_end = self.ast_adapter[child]
+            self.source.offset = child_start
+            visit(child)
+            if self.children:
+                children.extend((self.source[cursor:child_start], child))
+            cursor = child_end
+        self.source.offset = end
+        if self.children:
+            children.append(self.source[cursor:end])
+            node.sorted_children = children
+        node.region = (start, end)
+
     def _Continue(self, node):
         self._handle(node, ["continue"])
 
