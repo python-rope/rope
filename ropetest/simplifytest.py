@@ -1,6 +1,7 @@
 import unittest
 
 from rope.base import simplify
+from ropetest.testutils import only_for_versions_higher
 
 
 class SimplifyTest(unittest.TestCase):
@@ -62,3 +63,29 @@ class SimplifyTest(unittest.TestCase):
     def test_simplifying_uppercase_f_string_containing_quotes(self):
         code = """s = Fr"..'{hello}'.."\n"""
         self.assertEqual("""s = Fr"..'{hello}'.."\n""", simplify.real_code(code))
+
+    @only_for_versions_higher("3.12")
+    def test_template_literal_brackets_do_not_fold_following_lines(self):
+        for template in (
+            'f"[{x}"',
+            'f"({n} items"',
+            r'f"\x1b[K{x}"',
+            'f"{{"',
+            'f"{x:>[}"',
+            'f"{data["["]}"',
+            'f"{[1, 2][0]}"',
+            'f"{x:{width}}"',
+        ):
+            with self.subTest(template=template):
+                code = template + "\ndef g():\n    return 1\n"
+                self.assertEqual(code, simplify.real_code(code))
+
+    @only_for_versions_higher("3.12")
+    def test_multiline_template_field_still_folds_its_internal_newline(self):
+        code = 'f"[{1 +\n2}"\ndef g(): pass\n'
+        self.assertEqual('f"[{1 + 2}"\ndef g(): pass\n', simplify.real_code(code))
+
+    @only_for_versions_higher("3.12")
+    def test_later_unclosed_parenthesis_does_not_disable_template_scan(self):
+        code = 'f"[{x}"\ndef g(): pass\n(\n'
+        self.assertEqual('f"[{x}"\ndef g(): pass\n( ', simplify.real_code(code))
