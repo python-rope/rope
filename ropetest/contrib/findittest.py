@@ -3,6 +3,7 @@ from textwrap import dedent
 
 from rope.base import exceptions
 from rope.contrib.findit import find_definition, find_implementations, find_occurrences
+from rope.refactor.rename import Rename
 from ropetest import testutils
 
 
@@ -223,3 +224,43 @@ class FindItTest(unittest.TestCase):
         def_offset = code.index("target")
         self.assertIsNotNone(result)
         self.assertEqual(def_offset, result.offset)
+
+    @testutils.only_for_versions_higher("3.12")
+    def test_definition_and_rename_after_fstring_literal_bracket(self):
+        mod = testutils.create_module(self.project, "example")
+        code = dedent(
+            '''\
+            class C:
+                def run(self):
+                    label = f"[{self}"
+                    self.target()
+
+                def target(self):
+                    pass
+
+            def module_target():
+                pass
+
+            module_target()
+            '''
+        )
+        mod.write(code)
+        for name, call, definition in (
+            ("target", "self.target", "def target"),
+            ("module_target", "module_target()\n", "def module_target"),
+        ):
+            with self.subTest(name=name):
+                offset = (
+                    code.index(call) + len("self.")
+                    if name == "target"
+                    else code.rindex(call)
+                )
+                found = find_definition(self.project, code, offset, resource=mod)
+                self.assertIsNotNone(found)
+                self.assertEqual(code.index(definition) + len("def "), found.offset)
+
+        rename = Rename(self.project, mod, code.index("self.target") + len("self."))
+        self.project.do(rename.get_changes("renamed"))
+        self.assertEqual(code.replace("self.target", "self.renamed").replace(
+            "def target", "def renamed"
+        ), mod.read())
