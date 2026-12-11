@@ -8,24 +8,27 @@ class LocalToField:
         self.resource = resource
         self.offset = offset
 
-    def get_changes(self):
-        name = worder.get_name_at(self.resource, self.offset)
         this_pymodule = self.project.get_pymodule(self.resource)
-        pyname = evaluate.eval_location(this_pymodule, self.offset)
-        if not self._is_a_method_local(pyname):
+        source = this_pymodule.source_code
+        pyname = None
+        if 0 <= offset < len(source):
+            try:
+                pyname = evaluate.eval_location(this_pymodule, offset)
+            except exceptions.BadIdentifierError:
+                pass
+        function_scope = self._get_method_scope(pyname)
+        if function_scope is None:
             raise exceptions.RefactoringError(
                 "Convert local variable to field should be performed on "
                 "a local variable of a method."
             )
 
-        pymodule, lineno = pyname.get_definition_location()
-        function_scope = pymodule.get_scope().get_inner_scope_for_line(lineno)
-        # Not checking redefinition
-        # self._check_redefinition(name, function_scope)
+        name = worder.Worder(source).get_word_at(offset)
+        self._new_name = self._get_field_name(function_scope.pyobject, name)
 
-        new_name = self._get_field_name(function_scope.pyobject, name)
+    def get_changes(self):
         changes = Rename(self.project, self.resource, self.offset).get_changes(
-            new_name, resources=[self.resource]
+            self._new_name, resources=[self.resource]
         )
         return changes
 
@@ -39,14 +42,18 @@ class LocalToField:
         new_name = self_name + "." + name
         return new_name
 
-    def _is_a_method_local(self, pyname):
+    def _get_method_scope(self, pyname):
+        if not isinstance(pyname, pynames.AssignedName):
+            return None
         pymodule, lineno = pyname.get_definition_location()
         holding_scope = pymodule.get_scope().get_inner_scope_for_line(lineno)
         parent = holding_scope.parent
-        return (
-            isinstance(pyname, pynames.AssignedName)
-            and pyname in holding_scope.get_names().values()
-            and holding_scope.get_kind() == "Function"
+        if (
+            holding_scope.get_kind() == "Function"
             and parent is not None
             and parent.get_kind() == "Class"
-        )
+            and pyname in holding_scope.get_names().values()
+            and holding_scope.pyobject.get_param_names()
+        ):
+            return holding_scope
+        return None

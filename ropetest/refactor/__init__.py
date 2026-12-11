@@ -879,9 +879,35 @@ class LocalToFieldTest(unittest.TestCase):
     def test_raising_exception_when_performed_on_a_global_var(self):
         self.mod.write("var = 10\n")
         with self.assertRaises(RefactoringError):
-            self._perform_convert_local_variable_to_field(
-                self.mod, self.mod.read().index("var") + 1
-            )
+            LocalToField(self.project, self.mod, 1)
+
+    def test_constructor_rejects_an_unresolved_name(self):
+        code = dedent("""\
+            class A:
+                def method(self):
+                    return missing
+        """)
+        self.mod.write(code)
+        with self.assertRaises(RefactoringError):
+            LocalToField(self.project, self.mod, code.index("missing"))
+
+    def test_constructor_rejects_offsets_outside_the_source(self):
+        code = "var = 10\n"
+        self.mod.write(code)
+        for offset in (-1, len(code) + 1):
+            with self.subTest(offset=offset), self.assertRaises(RefactoringError):
+                LocalToField(self.project, self.mod, offset)
+
+    def test_constructor_rejects_a_method_without_a_receiver(self):
+        code = dedent("""\
+            class A:
+                @staticmethod
+                def method():
+                    local = 1
+        """)
+        self.mod.write(code)
+        with self.assertRaises(RefactoringError):
+            LocalToField(self.project, self.mod, code.index("local"))
 
     def test_raising_exception_when_performed_on_field(self):
         code = dedent("""\
@@ -891,9 +917,7 @@ class LocalToFieldTest(unittest.TestCase):
         """)
         self.mod.write(code)
         with self.assertRaises(RefactoringError):
-            self._perform_convert_local_variable_to_field(
-                self.mod, self.mod.read().index("var") + 1
-            )
+            LocalToField(self.project, self.mod, code.index("var") + 1)
 
     def test_raising_exception_when_performed_on_a_parameter(self):
         code = dedent("""\
@@ -903,9 +927,7 @@ class LocalToFieldTest(unittest.TestCase):
         """)
         self.mod.write(code)
         with self.assertRaises(RefactoringError):
-            self._perform_convert_local_variable_to_field(
-                self.mod, self.mod.read().index("var") + 1
-            )
+            LocalToField(self.project, self.mod, code.index("var") + 1)
 
     # NOTE: This situation happens a lot and is normally not an error
     # @testutils.assert_raises(RefactoringError)
