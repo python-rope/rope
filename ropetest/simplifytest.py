@@ -113,3 +113,29 @@ class SimplifyTest(unittest.TestCase):
     def test_simplifying_t_string_with_field_reusing_outer_quotes(self):
         code = 's = t"{d["k"]} {x}"\n'
         self.assertEqual(code, simplify.real_code(code))
+
+    @testutils.only_for_versions_higher("3.12")
+    def test_template_literal_brackets_do_not_fold_following_lines(self):
+        for template in (
+            'f"[{x}"',
+            'f"({n} items"',
+            r'f"\x1b[K{x}"',
+            'f"{{"',
+            'f"{x:>[}"',
+            'f"{data["["]}"',
+            'f"{[1, 2][0]}"',
+            'f"{x:{width}}"',
+        ):
+            with self.subTest(template=template):
+                code = template + "\ndef g():\n    return 1\n"
+                self.assertEqual(code, simplify.real_code(code))
+
+    @testutils.only_for_versions_higher("3.12")
+    def test_multiline_template_field_still_folds_its_internal_newline(self):
+        code = 'f"[{1 +\n2}"\ndef g(): pass\n'
+        self.assertEqual('f"[{1 + 2}"\ndef g(): pass\n', simplify.real_code(code))
+
+    @testutils.only_for_versions_higher("3.12")
+    def test_later_unclosed_parenthesis_does_not_disable_template_scan(self):
+        code = 'f"[{x}"\ndef g(): pass\n(\n'
+        self.assertEqual('f"[{x}"\ndef g(): pass\n( ', simplify.real_code(code))
