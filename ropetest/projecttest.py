@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from rope.base.exceptions import ResourceNotFoundError, RopeError
 from rope.base.fscommands import FileSystemCommands
-from rope.base.libutils import path_to_resource
+from rope.base.libutils import path_to_resource, report_change
 from rope.base.project import NoProject, Project, _realpath
 from rope.base.resourceobserver import FilteredResourceObserver
 from rope.base.resources import File, Folder
@@ -1080,6 +1080,37 @@ class RopeFolderTest(unittest.TestCase):
         myfile = self.project.get_file("myfile.txt")
         myfile.create()
         self.assertEqual("create_file ", fscommands.log)
+
+    def test_reporting_an_unsaved_buffer_change_without_static_analysis(self):
+        class BufferFileCommands(FileSystemCommands):
+            def __init__(self):
+                self.buffers = {}
+
+            def read(self, path):
+                if path in self.buffers:
+                    return self.buffers[path].encode()
+                return super().read(path)
+
+        fscommands = BufferFileCommands()
+        self.project = testutils.sample_project(
+            fscommands=fscommands, automatic_soa=True, ropefolder=None
+        )
+        resource = self.project.root.create_file("mod.py")
+        old_contents = "first = 1\n"
+        resource.write(old_contents)
+        self.assertIn("first", self.project.get_pymodule(resource).get_attributes())
+
+        fscommands.buffers[resource.real_path] = "later = 2\n"
+        self.project.validate(resource)
+        self.assertIn("first", self.project.get_pymodule(resource).get_attributes())
+
+        with patch("rope.base.pycore.perform_soa_on_changed_scopes") as analyze:
+            report_change(self.project, resource.real_path, old_contents, run_soa=False)
+        analyze.assert_not_called()
+        attributes = self.project.get_pymodule(resource).get_attributes()
+        self.assertIn("later", attributes)
+        self.assertNotIn("first", attributes)
+        self.assertEqual(old_contents, pathlib.Path(resource.real_path).read_text())
 
     def test_fscommands_and_ignored_resources(self):
         fscommands = _MockFSCommands()

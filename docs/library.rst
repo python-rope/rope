@@ -233,6 +233,11 @@ changed scopes of modules, then you should report the changes by calling
 Note, however, that the use of ``automatic_soa`` is discouraged, because it may
 slow down saving considerably.
 
+If your editor's filesystem commands serve unsaved buffers, call
+``report_change(project, path, old_contents, run_soa=False)`` after updating
+the buffer. This invalidates Rope's cached module without running static object
+analysis on each edit.
+
 
 Closing The Project
 -------------------
