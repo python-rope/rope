@@ -475,6 +475,21 @@ class CodeAssistTest(unittest.TestCase):
         result = get_definition_location(self.project, code, len(code) - 3)
         self.assertEqual((None, 3), result)
 
+    def test_get_definition_location_for_super_in_a_diamond(self):
+        code = dedent("""\
+            class Root(object):
+                def method(self): pass
+            class Left(Root):
+                pass
+            class Right(Root):
+                def method(self): pass
+            class Child(Left, Right):
+                def method(self):
+                    return super(Child, self).method()
+        """)
+        result = get_definition_location(self.project, code, code.rindex("method"))
+        self.assertEqual((None, 6), result)
+
     def test_get_definition_location_dotted_names_property(self):
         code = dedent("""\
             class AClass(object):
