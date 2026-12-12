@@ -26,7 +26,11 @@ Prints one JSON document to stdout plus ``METRIC <name>=<value>`` lines.
 import argparse
 import json
 import os
-import resource
+
+try:
+    import resource
+except ImportError:  # Windows has no resource module.
+    resource = None
 import statistics
 import sys
 import sysconfig
@@ -483,8 +487,10 @@ def scenario_flext(corpus_root, repeats=1):
     edit_seen = False
     errors = 0
     for _ in range(max(1, repeats)):
+        ropefolder = SCRATCH / "flext"
+        ropefolder.mkdir(parents=True, exist_ok=True)
         project = rope.base.project.Project(
-            str(corpus_root), ropefolder=str(SCRATCH / "flext")
+            str(corpus_root), ropefolder=str(ropefolder)
         )
         metrics = {
             "walk_s": 0.0,
@@ -576,6 +582,8 @@ def scenario_flext(corpus_root, repeats=1):
 
 
 def peak_rss_mb():
+    if resource is None:
+        return 0.0
     return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)
 
 
