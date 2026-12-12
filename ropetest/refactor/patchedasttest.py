@@ -443,6 +443,29 @@ class PatchedASTTest(unittest.TestCase):
         checker.check_children("JoinedStr", ['f"', "abc", "FormattedValue", "", '"'])
         checker.check_children("FormattedValue", ["{", "", "BinOp", "", "}"])
 
+    def test_handling_names_that_python_normalizes(self):
+        # Python keeps names in NFKC form: "\u00b5" (micro sign) in the source
+        # is "\u03bc" (Greek small letter mu) in the AST, "\uff58" is "x".
+        source = "def \uff46(\u00b5):\n    return \u00b5.\uff58\n"
+        ast_frag = patchedast.get_patched_ast(source, True)
+        checker = _ResultChecker(self, ast_frag)
+        checker.check_children(
+            "FunctionDef",
+            ["def", " ", "\uff46", "", "(", "", "arguments", "", ")", "", ":",
+             "\n    ", "Return"],
+        )
+        checker.check_children("Attribute", ["Name", "", ".", "", "\uff58"])
+        checker.check_children("Name", ["\u00b5"])
+        start = source.index("\u00b5.")
+        checker.check_region("Name", start, start + 1)
+
+    def test_handling_normalized_names_before_their_nfkc_spelling(self):
+        source = "# \uff58\n\uff58 = x\n"
+        ast_frag = patchedast.get_patched_ast(source, True)
+        checker = _ResultChecker(self, ast_frag)
+        checker.check_children("Module", ["# \uff58\n", "Assign", "\n"])
+        checker.check_children("Assign", ["Name", " ", "=", " ", "Name"])
+
     def test_complex_number_literals(self):
         source = "1.0e2j + a"
         ast_frag = patchedast.get_patched_ast(source, True)
