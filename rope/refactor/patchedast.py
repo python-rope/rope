@@ -354,12 +354,10 @@ class _PatchingASTWalker:
             return self.source[start : quote_pos + len(quote_char)]
 
         def end_quote_char():
-            possible_quotes = [
-                (self.source.source.rfind(q, start, end), q)
-                for q in reversed(QUOTE_CHARS)
-            ]
-            _, quote_pos, quote_char = max(
-                (len(q), pos, q) for pos, q in possible_quotes if pos != -1
+            # A triple quote elsewhere in the string, as in f"{'''x'''}",
+            # is not the closing quote, so look only at how the string ends.
+            quote_char = next(
+                q for q in QUOTE_CHARS if self.source.source.endswith(q, start, end)
             )
             return self.source[end - len(quote_char) : end]
 
