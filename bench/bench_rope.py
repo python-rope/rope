@@ -26,7 +26,10 @@ Prints one JSON document to stdout plus ``METRIC <name>=<value>`` lines.
 import argparse
 import json
 import os
-import resource
+try:
+    import resource
+except ImportError:  # Windows has no resource module.
+    resource = None
 import statistics
 import sys
 import sysconfig
@@ -576,6 +579,8 @@ def scenario_flext(corpus_root, repeats=1):
 
 
 def peak_rss_mb():
+    if resource is None:
+        return 0.0
     return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)
 
 
