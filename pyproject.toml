@@ -16,7 +16,7 @@ classifiers = [
     'Programming Language :: Python :: 3.13',
     'Topic :: Software Development',
 ]
-version = '1.15.2+dc.12'
+version = '1.15.2+dc.13'
 license = 'LGPL-3.0-or-later'
 license-files = ['COPYING']
 dependencies = ['pytoolconfig[global] >= 1.2.2']

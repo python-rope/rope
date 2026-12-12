@@ -5,6 +5,13 @@ instead, see changelog.d/README.md.
 
 # __Upcoming release__
 
+# Release 1.15.2+dc.13
+
+- #97 Version the benchmark harness in `bench/` (stdlib scenarios, the FLEXT
+  workload scenario, corpus freezer, load-gated autoresearch runner) and cache
+  the annotation roots in `quoted_annotation_references`, so a module tree is
+  walked once per index instead of once per queried name. (@marlon-costa-dc)
+
 # Release 1.15.2+dc.12
 
 - #94 Resolve explicit package exports through the initializer's named lookup, so

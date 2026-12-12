@@ -143,3 +143,10 @@ tags
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+
+# Versioned benchmark harness (bench/)
+bench/.scratch/
+bench/corpus/
+autoresearch.jsonl
+autoresearch.md
+run.log

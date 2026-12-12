@@ -13,15 +13,18 @@ Open follow-ups for the `marlon-costa-dc/rope` fork. Update this file whenever a
 - `dc-use` is the fork's default and integration branch. The upstream
   integration branch is `python-rope/rope:master`. The fork publishes no
   `main` or `master` head as of 2026-11-30.
-- [1.15.2+dc.9](https://github.com/marlon-costa-dc/rope/releases/tag/1.15.2%2Bdc.9)
-  is the latest published release as of 2026-11-30. The dc11 candidate
-  reconciles the fork's open PRs with the producer and upstream master at
-  `7821940d`. Track release preparation in fork PR #88 and the Python 3.14
-  rename correction in #89.
+- [1.15.2+dc.13](https://github.com/marlon-costa-dc/rope/releases/tag/1.15.2%2Bdc.13)
+  is the latest published release as of 2026-12-11: it versions the benchmark
+  harness in `bench/`, caches the annotation roots of quoted annotation
+  references, and follows dc.12, which repaired the module resolution and test
+  surface duplicated by the upstream-master merge. The dc11 candidate had
+  reconciled the fork's open PRs with the producer and upstream master at
+  `7821940d` (fork PR #88; Python 3.14 rename correction in #89).
 - Upstream base: `40f4a841` (python-rope 1.16.0), merged into the fork on
-  2026-12-01 (lane `sync/upstream-1.16.0-20261201`); the fork version stays
-  1.15.2+dc.11. Rename gate: `rope-bench` `rename_email` and `rename_all`
-  run with `-W error` on the lane venv, zero errors.
+  2026-12-01 (lane `sync/upstream-1.16.0-20261201`), then upstream master at
+  `92917598` on 2026-12-11; the fork version is 1.15.2+dc.13. Rename gate:
+  `rope-bench` `rename_email` and `rename_all` run with `-W error` on the
+  lane venv, zero errors.
 
 ## Upstream contributions
 

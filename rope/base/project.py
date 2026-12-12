@@ -367,16 +367,6 @@ class Project(_Project):
             self.address,
         )
 
-    def _init_source_folders(self):
-        for path in self.prefs.get("source_folders", []):
-            folder = self.get_resource(path)
-            self._custom_source_folders.append(folder)
-
-    # INFO: It was decided not to cache source folders, since:
-    #  - Does not take much time when the root folder contains
-    #    packages, that is most of the time
-    #  - We need a separate resource observer; `self.observer`
-    #    does not get notified about module and folder creations
     def get_files(self) -> list[Resource]:
         return list(self.file_list.get_files())
 

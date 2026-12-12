@@ -1896,34 +1896,45 @@ class SourceBindingIndex:
             cache = self._quoted_reference_cache = {}
         if name in cache:
             return cache[name]
-        roots = []
-        for node in ast.walk(self.pymodule.get_ast()):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                arguments = (
-                    node.args.posonlyargs + node.args.args + node.args.kwonlyargs
+        roots = getattr(self, "_quoted_annotation_roots", None)
+        if roots is None:
+            root_nodes = []
+            for node in ast.walk(self.pymodule.get_ast()):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    arguments = (
+                        node.args.posonlyargs + node.args.args + node.args.kwonlyargs
+                    )
+                    arguments += [
+                        arg
+                        for arg in (node.args.vararg, node.args.kwarg)
+                        if arg is not None
+                    ]
+                    root_nodes.extend(
+                        arg.annotation
+                        for arg in arguments
+                        if arg.annotation is not None
+                    )
+                    if node.returns is not None:
+                        root_nodes.append(node.returns)
+                elif isinstance(node, ast.AnnAssign):
+                    root_nodes.append(node.annotation)
+                elif isinstance(node, _TYPE_ALIAS_TYPES):
+                    root_nodes.append(node.value)
+            roots = self._quoted_annotation_roots = tuple(
+                (
+                    node,
+                    tuple(
+                        part.value
+                        for part in ast.walk(node)
+                        if isinstance(part, ast.Constant)
+                        and isinstance(part.value, str)
+                    ),
                 )
-                arguments += [
-                    arg
-                    for arg in (node.args.vararg, node.args.kwarg)
-                    if arg is not None
-                ]
-                roots.extend(
-                    arg.annotation for arg in arguments if arg.annotation is not None
-                )
-                if node.returns is not None:
-                    roots.append(node.returns)
-            elif isinstance(node, ast.AnnAssign):
-                roots.append(node.annotation)
-            elif isinstance(node, _TYPE_ALIAS_TYPES):
-                roots.append(node.value)
+                for node in root_nodes
+            )
         references = []
-        for node in roots:
-            if not any(
-                isinstance(part, ast.Constant)
-                and isinstance(part.value, str)
-                and name in part.value
-                for part in ast.walk(node)
-            ):
+        for node, strings in roots:
+            if not any(name in value for value in strings):
                 continue
             context = self.context_for_node(node)
             references.extend(
