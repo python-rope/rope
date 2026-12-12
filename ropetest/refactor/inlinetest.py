@@ -638,6 +638,17 @@ class InlineTest(unittest.TestCase):
         self._inline2(self.mod, self.mod.read().index("a_func") + 1)
         self.assertEqual("a = 1\n", self.mod.read())
 
+    def test_inline_ignores_return_in_string_after_if_keyword(self):
+        self.mod.write(dedent("""\
+            def a_func():
+                if"return":
+                    print(1)
+                return 2
+            a = a_func()
+        """))
+        self._inline2(self.mod, self.mod.read().index("a_func") + 1)
+        self.assertEqual('if"return":\n    print(1)\na = 2\n', self.mod.read())
+
     def test_simple_return_values_and_inlining_lonely_functions(self):
         self.mod.write(dedent("""\
             def a_func():
