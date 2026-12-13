@@ -661,6 +661,29 @@ class PatchedASTTest(unittest.TestCase):
             "arguments", ["*", "", "args", "", ",", " ", "**", "", "kwds"]
         )
 
+    def test_function_argument_regions_and_round_trip(self):
+        source = dedent("""\
+            def f(pos: int, /, value: str = "x", *args: bytes,
+                  option: float = 1.0, **kwargs: bool):
+                return value
+        """)
+        ast_frag = patchedast.get_patched_ast(source, True)
+        self.assertEqual(source, patchedast.write_ast(ast_frag))
+
+        arguments = ast_frag.body[0].args
+        parameters = (
+            list(arguments.posonlyargs)
+            + list(arguments.args)
+            + [arguments.vararg]
+            + list(arguments.kwonlyargs)
+            + [arguments.kwarg]
+        )
+        for parameter in parameters:
+            with self.subTest(parameter=parameter.arg):
+                self.assertTrue(hasattr(parameter, "region"))
+                self.assertIsNotNone(parameter.annotation)
+                self.assertTrue(hasattr(parameter.annotation, "region"))
+
     def test_function_node(self):
         source = dedent("""\
             def f():
