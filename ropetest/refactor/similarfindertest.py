@@ -428,3 +428,34 @@ class TemplateTest(unittest.TestCase):
         for code in ('f"#${a}', 'f"{${a}', 'f"{x:${a}'):
             template = similarfinder.CodeTemplate(code)
             self.assertEqual({"a"}, set(template.get_names()), code)
+
+    def test_finding_names_in_tstrings(self):
+        template = similarfinder.CodeTemplate('t"${a}" + T"${b}"\n')
+        self.assertEqual({"a", "b"}, set(template.get_names()))
+
+    def test_finding_names_in_tstrings_with_hash(self):
+        template = similarfinder.CodeTemplate(
+            "t'#${a}' + rt\"#${b}\" + tR'''#\n${c}'''\n"
+        )
+        self.assertEqual({"a", "b", "c"}, set(template.get_names()))
+        self.assertEqual(
+            "t'#1' + rt\"#2\" + tR'''#\n3'''\n",
+            template.substitute({"a": "1", "b": "2", "c": "3"}),
+        )
+
+    def test_ignoring_comments_after_tstrings(self):
+        template = similarfinder.CodeTemplate('t"#${a}"  # ${b}\n')
+        self.assertEqual({"a"}, set(template.get_names()))
+
+    def test_finding_names_after_tstrings_with_nested_quotes(self):
+        template = similarfinder.CodeTemplate('t"{d["#"]}${a}" + ${b}  # ${c}\n')
+        self.assertEqual({"a", "b"}, set(template.get_names()))
+
+    def test_finding_names_in_mixed_f_and_t_strings(self):
+        template = similarfinder.CodeTemplate('f"${a}" + t"${b}"\n')
+        self.assertEqual({"a", "b"}, set(template.get_names()))
+
+    def test_finding_names_in_tstrings_at_end_of_template(self):
+        for code in ('t"#${a}', 't"{${a}', 't"{x:${a}'):
+            template = similarfinder.CodeTemplate(code)
+            self.assertEqual({"a"}, set(template.get_names()), code)

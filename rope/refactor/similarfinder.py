@@ -271,7 +271,7 @@ class StatementMatch(Match):
 class CodeTemplate:
     _name_pattern = re.compile(r"\$\{[^\s\$\}]*\}")
     _fstring_start_pattern = (
-        r"""\b(?P<fstring>[rR][fF]|[fF][rR]?)(?P<quote>'''|"{3}|'|")"""
+        r"""\b(?P<fstring>[rR][fFtT]|[fFtT][rR]?)(?P<quote>'''|"{3}|'|")"""
     )
     _match_pattern = None
 
@@ -296,13 +296,14 @@ class CodeTemplate:
     def _find_names(self):
         """Collect ``${name}`` placeholders outside comments and strings
 
-        Placeholders inside f-strings are collected too, as they stand
-        for the expressions in their replacement fields.  F-strings
-        cannot be matched by a regular expression (since Python 3.12
-        they may contain nested strings using the same quotes), so
-        their extent is found by `_find_string_end()`; otherwise a
-        ``#`` in them, as in ``f"#{h}"``, would be taken for the start
-        of a comment hiding the rest of the line.
+        Placeholders inside f-strings and t-strings (PEP 750, Python
+        3.14+) are collected too, as they stand for the expressions in
+        their replacement fields.  Such strings cannot be matched by a
+        regular expression (since Python 3.12 they may contain nested
+        strings using the same quotes), so their extent is found by
+        `_find_string_end()`; otherwise a ``#`` in them, as in
+        ``f"#{h}"``, would be taken for the start of a comment hiding
+        the rest of the line.
         """
         self.names = {}
         pattern = self._get_pattern()
