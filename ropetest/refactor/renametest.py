@@ -981,6 +981,24 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
         )
         self.assertEqual("value = 42\n", external.read())
 
+    def test_renaming_external_declaration_follows_its_imports(self):
+        external_project = testutils.sample_project()
+        self.addCleanup(testutils.remove_project, external_project)
+        external = testutils.create_module(external_project, "external")
+        external.write("class Original:\n    pass\n")
+        self.project.prefs.add("python_path", external_project.address)
+        mod = testutils.create_module(self.project, "mod")
+        mod.write("from external import Original as Bound\nvalue = Bound()\n")
+        declaration = self.project.find_module("external")
+        changes = Rename(
+            self.project, declaration, declaration.read().index("Original")
+        ).get_changes("Renamed", resources=[mod])
+        self.project.do(changes)
+        self.assertEqual(
+            "from external import Renamed as Bound\nvalue = Bound()\n",
+            mod.read(),
+        )
+
     def test_renaming_external_import_does_not_resolve_unrelated_import(self):
         invalid = testutils.create_module(self.project, "invalid")
         invalid.write("def broken(:\n")
