@@ -166,3 +166,17 @@ alone does not prove what a consumer imports.
 
 The historical `datacosmos` branch remains published. Reconcile its consumer
 pins before retiring it.
+
+## Cross-root declaration rename delivery
+
+- [Fork PR #100](https://github.com/marlon-costa-dc/rope/pull/100): a rename
+  that starts at a declaration in a module outside the project (a sibling
+  root on `python_path`) now renames every `from <module> import <name>` in
+  the project. The external-import preservation of `a82cd38` applies only to
+  renames that start at a local usage. Diagnosis path for the next time a
+  multi-root rename leaves consumers unchanged: the finder returns the
+  import occurrence and `same_pyname` is true, but
+  `Rename._get_preserved_imports` keeps the original name.
+- Consumer: FLEXT Infra
+  `test_native_rename_plan_captures_three_roots_before_any_effect[class]`
+  fails on `0.12.0-dev` with dc.13 until the pin moves past this PR.
