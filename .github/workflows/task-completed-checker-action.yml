@@ -1,14 +1,44 @@
-name: 'PR Tasks Completed Check'
+# Copyright (c) 2026 Datacosmos Consultoria Ltda.
+# SPDX-License-Identifier: LGPL-3.0-or-later
+name: PR Tasks Completed Check
+
 on:
-  pull_request_target:
-    types: [opened, edited]
+  pull_request:
+    types: [opened, reopened, synchronize, edited]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   task-check:
+    name: Task Completed Checker
     runs-on: ubuntu-latest
-    permissions:
-      checks: write
+    timeout-minutes: 2
     steps:
-      - uses: kentaro-m/task-completed-checker-action@15aa21278f36c35b1006de5c65efa6b04e7b02bf # v0.1.0
-        with:
-          repo-token: "${{ secrets.GITHUB_TOKEN }}"
+      - name: Verify the pull request checklist
+        shell: python
+        run: |
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+          body = event["pull_request"].get("body") or ""
+          body = re.sub(
+              r"<!-- ignore-task-list-start -->.*?<!-- ignore-task-list-end -->",
+              "",
+              body,
+              flags=re.DOTALL,
+          )
+          tasks = re.findall(r"^\s*[-*+] \[([ xX])\] (.+)$", body, flags=re.MULTILINE)
+          pending = [text for state, text in tasks if state == " "]
+          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
+              summary.write(f"{len(tasks) - len(pending)} of {len(tasks)} checklist tasks completed.\n")
+              for text in pending:
+                  summary.write(f"\n    {text}\n")
+          if pending:
+              raise SystemExit("Complete the unchecked tasks in the pull request description.")

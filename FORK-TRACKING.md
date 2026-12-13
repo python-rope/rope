@@ -26,6 +26,25 @@ Open follow-ups for the `marlon-costa-dc/rope` fork. Update this file whenever a
   `rope-bench` `rename_email` and `rename_all` run with `-W error` on the
   lane venv, zero errors.
 
+## Fork CI execution
+
+<!-- Revision 2026-12-13.1 · Marlon Costa <marlon.costa@datacosmos.com.br> · Datacosmos -->
+
+- PRs and pushes to `dc-use` run `native-contract`, including `make setup`,
+  `make check`, `make docs`, `make build` and `make test`. Black runs through
+  the declared pre-commit hook. The native test suite retains coverage.
+- The cross-platform workflow runs Windows and macOS tests for PR changes
+  to platform-sensitive paths declared in `compatibility.yml`. Packaging,
+  benchmark, filesystem, process and autoimport owners are included.
+  New platform-sensitive owners must be added to that path list.
+- Run **Cross-platform compatibility** manually on the desired branch for
+  the complete Linux, Windows and macOS matrix with signed Codecov upload.
+  These extra jobs do not repeat on integration pushes.
+- The standalone Black workflow is available manually. CodeQL and package
+  publication keep their existing triggers and checks.
+- PR checklist validation reads the event payload without checkout or token
+  permissions. Its existing ignore-task-list markers remain supported.
+
 ## Upstream contributions
 
 Merged: [#906](https://github.com/python-rope/rope/pull/906),
