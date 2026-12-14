@@ -20,6 +20,24 @@ class SimilarFinderTest(unittest.TestCase):
         pymodule = self.project.get_pymodule(self.mod)
         return similarfinder.SimilarFinder(pymodule, **kwds)
 
+    def test_calls_matches_import_identity_across_arities_and_shadowing(self):
+        finder = self._create_finder(
+            "from pathlib import Path as P\n"
+            "import pathlib\n"
+            "use(P())\n"
+            "use(pathlib.Path(root, name))\n"
+            "use(P(*parts))\n"
+            "use(P)\n"
+            "use(other.Path(root))\n"
+            "def inner(P):\n"
+            "    use(P(root))\n"
+        )
+        matches = finder.get_matches("${value}", {"value": "calls=pathlib.Path"})
+        self.assertEqual(
+            ["P()", "pathlib.Path(root, name)", "P(*parts)"],
+            [self.mod.read()[slice(*match.get_region())] for match in matches],
+        )
+
     def test_guarded_wildcard_requires_same_unmodified_receiver(self):
         for body, expected in [
             ("if value.ready: use(value)", 1),

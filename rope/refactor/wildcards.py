@@ -26,6 +26,7 @@ class DefaultWildcard:
     ``key1=value1,key2=value2,...`` format.  Possible keys are:
 
     * name - for checking the reference
+    * calls - match a direct call to the specified binding, regardless of arguments
     * type - for checking the type
     * object - for checking the object
     * instance - for checking types but similar to builtin isinstance
@@ -58,6 +59,7 @@ class DefaultWildcard:
                 "type",
                 "instance",
                 "name",
+                "calls",
                 "exact",
                 "unsure",
                 "scalar",
@@ -68,6 +70,7 @@ class DefaultWildcard:
                 raise ValueError(f"Unsupported wildcard constraints: {sorted(unknown)}")
             for key in (
                 "name",
+                "calls",
                 "object",
                 "type",
                 "instance",
@@ -101,6 +104,13 @@ class DefaultWildcard:
         ):
             return False
         if "guarded_by" in args and not self._guarded_by(suspect, args["guarded_by"]):
+            return False
+        if "calls" in args and not (
+            isinstance(suspect.node, ast.Call)
+            and _CheckObject(self.project, args["calls"], "name")(
+                suspect.pymodule, suspect.node.func
+            )
+        ):
             return False
         return self._check_object(args, suspect)
 
