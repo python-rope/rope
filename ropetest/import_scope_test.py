@@ -166,3 +166,33 @@ def f(convert):
     assert sorted(start for start, *_ in refs) == [
         source.index(name) for name in ("m.A", "m.B", "m.D")
     ]
+
+
+def test_external_assignment_keeps_import_identity():
+    for source, nested in (
+        ("import a as x\ndef f():\n global x\n x=2\n return x\n", False),
+        ("def outer():\n import a as x\n def f():\n  nonlocal x\n  x=2\n  return x\n", True),
+    ):
+        module = subject(source)
+        scope = module.get_scope()
+        if nested:
+            scope, = scope.get_scopes()
+        child, = scope.get_scopes()
+        assert child.lookup("x") is scope.lookup("x")
+        refs = module.get_source_binding_index().name_references("x", scope)
+        assert [ref.context.access for ref in refs] == ["write", "read"]
+
+
+def test_version_branch_requires_an_earlier_unambiguous_import():
+    from rope.base import pyobjects
+
+    body = "class Yes: pass\nclass No: pass\nif s.version_info >= (3,):\n result=Yes\nelse:\n result=No\n"
+    direct = "import sys as s\n"
+    module = subject(direct + body)
+    assert module["result"].get_object() is module["Yes"].get_object()
+    for source in (
+        body + direct,
+        "if flag:\n import fake as s\nelse:\n import sys as s\n" + body,
+        direct + "s.version_info=(0,)\n" + body,
+    ):
+        assert subject(source)["result"].get_object() is pyobjects.get_unknown()

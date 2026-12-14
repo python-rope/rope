@@ -979,10 +979,15 @@ class _ScopeVisitor(_ExpressionVisitor):
         else:
             return None
 
+    def _bind(self, name, pyname):
+        """Only a local binding may replace a name in this scope."""
+        if name not in self.external_names:
+            self.names[name] = pyname
+
     def _ClassDef(self, node):
         pyclass = PyClass(self.pycore, node, self.owner_object)
         pyclass._base_name_binding = self.names.get(node.name)
-        self.names[node.name] = pynamesdef.DefinedName(pyclass)
+        self._bind(node.name, pynamesdef.DefinedName(pyclass))
         self.defineds.append(pyclass)
 
     def _FunctionDef(self, node):
@@ -1002,12 +1007,15 @@ class _ScopeVisitor(_ExpressionVisitor):
 
                     lineno = utils.guess_def_lineno(self.get_module(), node)
 
-                    self.names[node.name] = pynamesdef.EvaluatedName(
-                        _eval, module=self.get_module(), lineno=lineno
+                    self._bind(
+                        node.name,
+                        pynamesdef.EvaluatedName(
+                            _eval, module=self.get_module(), lineno=lineno
+                        ),
                     )
                     break
         else:
-            self.names[node.name] = pynamesdef.DefinedName(pyfunction)
+            self._bind(node.name, pynamesdef.DefinedName(pyfunction))
         self.defineds.append(pyfunction)
 
     def _AsyncFunctionDef(self, node):
@@ -1021,7 +1029,7 @@ class _ScopeVisitor(_ExpressionVisitor):
 
     def _TypeAlias(self, node):
         _AssignVisitor(self).visit(node)
-        pyname = self.names[node.name.id]
+        pyname = self.names.get(node.name.id)
         if (
             isinstance(pyname, pynamesdef.AssignedName)
             and pyname.get_definition_location()[1] is None
@@ -1070,7 +1078,7 @@ class _ScopeVisitor(_ExpressionVisitor):
         if isinstance(pyname, pynamesdef.AssignedName):
             if assignment is not None:
                 pyname.assignments.append(assignment)
-            self.names[name] = pyname
+            self._bind(name, pyname)
 
     def _update_evaluated(
         self, targets, assigned, evaluation="", eval_type=False, type_hint=None
@@ -1117,13 +1125,11 @@ class _ScopeVisitor(_ExpressionVisitor):
     def _Import(self, node):
         for alias in node.names:
             name = alias.asname or alias.name.partition(".")[0]
-            if name in self.external_names:
-                continue
             imported = pynamesdef.ImportedModule(
                 self.get_module(), alias.name if alias.asname else name
             )
             if not self._is_ignored_import(imported):
-                self.names[name] = imported
+                self._bind(name, imported)
 
     def _ImportFrom(self, node):
         level = 0
@@ -1142,10 +1148,7 @@ class _ScopeVisitor(_ExpressionVisitor):
         else:
             for alias in node.names:
                 name = alias.asname or alias.name
-                if name not in self.external_names:
-                    self.names[name] = pynamesdef.ImportedName(
-                        imported_module, alias.name
-                    )
+                self._bind(name, pynamesdef.ImportedName(imported_module, alias.name))
 
     def _is_ignored_import(self, imported_module):
         if not self.pycore.project.prefs.get("ignore_bad_imports", False):

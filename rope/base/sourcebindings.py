@@ -1960,8 +1960,10 @@ class SourceBindingIndex:
         """Return only the type operand of a resolved typing.cast call."""
         from rope.base import builtins, evaluate
 
-        operand = call.args[0] if call.args else next(
-            (kw.value for kw in call.keywords if kw.arg == "typ"), None
+        operand = (
+            call.args[0]
+            if call.args
+            else next((kw.value for kw in call.keywords if kw.arg == "typ"), None)
         )
         if not isinstance(operand, (ast.Constant, ast.Subscript, ast.BinOp)):
             return None
@@ -2037,6 +2039,24 @@ class SourceBindingIndex:
         cache[name] = tuple(references)
         return cache[name]
 
+    @staticmethod
+    def annotation_arguments(node, environment):
+        """Separate type operands from runtime values using the resolved origin."""
+        from rope.base import builtins, evaluate
+
+        binding = evaluate.eval_node(environment, node.value)
+        origin = None if binding is None else binding.get_object()
+        arguments = (
+            node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
+        )
+        if builtins._is_runtime_form(origin, typing.Literal):
+            return (), arguments
+        if builtins._is_runtime_class(
+            origin, typing.Annotated
+        ) or builtins._is_runtime_form(origin, typing.Annotated):
+            return arguments[:1], arguments[1:]
+        return arguments, ()
+
     def _quoted_type_operands(self, node, source, coordinates, context, name):
         from rope.base import builtins, evaluate
 
@@ -2111,17 +2131,7 @@ class SourceBindingIndex:
             yield from self._quoted_type_operands(
                 node.value, source, coordinates, context, name
             )
-            binding = evaluate.eval_node(context.environment, node.value)
-            origin = None if binding is None else binding.get_object()
-            arguments = (
-                node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
-            )
-            if builtins._is_runtime_form(origin, typing.Literal):
-                return
-            if builtins._is_runtime_class(
-                origin, typing.Annotated
-            ) or builtins._is_runtime_form(origin, typing.Annotated):
-                arguments = arguments[:1]
+            arguments, _ = self.annotation_arguments(node, context.environment)
             for argument in arguments:
                 yield from self._quoted_type_operands(
                     argument, source, coordinates, context, name
