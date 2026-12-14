@@ -43,8 +43,52 @@ class DefaultWildcard:
     def get_name(self):
         return "default"
 
+    @staticmethod
+    def compile_constraints(constraints):
+        """Validate every alternative before matching and preserve native dispatch."""
+        choices = (
+            (constraints,) if isinstance(constraints, (str, dict)) else constraints
+        )
+        alternatives = tuple(parse_arg(choice) for choice in choices)
+        if not alternatives:
+            raise ValueError("A wildcard requires at least one alternative")
+        for args in alternatives:
+            unknown = args.keys() - {
+                "object",
+                "type",
+                "instance",
+                "name",
+                "exact",
+                "unsure",
+                "scalar",
+                "string_literal",
+                "guarded_by",
+            }
+            if unknown:
+                raise ValueError(f"Unsupported wildcard constraints: {sorted(unknown)}")
+            for key in (
+                "name",
+                "object",
+                "type",
+                "instance",
+                "guarded_by",
+                "string_literal",
+            ):
+                if key in args and not isinstance(args[key], str):
+                    raise ValueError(f"Expected a value for wildcard constraint {key}")
+            if "guarded_by" in args and not args["guarded_by"].isidentifier():
+                raise ValueError("A guard must name an attribute")
+            if "string_literal" in args:
+                re.compile(args["string_literal"])
+        return "default", alternatives
+
     def matches(self, suspect, arg=""):
-        args = parse_arg(arg)
+        if isinstance(arg, tuple):
+            return any(self.matches(suspect, item) for item in arg)
+        if isinstance(arg, str) and arg:
+            _, (args,) = self.compile_constraints(arg)
+        else:
+            args = parse_arg(arg)
 
         if not self._check_exact(args, suspect):
             return False

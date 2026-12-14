@@ -1,7 +1,7 @@
 import unittest
 from textwrap import dedent
 
-from rope.refactor import similarfinder
+from rope.refactor import similarfinder, wildcards
 from ropetest import testutils
 
 
@@ -48,6 +48,17 @@ class SimilarFinderTest(unittest.TestCase):
         self.assertEqual(1, len(matches))
         start, end = matches[0].get_capture_region("arg")
         self.assertEqual('"r" "t"', finder.source[start:end])
+
+    def test_compile_constraints_validates_all_alternatives(self):
+        compile_args = wildcards.DefaultWildcard.compile_constraints
+        with self.assertRaises(ValueError):
+            compile_args(["scalar", "unsupported=yes"])
+        finder = self._create_finder('use("a")\nuse("b")\nuse("c")\n')
+        choices = compile_args(["string_literal=a", "string_literal=b"])
+        matches = finder.get_matches("use(${arg})", {"arg": choices})
+        self.assertEqual(2, len(list(matches)))
+        with self.assertRaises(ValueError):
+            list(finder.get_matches("use(${arg})", {"arg": "unsupported=yes"}))
 
     def _assert_try_else_with_finally_regions(self, handler):
         source = dedent(
