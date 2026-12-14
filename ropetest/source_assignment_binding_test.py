@@ -47,3 +47,32 @@ def test_name_offsets_exclude_literals_and_comments_and_include_fstrings():
         source.index('árvore'),
         source.rindex('árvore'),
     )
+
+
+def test_occurrences_share_tokens_until_source_changes(tmp_path, monkeypatch):
+    from rope.base.libutils import get_string_module
+    from rope.refactor.occurrences import Finder
+
+    project = Project(str(tmp_path), save_objectdb=False, save_history=False)
+    try:
+        modules = [
+            get_string_module(project, f"left = {i}\nright = left\n")
+            for i in range(40)
+        ]
+        scanned = []
+        tokenize = codeanalyze._token_names
+
+        def count(source):
+            scanned.append(source)
+            return tokenize(source)
+
+        monkeypatch.setattr(codeanalyze, "_token_names", count)
+        for name, expected in (("left", 2), ("right", 1)):
+            finder = Finder(project, name)
+            for module in modules:
+                assert len(list(finder.find_occurrences(pymodule=module))) == expected
+        assert len(scanned) == len(set(scanned))
+        changed = get_string_module(project, "right = 0\n")
+        assert not list(Finder(project, "left").find_occurrences(pymodule=changed))
+    finally:
+        project.close()

@@ -1086,6 +1086,7 @@ class SourceBindingIndex:
         self._attribute_write_index = None
         self._name_write_index = None
         self._name_accesses = None
+        self._token_offsets = None
         self.source = pymodule.source_code
         self.fragments = []
         self._fragment_positions = {}
@@ -1369,6 +1370,12 @@ class SourceBindingIndex:
                     members.add(node.attr)
             self._name_accesses = names, frozenset(members.union(names))
         return self._name_accesses
+
+    def name_offsets(self, name):
+        """Keep the token table for the lifetime of this source revision."""
+        if self._token_offsets is None:
+            self._token_offsets = codeanalyze._name_offsets(self.source)
+        return self._token_offsets.get(name, ())
 
     def accessed_names(self):
         """Return identifiers used as names or attributes, excluding literal text."""
