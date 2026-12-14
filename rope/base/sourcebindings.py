@@ -1144,11 +1144,16 @@ class SourceBindingIndex:
         selected = set(lines)
         changes = codeanalyze.ChangeCollector(self.source)
         tree = self.global_reference.node
-        pending = [tree]
+        pending = [(tree, False)]
         while pending and selected:
-            node = pending.pop()
-            if isinstance(node, (ast.JoinedStr, ast.pattern)):
+            node, formatted = pending.pop()
+            if isinstance(node, ast.pattern):
                 continue
+            if isinstance(node, ast.FormattedValue):
+                _, end = self._span(node.value)
+                if self.source[end:].lstrip().startswith("="):
+                    continue
+                formatted = True
             if (
                 isinstance(node, ast.Attribute)
                 and node.lineno in selected
@@ -1160,11 +1165,14 @@ class SourceBindingIndex:
                     self.source[start - 1 : start] != "("
                     or self.source[end : end + 1] != ")"
                 ):
-                    changes.add_change(start, start, "(")
-                    changes.add_change(end, end, ")")
+                    changes.add_change(start, start, "(\n" if formatted else "(")
+                    changes.add_change(end, end, "\n)" if formatted else ")")
                 selected.remove(node.lineno)
-            pending.extend(ast.iter_child_nodes(node))
-        return changes.get_changed() or self.source
+            pending.extend((child, formatted) for child in ast.iter_child_nodes(node))
+        result = changes.get_changed()
+        if result and ast.dump(ast.parse(result)) != ast.dump(tree):
+            raise exceptions.RefactoringError("Grouping would change the expression")
+        return result or self.source
 
     def import_dependencies(self, package):
         """Return runtime and exclusively type-checked import targets.
