@@ -471,6 +471,10 @@ class _UnboundNameFinder(ast.RopeNodeVisitor):
                 if hasattr(child, "lineno"):
                     child.lineno = node.lineno
             self._visit_annotation(parsed)
+        elif isinstance(node, ast.JoinedStr):
+            # The replacement expressions use normal Python names; the
+            # literal text is not a quoted type annotation.
+            self.visit(node)
         elif isinstance(node, (ast.Name, ast.Attribute)):
             self.visit(node)
         elif isinstance(node, ast.Subscript):
