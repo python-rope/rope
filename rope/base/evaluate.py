@@ -81,6 +81,11 @@ def _header_version_guard(module, names, node):
         for statement in node.body + node.orelse
     ):
         return None
+    return version_guard(module, node, names=names)
+
+
+def version_guard(module, node, *, names=None):
+    """Resolve a version branch from the header or the indexed lexical scope."""
     test = node.test
     if not (
         isinstance(test, ast.Compare)
@@ -91,13 +96,33 @@ def _header_version_guard(module, names, node):
         and isinstance(test.comparators[0], ast.Tuple)
     ):
         return None
-    binding = names.get(test.left.value.id)
+    name = test.left.value.id
+    if names is None:
+        index = module._get_source_binding_index()
+        context = index.context_for_node(test)
+        if context is None or index.attribute_writes("version_info"):
+            return None
+        binding = context.environment.lookup(name)
+        if not isinstance(binding, rope.base.pynames.ImportedModule):
+            return None
+        scope = context.structural_scope
+        declarations = index.import_bindings(scope).get(name, ())
+        if (
+            len(declarations) != 1
+            or declarations[0].region[1] > index._span(test)[0]
+            or declarations[0] not in index.import_layouts(scope=scope)
+        ):
+            return None
+        if index.name_writes(binding, name):
+            return None
+    else:
+        binding = names.get(name)
     if not (
         isinstance(binding, rope.base.pynames.ImportedModule)
         and binding.importing_module is module
         and binding.module_name == "sys"
         and binding.level == 0
-        and _has_stdlib_import_prelude(module, node)
+        and (names is None or _has_stdlib_import_prelude(module, node))
     ):
         return None
     namespace = binding.get_object()

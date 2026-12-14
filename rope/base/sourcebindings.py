@@ -269,6 +269,7 @@ class SourceAssignmentLayout:
     string_sequence: tuple[str, ...] | None
     type_parameters: tuple[tuple[str, tuple[int, int]], ...]
     string_tokens: tuple[tuple[str, tuple[int, int]], ...] | None = None
+    attribute_docstring: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -1085,6 +1086,8 @@ class SourceBindingIndex:
         self._pending_bodies = {}
         self._attribute_write_index = None
         self._name_write_index = None
+        self._name_accesses = None
+        self._token_offsets = None
         self.source = pymodule.source_code
         self.fragments = []
         self._fragment_positions = {}
@@ -1355,13 +1358,86 @@ class SourceBindingIndex:
             for callee in callees
         )
 
-    def import_layouts(self):
-        """Expose indexed import boundaries without moving or reparsing them."""
+    def _accesses(self):
+        if self._name_accesses is None:
+            self._complete()
+            names = {}
+            members = set()
+            for fragment in self.fragments:
+                node = fragment.context.source_node
+                if isinstance(node, ast.Name):
+                    names.setdefault(node.id, []).append(fragment)
+                elif isinstance(node, ast.Attribute):
+                    members.add(node.attr)
+            self._name_accesses = names, frozenset(members.union(names))
+        return self._name_accesses
+
+    def name_offsets(self, name):
+        """Keep the token table for the lifetime of this source revision."""
+        if self._token_offsets is None:
+            self._token_offsets = codeanalyze._name_offsets(self.source)
+        return self._token_offsets.get(name, ())
+
+    def accessed_names(self):
+        """Return identifiers used as names or attributes, excluding literal text."""
+        return self._accesses()[1]
+
+    def name_references(self, name, scope=None):
+        """Return source reads, stores and deletions resolving to one lexical name."""
+        if scope is None:
+            scope = self.pymodule.get_scope()
+        elif scope.pyobject.get_module() is not self.pymodule:
+            raise ValueError("reference scope belongs to another source module")
+        binding = scope.lookup(name)
+        names, _ = self._accesses()
+        return tuple(
+            ref
+            for ref in names.get(name, ())
+            if ref.context.environment.lookup(name) is binding
+        )
+
+    def import_layouts(self, *, scope=None):
+        """Return all imports, or only statements directly in the requested body."""
+        if scope is None:
+            return tuple(layout for _, layout in self._import_declarations())
+        if scope.pyobject.get_module() is not self.pymodule:
+            raise ValueError("import scope belongs to another source module")
+        return tuple(layout for _, layout in self._import_declarations(scope))
+
+    def import_bindings(self, scope=None):
+        """Group import declarations by the name bound in the requested scope.
+
+        Preserve competing declarations. A single statement can bind names
+        in multiple scopes through global and nonlocal directives.
+        """
+        if scope is None:
+            scope = self.pymodule.get_scope()
+        elif scope.pyobject.get_module() is not self.pymodule:
+            raise ValueError("import scope belongs to another source module")
+        bindings = {}
+        for owner, layout in self._import_declarations():
+            for name, alias, _ in layout.aliases:
+                if name == "*":
+                    continue
+                local = alias or name.partition(".")[0]
+                if self._binding_owner(owner, local).resolve() is scope:
+                    bindings.setdefault(local, []).append(layout)
+        return {name: tuple(entries) for name, entries in bindings.items()}
+
+    def _import_declarations(self, scope=None):
         from rope.base import worder
 
-        layouts = []
-        for fragment in self.fragments:
-            node = fragment.context.source_node
+        self._complete()
+        if scope is None:
+            contexts = (fragment.context for fragment in self.fragments)
+        else:
+            contexts = (
+                self.context_for_node(node)
+                for node in scope.pyobject.get_ast().body
+                if isinstance(node, (ast.Import, ast.ImportFrom))
+            )
+        for context in contexts:
+            node = context.source_node
             if not isinstance(node, (ast.Import, ast.ImportFrom)):
                 continue
             start, end = self._span(node)
@@ -1376,7 +1452,8 @@ class SourceBindingIndex:
                 first = words._find_first_non_space_char(4)
                 last = words._find_last_non_space_char(keyword - 1)
                 provider = (start + first, start + last + 1)
-            layouts.append(
+            yield (
+                context._structural_scope,
                 SourceImportLayout(
                     (start, end),
                     provider,
@@ -1397,9 +1474,8 @@ class SourceBindingIndex:
                             ),
                         )
                     ),
-                )
+                ),
             )
-        return tuple(layouts)
 
     def string_mapping_arguments(
         self,
@@ -1634,7 +1710,8 @@ class SourceBindingIndex:
         if owner.get_module() is not self.pymodule:
             raise ValueError("assignment scope belongs to another source module")
         assignments = []
-        for node in owner.get_ast().body:
+        body = owner.get_ast().body
+        for position, node in enumerate(body):
             if not (
                 isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign))
                 or (_TYPE_ALIAS_TYPES and isinstance(node, _TYPE_ALIAS_TYPES))
@@ -1662,11 +1739,28 @@ class SourceBindingIndex:
             root = value
             while isinstance(root, ast.Attribute):
                 root = root.value
+            # PEP 258 attaches a following string statement to a simple
+            # assignment, independently of whitespace and physical lines.
+            docstring = None
+            if (
+                isinstance(node, (ast.Assign, ast.AnnAssign))
+                and len(targets) == 1
+                and isinstance(targets[0], (ast.Name, ast.Attribute))
+                and position + 1 < len(body)
+            ):
+                following = body[position + 1]
+                if (
+                    isinstance(following, ast.Expr)
+                    and isinstance(following.value, ast.Constant)
+                    and isinstance(following.value.value, str)
+                ):
+                    docstring = self._span(following)
             assignments.append(
                 SourceAssignmentLayout(
                     kind=type(node).__name__,
                     region=self._span(node),
                     targets=selected,
+                    attribute_docstring=docstring,
                     value=self._span(value) if value is not None else None,
                     annotation=(
                         self._span(annotation) if annotation is not None else None
@@ -1888,6 +1982,30 @@ class SourceBindingIndex:
                     known.add(id(node))
         return tuple(self._opaque_references)
 
+    def _cast_annotation(self, call):
+        """Return only the type operand of a resolved typing.cast call."""
+        from rope.base import builtins, evaluate
+
+        operand = (
+            call.args[0]
+            if call.args
+            else next((kw.value for kw in call.keywords if kw.arg == "typ"), None)
+        )
+        if not isinstance(operand, (ast.Constant, ast.Subscript, ast.BinOp)):
+            return None
+        if not any(
+            isinstance(part, ast.Constant) and isinstance(part.value, str)
+            for part in ast.walk(operand)
+        ):
+            return None
+        environment = self.context_for_node(call).environment
+        binding = evaluate.eval_node(environment, call.func)
+        if binding is not None and builtins._is_runtime_form(
+            binding.get_object(), typing.cast
+        ):
+            return operand
+        return None
+
     def quoted_annotation_references(self, name):
         """Index native type operands in quoted annotations, never literal values."""
         self._complete()
@@ -1916,6 +2034,10 @@ class SourceBindingIndex:
                     )
                     if node.returns is not None:
                         root_nodes.append(node.returns)
+                elif isinstance(node, ast.Call):
+                    operand = self._cast_annotation(node)
+                    if operand is not None:
+                        root_nodes.append(operand)
                 elif isinstance(node, ast.AnnAssign):
                     root_nodes.append(node.annotation)
                 elif isinstance(node, _TYPE_ALIAS_TYPES):
@@ -1942,6 +2064,24 @@ class SourceBindingIndex:
             )
         cache[name] = tuple(references)
         return cache[name]
+
+    @staticmethod
+    def annotation_arguments(node, environment):
+        """Separate type operands from runtime values using the resolved origin."""
+        from rope.base import builtins, evaluate
+
+        binding = evaluate.eval_node(environment, node.value)
+        origin = None if binding is None else binding.get_object()
+        arguments = (
+            node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
+        )
+        if builtins._is_runtime_form(origin, typing.Literal):
+            return (), arguments
+        if builtins._is_runtime_class(
+            origin, typing.Annotated
+        ) or builtins._is_runtime_form(origin, typing.Annotated):
+            return arguments[:1], arguments[1:]
+        return arguments, ()
 
     def _quoted_type_operands(self, node, source, coordinates, context, name):
         from rope.base import builtins, evaluate
@@ -2017,17 +2157,7 @@ class SourceBindingIndex:
             yield from self._quoted_type_operands(
                 node.value, source, coordinates, context, name
             )
-            binding = evaluate.eval_node(context.environment, node.value)
-            origin = None if binding is None else binding.get_object()
-            arguments = (
-                node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
-            )
-            if builtins._is_runtime_form(origin, typing.Literal):
-                return
-            if builtins._is_runtime_class(
-                origin, typing.Annotated
-            ) or builtins._is_runtime_form(origin, typing.Annotated):
-                arguments = arguments[:1]
+            arguments, _ = self.annotation_arguments(node, context.environment)
             for argument in arguments:
                 yield from self._quoted_type_operands(
                     argument, source, coordinates, context, name
@@ -2340,7 +2470,7 @@ class SourceBindingIndex:
             return "ambiguous"
         return "absent"
 
-    def _header_binding_owner(self, owner, name):
+    def _binding_owner(self, owner, name):
         if owner.parent is None:
             return owner
         _, globals_, nonlocals = self._class_lexical_symbols(owner.node)
@@ -2372,7 +2502,7 @@ class SourceBindingIndex:
         )
 
     def _register_header_binding(self, owner, target, value):
-        declaring = self._header_binding_owner(owner, target.id)
+        declaring = self._binding_owner(owner, target.id)
         declaring.header_slots.setdefault(target.id, []).append(
             pynames.AssignmentValue(value, branch_context=self._branch_context)
         )

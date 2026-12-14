@@ -170,6 +170,8 @@ def _infer_assignment_path(pyname, index, context, recursive, read_point=None):
                 selected = context.get(branch)
                 if selected is None and _is_type_checking(branch.test, pyname.module):
                     selected = True
+                if selected is None:
+                    selected = evaluate.version_guard(pyname.module, branch)
             if selected is not None and selected != arm:
                 break
             if selected is None:

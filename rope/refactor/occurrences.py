@@ -90,7 +90,7 @@ class Finder:
             else {}
         )
         offsets = (
-            set(self._textual_finder.find_offsets(tools.source_code)) | quoted.keys()
+            set(self._textual_finder.find_offsets(tools.pymodule)) | quoted.keys()
         )
         for offset in sorted(offsets):
             occurrence = Occurrence(tools, offset, quoted.get(offset))
@@ -387,18 +387,14 @@ class _TextualFinder:
         self.name = name
         self.docs = docs
 
-    def find_offsets(self, source: str) -> Iterator[int]:
+    def find_offsets(self, pymodule) -> Iterator[int]:
+        source = pymodule.source_code
         if not self._fast_file_query(source):
             return
         if self.docs:
-            searcher = self._normal_search
+            yield from self._normal_search(source)
         else:
-            searcher = self._token_search
-        yield from searcher(source)
-
-    def _token_search(self, source: str) -> Iterator[int]:
-        """Yield the offsets of every NAME token equal to the searched name."""
-        yield from codeanalyze.name_offsets(source, self.name)
+            yield from pymodule.get_source_binding_index().name_offsets(self.name)
 
     def _normal_search(self, source: str) -> Iterator[int]:
         current = 0
