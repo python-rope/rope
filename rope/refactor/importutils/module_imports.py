@@ -4,6 +4,21 @@ from rope.base import ast, exceptions, pynames, pynamesdef, utils
 from rope.refactor.importutils import actions, importinfo
 
 
+def _resolve_assigned_names(
+    name: Union[pynamesdef.AssignedName, pynames.ImportedName],
+) -> List:
+    """Follow import aliases to the underlying assigned names."""
+    while isinstance(name, pynames.ImportedName):
+        try:
+            name = name.imported_module.get_object().get_attribute(
+                name.imported_name,
+            )
+        except exceptions.AttributeNotFoundError:
+            return []
+    assert isinstance(name, pynamesdef.AssignedName)
+    return name.assignments
+
+
 class ModuleImports:
     def __init__(self, project, pymodule, import_filter=None):
         self.project = project
@@ -30,19 +45,6 @@ class ModuleImports:
         return visitor.unbound
 
     def _get_all_star_list(self, pymodule):
-        def _resolve_name(
-            name: Union[pynamesdef.AssignedName, pynames.ImportedName],
-        ) -> List:
-            while isinstance(name, pynames.ImportedName):
-                try:
-                    name = name.imported_module.get_object().get_attribute(
-                        name.imported_name,
-                    )
-                except exceptions.AttributeNotFoundError:
-                    return []
-            assert isinstance(name, pynamesdef.AssignedName)
-            return name.assignments
-
         result = set()
         try:
             all_star_list = pymodule.get_attribute("__all__")
@@ -50,7 +52,7 @@ class ModuleImports:
             return result
 
         assignments = [
-            assignment.ast_node for assignment in _resolve_name(all_star_list)
+            assignment.ast_node for assignment in _resolve_assigned_names(all_star_list)
         ]
 
         # FIXME: Need a better way to recursively infer possible values.
@@ -69,22 +71,23 @@ class ModuleImports:
                     elif isinstance(el, ast.Starred):
                         assignments.append(el.value)
                     else:
-                        if isinstance(el, ast.Constant) and isinstance(el.value, str):
+                        is_str_constant = isinstance(el, ast.Constant) and isinstance(
+                            el.value, str
+                        )
+                        is_name_ref = isinstance(el, ast.Name)
+                        if is_str_constant:
                             result.add(el.value)
-                        elif isinstance(el, ast.Name):
+                        elif is_name_ref:
                             try:
                                 name = pymodule.get_attribute(el.id)
                             except exceptions.AttributeNotFoundError:
                                 continue
                             else:
-                                for av in _resolve_name(name):
-                                    if isinstance(
-                                        av.ast_node,
-                                        ast.Constant,
-                                    ) and isinstance(
-                                        av.ast_node.value,
-                                        str,
-                                    ):
+                                for av in _resolve_assigned_names(name):
+                                    is_str_assignment = isinstance(
+                                        av.ast_node, ast.Constant
+                                    ) and isinstance(av.ast_node.value, str)
+                                    if is_str_assignment:
                                         result.add(av.ast_node.value)
             elif isinstance(assignment, ast.Name):
                 try:
@@ -93,7 +96,8 @@ class ModuleImports:
                     continue
                 else:
                     assignments.extend(
-                        assignment.ast_node for assignment in _resolve_name(name)
+                        assignment.ast_node
+                        for assignment in _resolve_assigned_names(name)
                     )
             elif isinstance(assignment, ast.BinOp):
                 assignments.append(assignment.left)
