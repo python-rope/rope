@@ -2059,6 +2059,38 @@ class SourceBindingIndex:
             return None
         return tuple(zip(strings, (self._span(item) for item in value.elts)))
 
+    @staticmethod
+    def _assignment_targets(node):
+        if isinstance(node, ast.Assign):
+            return node.targets
+        if isinstance(node, _TYPE_ALIAS_TYPES):
+            return (node.name,)
+        return (node.target,)
+
+    def direct_definition_names(self):
+        """Names introduced by direct module definitions, excluding imports.
+
+        A bare annotation creates no value. Augmented assignments require
+        an existing binding, and mutations do not bind their receiver.
+        """
+        names = set()
+        for node in self.pymodule.get_ast().body:
+            if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                names.add(node.name)
+            elif isinstance(node, (ast.Assign, ast.AnnAssign, _TYPE_ALIAS_TYPES)):
+                if node.value is None:
+                    continue
+                targets = list(self._assignment_targets(node))
+                while targets:
+                    target = targets.pop()
+                    if isinstance(target, ast.Name):
+                        names.add(target.id)
+                    elif isinstance(target, (ast.Tuple, ast.List)):
+                        targets.extend(target.elts)
+                    elif isinstance(target, ast.Starred):
+                        targets.append(target.value)
+        return frozenset(names)
+
     def assignment_layouts(
         self,
         scope=None,
@@ -2081,15 +2113,7 @@ class SourceBindingIndex:
                 or (_TYPE_ALIAS_TYPES and isinstance(node, _TYPE_ALIAS_TYPES))
             ):
                 continue
-            targets = (
-                node.targets
-                if isinstance(node, ast.Assign)
-                else (
-                    (node.name,)
-                    if _TYPE_ALIAS_TYPES and isinstance(node, _TYPE_ALIAS_TYPES)
-                    else (node.target,)
-                )
-            )
+            targets = self._assignment_targets(node)
             selected = tuple(
                 (target.id, self._span(target))
                 for target in targets

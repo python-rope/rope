@@ -228,3 +228,28 @@ def test_import_contexts_share_nested_branch_decisions_with_dependencies(tmp_pat
         assert index.quoted_annotation_lines() == (14,)
     finally:
         project.close()
+
+
+def test_direct_definitions_distinguish_rebinding_from_mutation(tmp_path):
+    from rope.base.libutils import get_string_module
+
+    project = Project(str(tmp_path), save_objectdb=False, save_history=False)
+    try:
+        source = dedent("""\
+            from provider import first, other
+            first, (second, *rest) = values
+            class Owner: nested = 1
+            async def action(): ...
+            def run(): local = 1
+            defined: int = 1
+            other: int
+            obj.attr = 42
+            items[[x for x in seq]] = 1
+            if flag: optional = 2
+        """)
+        index = get_string_module(project, source).get_source_binding_index()
+        assert index.direct_definition_names() == {
+            "first", "second", "rest", "Owner", "action", "run", "defined"
+        }
+    finally:
+        project.close()
