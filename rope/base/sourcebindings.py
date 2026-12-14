@@ -1166,6 +1166,46 @@ class SourceBindingIndex:
             pending.extend(ast.iter_child_nodes(node))
         return changes.get_changed() or self.source
 
+    def import_dependencies(self, package):
+        """Return runtime and exclusively type-checked import targets.
+
+        Include imports in local scopes. A type-only branch stays type-only
+        inside nested definitions. Unknown guards retain both runtime paths.
+        """
+        from importlib.util import resolve_name
+
+        from rope.base.oi import soi
+
+        runtime, static = set(), set()
+        pending = [(self.global_reference.node, runtime)]
+        while pending:
+            node, targets = pending.pop()
+            if isinstance(node, ast.Import):
+                targets.update(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                source = resolve_name("." * node.level + (node.module or ""), package)
+                targets.add(source)
+                targets.update(f"{source}.{alias.name}" for alias in node.names)
+            elif isinstance(node, ast.If) and targets is runtime:
+                test = node.test
+                negated = isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not)
+                guard = test.operand if negated else test
+                if soi._is_type_checking(guard, self.pymodule):
+                    checked, active = (
+                        (node.orelse, node.body) if negated else (node.body, node.orelse)
+                    )
+                    pending.extend((child, static) for child in checked)
+                    pending.extend((child, runtime) for child in active)
+                else:
+                    pending.extend((child, runtime) for child in node.body + node.orelse)
+            else:
+                pending.extend(
+                    (child, targets)
+                    for child in ast.iter_child_nodes(node)
+                    if isinstance(child, (ast.stmt, ast.excepthandler, ast.match_case))
+                )
+        return frozenset(runtime), frozenset(static - runtime)
+
     def attribute_writes(self, name):
         """Return matching stores/deletions from this immutable source snapshot."""
         if self._attribute_write_index is None:
