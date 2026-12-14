@@ -6,6 +6,10 @@ class ResourceNotFoundError(RopeError):
     """Resource not found exception"""
 
 
+class InvalidPreferenceKey(RopeError, AttributeError):
+    """Invalid preference name"""
+
+
 class RefactoringError(RopeError):
     """Errors for performing a refactoring"""
 
