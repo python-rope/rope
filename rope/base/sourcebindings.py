@@ -2541,7 +2541,8 @@ class SourceBindingIndex:
         return tuple(
             node.lineno
             for node, strings in self._annotation_roots()
-            if strings and any(
+            if strings
+            and any(
                 self._quoted_type_operands(
                     node, self.source, None, self.context_for_node(node), None
                 )
@@ -3090,7 +3091,12 @@ class SourceBindingIndex:
         if isinstance(node, ast.AnnAssign):
             self._visit(node.target, environment, owner, role, depth + 1)
             self._visit(
-                node.annotation, environment, owner, "variable-annotation", depth + 1, node
+                node.annotation,
+                environment,
+                owner,
+                "variable-annotation",
+                depth + 1,
+                node,
             )
             if node.value is not None:
                 self._visit(node.value, environment, owner, role, depth + 1)
