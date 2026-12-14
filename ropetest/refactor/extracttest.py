@@ -2997,6 +2997,24 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
+    @testutils.only_for_versions_higher("3.15")
+    def test_extract_unpacked_dict_comprehension(self):
+        code = dedent("""\
+            def merge(parts):
+                return {**part for part in parts}
+        """)
+        expression = "{**part for part in parts}"
+        start = code.index(expression)
+        refactored = self.do_extract_variable(
+            code, start, start + len(expression), "merged"
+        )
+        expected = dedent("""\
+            def merge(parts):
+                merged = {**part for part in parts}
+                return merged
+        """)
+        self.assertEqual(refactored, expected)
+
     def test_extract_function_expression_with_assignment_to_attribute(self):
         code = dedent("""\
             class A(object):
