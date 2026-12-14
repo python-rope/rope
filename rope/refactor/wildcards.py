@@ -28,6 +28,7 @@ class DefaultWildcard:
     * object - for checking the object
     * instance - for checking types but similar to builtin isinstance
     * exact - matching only occurrences with the same name as the wildcard
+    * guarded_by - require a positive guard on this name's attribute
     * unsure - matching unsure occurrences
 
     """
@@ -43,9 +44,72 @@ class DefaultWildcard:
 
         if not self._check_exact(args, suspect):
             return False
-        if not self._check_object(args, suspect):
+        if "guarded_by" in args and not self._guarded_by(suspect, args["guarded_by"]):
             return False
-        return True
+        return self._check_object(args, suspect)
+
+    @staticmethod
+    def _guarded_by(suspect, attribute):
+        """Require a positive attribute guard on this binding in the same scope."""
+        node = suspect.node
+        if not isinstance(node, ast.Name) or not isinstance(attribute, str):
+            return False
+        index = suspect.pymodule.get_source_binding_index()
+        context = index.context_for_node(node)
+        binding = context.environment.lookup(node.id)
+        if binding is None:
+            return False
+
+        def same_receiver(expr):
+            return (
+                isinstance(expr, ast.Attribute)
+                and expr.attr == attribute
+                and isinstance(expr.value, ast.Name)
+                and expr.value.id == node.id
+            )
+
+        def rebinds(part):
+            if isinstance(part, ast.Name):
+                return part.id == node.id and isinstance(part.ctx, (ast.Store, ast.Del))
+            if isinstance(part, ast.alias):
+                return (part.asname or part.name.split(".")[0]) in (node.id, "*")
+            if isinstance(
+                part,
+                (
+                    ast.ExceptHandler,
+                    ast.FunctionDef,
+                    ast.AsyncFunctionDef,
+                    ast.ClassDef,
+                    ast.MatchAs,
+                    ast.MatchStar,
+                ),
+            ):
+                return part.name == node.id
+            if isinstance(part, ast.MatchMapping):
+                return part.rest == node.id
+            return same_receiver(part) and isinstance(part.ctx, (ast.Store, ast.Del))
+
+        position = node.lineno, node.col_offset
+        for guard in ast.walk(context.structural_scope.pyobject.get_ast()):
+            if not isinstance(guard, ast.If) or not same_receiver(guard.test):
+                continue
+            first, last = guard.body[0], guard.body[-1]
+            if (
+                not (first.lineno, first.col_offset)
+                <= position
+                < (last.end_lineno, last.end_col_offset)
+            ):
+                continue
+            owner = index.context_for_node(guard.test.value)
+            if (
+                owner.structural_scope is context.structural_scope
+                and owner.environment.lookup(node.id) is binding
+                and not any(
+                    rebinds(part) for stmt in guard.body for part in ast.walk(stmt)
+                )
+            ):
+                return True
+        return False
 
     def _check_object(self, args, suspect):
         kind = None

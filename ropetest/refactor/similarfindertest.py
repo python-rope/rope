@@ -20,6 +20,23 @@ class SimilarFinderTest(unittest.TestCase):
         pymodule = self.project.get_pymodule(self.mod)
         return similarfinder.SimilarFinder(pymodule, **kwds)
 
+    def test_guarded_wildcard_requires_same_unmodified_receiver(self):
+        for body, expected in [
+            ("if value.ready: use(value)", 1),
+            ("if other.ready: use(value)", 0),
+            ("if value.ready: pass\nelse: use(value)", 0),
+            ("if value.ready: value = other; use(value)", 0),
+            ("if value.ready: value.ready = False; use(value)", 0),
+            ("if value.ready: import other as value; use(value)", 0),
+            ("if value.ready: [use(value) for value in others]", 0),
+            ("if value.ready:\n    def inner(value): use(value)", 0),
+            ("if value.ready:\n    if other.ready: use(value)", 1),
+        ]:
+            with self.subTest(body=body):
+                finder = self._create_finder("value = other = None\n" + body + "\n")
+                matches = finder.get_matches("use(${item})", {"item": "guarded_by=ready"})
+                self.assertEqual(expected, len(list(matches)))
+
     def _assert_try_else_with_finally_regions(self, handler):
         source = dedent(
             f"""\
