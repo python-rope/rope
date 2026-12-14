@@ -1174,6 +1174,24 @@ class SourceBindingIndex:
             raise exceptions.RefactoringError("Grouping would change the expression")
         return result or self.source
 
+    def is_stable_import(self, node, binding):
+        """Prove one unconditional import precedes this lexical read."""
+        name = node.id
+        context = self.context_for_node(node)
+        if context is None or self.name_writes(binding, name):
+            return False
+        scope = context.structural_scope
+        while scope is not None and scope.get_defined_names().get(name) is not binding:
+            scope = scope.parent
+        if scope is None:
+            return False
+        declarations = self.import_bindings(scope).get(name, ())
+        return (
+            len(declarations) == 1
+            and declarations[0].region[1] <= self._span(node)[0]
+            and declarations[0] in self.import_layouts(scope=scope)
+        )
+
     def import_dependencies(self, package):
         """Return runtime and exclusively type-checked import targets.
 
