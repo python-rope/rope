@@ -26,9 +26,7 @@ class SimilarFinder:
         """Construct a SimilarFinder"""
         self.source = pymodule.source_code
         try:
-            self.raw_finder = RawSimilarFinder(
-                pymodule.source_code, pymodule.get_ast()
-            )
+            self.raw_finder = RawSimilarFinder(pymodule.source_code, pymodule.get_ast())
         except MismatchedTokenError:
             print("in file %s" % pymodule.resource.path)
             raise
@@ -53,7 +51,10 @@ class SimilarFinder:
             if resource == self.pymodule.get_resource():
                 skip_region = region
         return self.raw_finder.get_matches(
-            code, start=start, end=end, skip=skip_region,
+            code,
+            start=start,
+            end=end,
+            skip=skip_region,
             does_match=partial(self._does_match, dict(args)),
         )
 
@@ -110,7 +111,9 @@ class RawSimilarFinder:
             end = len(self.source)
         if code not in self._patterns:
             self._patterns[code] = self._create_pattern(code)
-        matcher = _ASTMatcher(self.ast, self._patterns[code], does_match or self.does_match)
+        matcher = _ASTMatcher(
+            self.ast, self._patterns[code], does_match or self.does_match
+        )
         for match in matcher.find_matches():
             match_start, match_end = match.get_region()
             if start <= match_start and match_end <= end:

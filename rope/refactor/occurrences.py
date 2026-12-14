@@ -89,9 +89,7 @@ class Finder:
             if self.name in tools.source_code or "\\" in tools.source_code
             else {}
         )
-        offsets = (
-            set(self._textual_finder.find_offsets(tools.pymodule)) | quoted.keys()
-        )
+        offsets = set(self._textual_finder.find_offsets(tools.pymodule)) | quoted.keys()
         for offset in sorted(offsets):
             occurrence = Occurrence(tools, offset, quoted.get(offset))
             for filter in self.filters:
