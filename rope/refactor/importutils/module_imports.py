@@ -1,6 +1,6 @@
 from typing import List, Union
 
-from rope.base import ast, exceptions, pynames, pynamesdef, utils
+from rope.base import ast, evaluate, exceptions, pynames, pynamesdef, pyobjects, utils
 from rope.refactor.importutils import actions, importinfo
 
 
@@ -475,7 +475,7 @@ class _UnboundNameFinder(ast.RopeNodeVisitor):
             self.visit(node)
         elif isinstance(node, ast.Subscript):
             self.visit(node.value)
-            name = getattr(node.value, "id", getattr(node.value, "attr", None))
+            name = self._get_typing_special_form(node.value)
             if name == "Literal":
                 # These strings are values, not forward references.
                 self.visit(node.slice)
@@ -488,6 +488,21 @@ class _UnboundNameFinder(ast.RopeNodeVisitor):
         else:
             for child in ast.iter_child_nodes(node):
                 self._visit_annotation(child)
+
+    def _get_typing_special_form(self, node):
+        """Return the name of the `typing` object that `node` refers to
+
+        Resolving the name recognizes aliases such as ``from typing
+        import Literal as L``. When it does not resolve to `typing` or
+        `typing_extensions`, the name as spelled is returned.
+        """
+        pyname = evaluate.eval_node(self.pyobject.get_scope(), node)
+        pyobject = pyname.get_object() if pyname is not None else None
+        if isinstance(
+            pyobject, (pyobjects.PyFunction, pyobjects.PyClass)
+        ) and pyobject.get_module().get_name() in ("typing", "typing_extensions"):
+            return pyobject.get_name()
+        return getattr(node, "id", getattr(node, "attr", None))
 
     def _Name(self, node):
         if self._get_root()._is_node_interesting(node) and not self.is_bound(node.id):

@@ -338,10 +338,6 @@ class ImportUtilsTest(unittest.TestCase):
         self.assertNotIn("from pkg1", imports.get_changed_source())
         self.assertIn("from typing import", imports.get_changed_source())
 
-    # Known limitation, see #993: only the names `Literal` and
-    # `Annotated` are special-cased, so an aliased `Literal` makes
-    # its value look like a forward reference and keeps the import.
-    @unittest.expectedFailure
     def test_imports_not_used_by_aliased_literal_annotation_values(self):
         self.mod.write(
             "from typing import Literal as L\n"
@@ -350,7 +346,46 @@ class ImportUtilsTest(unittest.TestCase):
         )
         imports = self.import_tools.module_imports(self.project.get_module("mod"))
         imports.remove_unused_imports()
-        self.assertNotIn("from pkg1", imports.get_changed_source())
+        self.assertEqual(
+            'from typing import Literal as L\n\nvalue: L["mod1.Baz"]\n',
+            imports.get_changed_source(),
+        )
+
+    def test_imports_not_used_by_aliased_literal_or_annotated_metadata(self):
+        bodies = [
+            'from typing import Literal as L\n\nvalue: L["mod1"]\n',
+            'from typing import Annotated as A\n\nvalue: A[int, "mod1"]\n',
+            'import typing as t\n\nvalue: t.Literal["mod1"]\n',
+            'import typing as t\n\nvalue: t.Annotated[int, "mod1"]\n',
+            'from typing import Literal as L\n\nvalue: list[L["mod1"]]\n',
+            'from typing import Literal as L\n\nvalue: "L[\'mod1\']"\n',
+            'from typing import Literal as L\n\ndef f(x: L["mod1"]):\n    pass\n',
+            'from typing import Literal as L\n\nclass C:\n    value: L["mod1"]\n',
+        ]
+        for body in bodies:
+            with self.subTest(body=body):
+                self.mod.write("from pkg1 import mod1\n" + body)
+                pymod = self.project.get_module("mod")
+                imports = self.import_tools.module_imports(pymod)
+                imports.remove_unused_imports()
+                self.assertEqual(body, imports.get_changed_source())
+
+    def test_imports_used_by_aliased_annotated_type_or_unrelated_subscripts(self):
+        bodies = [
+            # The first argument of Annotated is the annotated type.
+            'from typing import Annotated as A\n\nvalue: A["mod1.Baz", "meta"]\n',
+            # A local alias of something other than typing.Literal.
+            'L = list\n\nvalue: L["mod1.Baz"]\n',
+            'from typing import Optional as O\n\nvalue: O["mod1.Baz"]\n',
+        ]
+        for body in bodies:
+            with self.subTest(body=body):
+                source = "from pkg1 import mod1\n" + body
+                self.mod.write(source)
+                pymod = self.project.get_module("mod")
+                imports = self.import_tools.module_imports(pymod)
+                imports.remove_unused_imports()
+                self.assertEqual(source, imports.get_changed_source())
 
     def test_invalid_string_annotation_does_not_crash_import_cleanup(self):
         self.mod.write('from pkg1 import mod1\n\nvalue: "invalid ["\n')
