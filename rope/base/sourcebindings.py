@@ -1192,6 +1192,157 @@ class SourceBindingIndex:
             and declarations[0] in self.import_layouts(scope=scope)
         )
 
+    def _typing_arm(self, test):
+        from rope.base.oi import soi
+
+        inverse = isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not)
+        if soi._is_type_checking(test.operand if inverse else test, self.pymodule):
+            return not inverse
+        return None
+
+    def runtime_alias_import_edits(self, route=None):
+        """Expose imports needed when evaluating a runtime type alias.
+
+        Only move unique module bindings directly inside a proven typing
+        branch. Keep competing declarations and shadowed names untouched.
+        """
+        body = self.global_reference.node.body
+        if not any(isinstance(node, ast.If) for node in body):
+            return ()
+        names, _ = self._accesses()
+        needed = {
+            name
+            for name, refs in names.items()
+            if any(ref.context.role == "type-alias-value" for ref in refs)
+            and any(
+                ref.context.role == "type-alias-value"
+                and not any(
+                    isinstance(branch, ast.If) and self._typing_arm(branch.test) is arm
+                    for branch, arm in ref.context.branch_context
+                )
+                for ref in self.name_references(name)
+            )
+        }
+        if not needed:
+            return ()
+        bindings = self.import_bindings()
+        edits = []
+        for guard in body:
+            if not isinstance(guard, ast.If):
+                continue
+            arm = self._typing_arm(guard.test)
+            if arm is None:
+                continue
+            suite = guard.body if arm else guard.orelse
+            moved, replacements = [], []
+            for node in suite:
+                if not isinstance(node, (ast.Import, ast.ImportFrom)):
+                    continue
+                start, end = self._span(node)
+                if "#" in self.source[start:end]:
+                    continue
+                take, keep = [], []
+                for alias in node.names:
+                    local = alias.asname or alias.name.partition(".")[0]
+                    target = keep
+                    if local in needed and len(bindings.get(local, ())) == 1:
+                        binding = self.pymodule.get_scope().lookup(local)
+                        if isinstance(
+                            binding, (pynames.ImportedName, pynames.ImportedModule)
+                        ) and not self.name_writes(binding, local):
+                            target = take
+                    target.append((alias.name, alias.asname))
+                if not take:
+                    continue
+                for name, alias in take:
+                    local = alias or name.partition(".")[0]
+                    statement = self._alias_import(
+                        node, [(name, alias)]
+                    ).get_import_statement()
+                    provider = (
+                        "." * node.level + (node.module or "")
+                        if isinstance(node, ast.ImportFrom)
+                        else name
+                    )
+                    receiver = route(provider, local, statement) if route else None
+                    if receiver is None:
+                        moved.append(statement)
+                        continue
+                    self._route_alias_import(local, receiver, bindings, moved, edits)
+                retained = self._alias_import(node, keep)
+                text = retained.get_import_statement() if keep else ""
+                replacements.append((start, end, text))
+            if not replacements:
+                continue
+            start, end = self._span(guard)
+            empty = len(replacements) == len(suite) and not any(
+                text for _, _, text in replacements
+            )
+            prefix = "\n".join(moved)
+            if empty and not guard.orelse and "#" not in self.source[start:end]:
+                edits.append((start, end, prefix))
+                continue
+            if prefix:
+                edits.append((start, start, prefix + "\n"))
+            for left, right, text in replacements:
+                if (
+                    empty
+                    or self.source[self.source.rfind("\n", 0, left) + 1 : left].strip()
+                    or self.source[right:].lstrip(" \t").startswith(";")
+                ):
+                    text = text or "pass"
+                edits.append((left, right, text))
+        return tuple(edits)
+
+    @staticmethod
+    def _alias_import(node, items):
+        from rope.refactor.importutils.importinfo import FromImport, NormalImport
+
+        if isinstance(node, ast.ImportFrom):
+            return FromImport(node.module or "", node.level, items)
+        return NormalImport(items)
+
+    def _route_alias_import(self, local, receiver, bindings, moved, edits):
+        from rope.refactor.importutils.importinfo import FromImport, NormalImport
+
+        package, _, leaf = receiver.rpartition(".")
+        declaration = (
+            FromImport(package, 0, [(leaf, None)])
+            if package
+            else NormalImport([(leaf, None)])
+        )
+        refs = self.name_references(local)
+        scope = self.pymodule.get_scope()
+        if any(
+            ref.context.environment.lookup(leaf) is not scope.lookup(leaf)
+            or ref.context.access != "read"
+            for ref in refs
+        ):
+            raise exceptions.RefactoringError(
+                f"Cannot qualify {local} through shadowed {leaf}"
+            )
+        if leaf == local:
+            raise exceptions.RefactoringError(f"Receiver would replace {local}")
+        if leaf in bindings:
+            imports = bindings[leaf]
+            if len(imports) != 1 or imports[0] not in self.import_layouts(scope=scope):
+                raise exceptions.RefactoringError(f"Ambiguous receiver {leaf}")
+            existing = imports[0]
+            if (
+                existing.level
+                or (existing.module_name or "") != package
+                or not any(
+                    original == leaf and not alias
+                    for original, alias, _ in existing.aliases
+                )
+            ):
+                raise exceptions.RefactoringError(f"Conflicting receiver {leaf}")
+        elif scope.lookup(leaf) is not None:
+            raise exceptions.RefactoringError(f"Bound receiver {leaf}")
+        elif declaration.get_import_statement() not in moved:
+            moved.append(declaration.get_import_statement())
+        edits.extend((ref.start, ref.end, f"{leaf}.{local}") for ref in refs)
+
     def import_dependencies(self, package):
         """Return runtime and exclusively type-checked import targets.
 
@@ -1199,8 +1350,6 @@ class SourceBindingIndex:
         inside nested definitions. Unknown guards retain both runtime paths.
         """
         from importlib.util import resolve_name
-
-        from rope.base.oi import soi
 
         runtime, static = set(), set()
         pending = [(self.global_reference.node, runtime)]
@@ -1213,12 +1362,10 @@ class SourceBindingIndex:
                 targets.add(source)
                 targets.update(f"{source}.{alias.name}" for alias in node.names)
             elif isinstance(node, ast.If) and targets is runtime:
-                test = node.test
-                negated = isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not)
-                guard = test.operand if negated else test
-                if soi._is_type_checking(guard, self.pymodule):
+                arm = self._typing_arm(node.test)
+                if arm is not None:
                     checked, active = (
-                        (node.orelse, node.body) if negated else (node.body, node.orelse)
+                        (node.body, node.orelse) if arm else (node.orelse, node.body)
                     )
                     pending.extend((child, static) for child in checked)
                     pending.extend((child, runtime) for child in active)

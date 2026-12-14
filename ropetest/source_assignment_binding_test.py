@@ -117,3 +117,37 @@ def test_annotation_context_excludes_the_assignment_value(tmp_path):
             assert value.annotation_owner is None
     finally:
         project.close()
+
+
+def test_runtime_alias_imports_respect_guard_and_type_parameter_identity(tmp_path):
+    import sys
+
+    import pytest
+
+    from rope.base.libutils import get_string_module
+
+    if sys.version_info < (3, 12):
+        pytest.skip("PEP 695 syntax requires Python 3.12")
+    project = Project(str(tmp_path), save_objectdb=False, save_history=False)
+    try:
+        source = dedent("""\
+            from typing import TYPE_CHECKING as check
+            if check:
+                from pathlib import Path as P, PurePath
+                type Static = PurePath
+            type Local[P] = P
+            type Runtime = tuple[P, ...]
+        """)
+        index = get_string_module(project, source).get_source_binding_index()
+        changes = codeanalyze.ChangeCollector(source)
+        for edit in index.runtime_alias_import_edits(lambda *_: "lib.paths"):
+            changes.add_change(*edit)
+        changed = changes.get_changed()
+        assert "from lib import paths" in changed
+        assert "from pathlib import PurePath" in changed
+        assert "type Local[P] = P" in changed
+        assert "type Runtime = tuple[paths.P, ...]" in changed
+        revised = get_string_module(project, changed).get_source_binding_index()
+        assert revised.runtime_alias_import_edits() == ()
+    finally:
+        project.close()
