@@ -152,16 +152,21 @@ class PyCore:
         )
 
     def _find_source_folders(self, folder):
-        for resource in folder.get_folders():
-            if self._is_package(resource):
-                return [folder]
+        folders = folder.get_folders()
+        if any(self._is_package(child) for child in folders):
+            if folder == self.project.root:
+                for child in folders:
+                    if child.name == "src" and not self._is_package(child):
+                        return [folder, child]
+            return [folder]
+
         result = []
         for resource in folder.get_files():
             if resource.name.endswith(".py"):
                 result.append(folder)
                 break
-        for resource in folder.get_folders():
-            result.extend(self._find_source_folders(resource))
+        for child in folders:
+            result.extend(self._find_source_folders(child))
         return result
 
     def run_module(self, resource, args=None, stdin=None, stdout=None):
