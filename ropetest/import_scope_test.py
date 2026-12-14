@@ -150,3 +150,19 @@ def test_name_references_respect_binding_and_native_spans():
     assert len(index.name_references("δ", shadow)) == 1
     assert not index.name_references("attribute")
     assert index.accessed_names() == {"δ", "attribute"}
+
+
+def test_quoted_cast_types_resolve_the_callee_and_ignore_values():
+    source = """from typing import cast as convert
+import typing as ty
+convert("m.A", None)
+ty.cast(typ="m.B", val="m.C")
+convert(list["m.D"], [])
+def f(convert):
+    return convert("m.E", None)
+"""
+    index = subject(source).get_source_binding_index()
+    refs = index.quoted_annotation_references("m")
+    assert sorted(start for start, *_ in refs) == [
+        source.index(name) for name in ("m.A", "m.B", "m.D")
+    ]

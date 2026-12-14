@@ -1956,6 +1956,28 @@ class SourceBindingIndex:
                     known.add(id(node))
         return tuple(self._opaque_references)
 
+    def _cast_annotation(self, call):
+        """Return only the type operand of a resolved typing.cast call."""
+        from rope.base import builtins, evaluate
+
+        operand = call.args[0] if call.args else next(
+            (kw.value for kw in call.keywords if kw.arg == "typ"), None
+        )
+        if not isinstance(operand, (ast.Constant, ast.Subscript, ast.BinOp)):
+            return None
+        if not any(
+            isinstance(part, ast.Constant) and isinstance(part.value, str)
+            for part in ast.walk(operand)
+        ):
+            return None
+        environment = self.context_for_node(call).environment
+        binding = evaluate.eval_node(environment, call.func)
+        if binding is not None and builtins._is_runtime_form(
+            binding.get_object(), typing.cast
+        ):
+            return operand
+        return None
+
     def quoted_annotation_references(self, name):
         """Index native type operands in quoted annotations, never literal values."""
         self._complete()
@@ -1984,6 +2006,10 @@ class SourceBindingIndex:
                     )
                     if node.returns is not None:
                         root_nodes.append(node.returns)
+                elif isinstance(node, ast.Call):
+                    operand = self._cast_annotation(node)
+                    if operand is not None:
+                        root_nodes.append(operand)
                 elif isinstance(node, ast.AnnAssign):
                     root_nodes.append(node.annotation)
                 elif isinstance(node, _TYPE_ALIAS_TYPES):
