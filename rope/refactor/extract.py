@@ -879,7 +879,7 @@ class _FunctionInformationCollector(ast.RopeNodeVisitor):
         self._FunctionDef(node)
 
     def _Name(self, node):
-        if isinstance(node.ctx, (ast.Store, ast.AugStore)):
+        if isinstance(node.ctx, ast.Store):
             self._written_variable(node.id, node.lineno)
         if not isinstance(node.ctx, ast.Store):
             self._read_variable(node.id, node.lineno)
@@ -1005,7 +1005,7 @@ class _VariableReadsAndWritesFinder(ast.RopeNodeVisitor):
         self.read = set()
 
     def _Name(self, node):
-        if isinstance(node.ctx, (ast.Store, ast.AugStore)):
+        if isinstance(node.ctx, ast.Store):
             self.written.add(node.id)
         if not isinstance(node, ast.Store):
             self.read.add(node.id)

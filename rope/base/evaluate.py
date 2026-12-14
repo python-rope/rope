@@ -327,9 +327,7 @@ class StatementEvaluator(ast.RopeNodeVisitor):
         return primary, pyobject
 
     def _Subscript(self, node):
-        if isinstance(node.slice, ast.Index):
-            self._call_function(node.value, "__getitem__", [node.slice.value])
-        elif isinstance(node.slice, ast.Slice):
+        if isinstance(node.slice, ast.Slice):
             self._call_function(node.value, "__getitem__", [node.slice])
         elif isinstance(node.slice, ast.expr):
             self._call_function(node.value, "__getitem__", [node.value])
