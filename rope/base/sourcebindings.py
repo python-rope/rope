@@ -2367,6 +2367,31 @@ class SourceBindingIndex:
             cache = self._quoted_reference_cache = {}
         if name in cache:
             return cache[name]
+        references = []
+        for node, strings in self._annotation_roots():
+            if not any(name in value for value in strings):
+                continue
+            context = self.context_for_node(node)
+            references.extend(
+                self._quoted_type_operands(node, self.source, None, context, name)
+            )
+        cache[name] = tuple(references)
+        return cache[name]
+
+    def quoted_annotation_lines(self):
+        """Locate annotation roots containing strings in type positions."""
+        self._complete()
+        return tuple(
+            node.lineno
+            for node, strings in self._annotation_roots()
+            if strings and any(
+                self._quoted_type_operands(
+                    node, self.source, None, self.context_for_node(node), None
+                )
+            )
+        )
+
+    def _annotation_roots(self):
         roots = getattr(self, "_quoted_annotation_roots", None)
         if roots is None:
             root_nodes = []
@@ -2407,16 +2432,7 @@ class SourceBindingIndex:
                 )
                 for node in root_nodes
             )
-        references = []
-        for node, strings in roots:
-            if not any(name in value for value in strings):
-                continue
-            context = self.context_for_node(node)
-            references.extend(
-                self._quoted_type_operands(node, self.source, None, context, name)
-            )
-        cache[name] = tuple(references)
-        return cache[name]
+        return roots
 
     @staticmethod
     def annotation_arguments(node, environment):
@@ -2440,6 +2456,9 @@ class SourceBindingIndex:
         from rope.base import builtins, evaluate
 
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if name is None:
+                yield node
+                return
             if name not in node.value:
                 return
             try:
