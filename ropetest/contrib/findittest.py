@@ -116,6 +116,23 @@ class FindItTest(unittest.TestCase):
         self.assertEqual(1, len(result))
         self.assertEqual(mod1.read().rindex("f("), result[0].offset)
 
+    def test_find_implementations_at_call_on_constructed_instance(self):
+        mod = testutils.create_module(self.project, "mod")
+        code = dedent("""\
+            class Base:
+                def run(self):
+                    pass
+            class Child(Base):
+                def run(self):
+                    pass
+            obj: Base = Base()
+            obj.run()
+        """)
+        mod.write(code)
+        offset = code.index("obj.run") + len("obj.")
+        result = find_implementations(self.project, mod, offset)
+        self.assertEqual([code.index("run(self)")], [loc.offset for loc in result])
+
     def test_find_implementations_real_implementation_simple(self):
         mod1 = testutils.create_module(self.project, "mod1")
         mod1.write("class A(object):\n    pass\n")
