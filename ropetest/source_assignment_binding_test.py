@@ -187,3 +187,44 @@ def test_runtime_generic_alias_only_for_plain_unsubscriptable_classes(tmp_path):
         assert "types.GenericAlias(api.Child" not in changed
     finally:
         project.close()
+
+
+def test_import_contexts_share_nested_branch_decisions_with_dependencies(tmp_path):
+    from rope.base.libutils import get_string_module
+
+    project = Project(str(tmp_path), save_objectdb=False, save_history=False)
+    try:
+        source = dedent("""\
+            import typing as ty
+            if ty.TYPE_CHECKING:
+                from a import A
+                def inner():
+                    import b
+            if not ty.TYPE_CHECKING:
+                import c
+            else:
+                import d
+            def f(ty):
+                if ty.TYPE_CHECKING:
+                    import e
+            item: ty.Literal["value"]
+            ref: list["Model"]
+        """)
+        index = get_string_module(project, source).get_source_binding_index()
+        assert [
+            (entry.module_name or entry.aliases[0][0], owner, static)
+            for entry, owner, static in index.import_contexts()
+        ] == [
+            ("typing", True, False),
+            ("a", True, True),
+            ("b", False, True),
+            ("c", True, False),
+            ("d", True, True),
+            ("e", False, False),
+        ]
+        assert index.import_dependencies("pkg") == (
+            {"typing", "c", "e"}, {"a", "a.A", "b", "d"}
+        )
+        assert index.quoted_annotation_lines() == (14,)
+    finally:
+        project.close()

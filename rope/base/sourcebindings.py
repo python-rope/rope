@@ -1461,32 +1461,33 @@ class SourceBindingIndex:
         from importlib.util import resolve_name
 
         runtime, static = set(), set()
-        pending = [(self.global_reference.node, runtime)]
-        while pending:
-            node, targets = pending.pop()
+        for node, checked in self._import_nodes():
+            targets = static if checked else runtime
             if isinstance(node, ast.Import):
                 targets.update(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom):
+            else:
                 source = resolve_name("." * node.level + (node.module or ""), package)
                 targets.add(source)
                 targets.update(f"{source}.{alias.name}" for alias in node.names)
-            elif isinstance(node, ast.If) and targets is runtime:
+        return frozenset(runtime), frozenset(static - runtime)
+
+    def _import_nodes(self):
+        """Carry static guards across deferred function and class bodies."""
+        pending = [(self.global_reference.node, False)]
+        while pending:
+            node, checked = pending.pop()
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                yield node, checked
+            elif isinstance(node, ast.If) and not checked:
                 arm = self._typing_arm(node.test)
-                if arm is not None:
-                    checked, active = (
-                        (node.body, node.orelse) if arm else (node.orelse, node.body)
-                    )
-                    pending.extend((child, static) for child in checked)
-                    pending.extend((child, runtime) for child in active)
-                else:
-                    pending.extend((child, runtime) for child in node.body + node.orelse)
+                pending.extend((child, arm is True) for child in node.body)
+                pending.extend((child, arm is False) for child in node.orelse)
             else:
                 pending.extend(
-                    (child, targets)
+                    (child, checked)
                     for child in ast.iter_child_nodes(node)
                     if isinstance(child, (ast.stmt, ast.excepthandler, ast.match_case))
                 )
-        return frozenset(runtime), frozenset(static - runtime)
 
     def attribute_writes(self, name):
         """Return matching stores/deletions from this immutable source snapshot."""
@@ -1749,6 +1750,15 @@ class SourceBindingIndex:
             if ref.context.environment.lookup(name) is binding
         )
 
+    def import_contexts(self):
+        """Pair each import with its module ownership and typing-only status."""
+        scope = self.pymodule.get_scope()
+        guards = dict(self._import_nodes())
+        return tuple(
+            (layout, context.structural_scope is scope, guards[context.source_node])
+            for context, layout in self._import_declarations()
+        )
+
     def import_layouts(self, *, scope=None):
         """Return all imports, or only statements directly in the requested body."""
         if scope is None:
@@ -1768,7 +1778,8 @@ class SourceBindingIndex:
         elif scope.pyobject.get_module() is not self.pymodule:
             raise ValueError("import scope belongs to another source module")
         bindings = {}
-        for owner, layout in self._import_declarations():
+        for context, layout in self._import_declarations():
+            owner = context._structural_scope
             for name, alias, _ in layout.aliases:
                 if name == "*":
                     continue
@@ -1806,7 +1817,7 @@ class SourceBindingIndex:
                 last = words._find_last_non_space_char(keyword - 1)
                 provider = (start + first, start + last + 1)
             yield (
-                context._structural_scope,
+                context,
                 SourceImportLayout(
                     (start, end),
                     provider,
