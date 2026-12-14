@@ -1357,9 +1357,32 @@ class SourceBindingIndex:
 
     def import_layouts(self):
         """Expose indexed import boundaries without moving or reparsing them."""
+        return tuple(layout for _, layout in self._import_declarations())
+
+    def import_bindings(self, scope=None):
+        """Group import declarations by the name bound in the requested scope.
+
+        Preserve competing declarations. A single statement can bind names
+        in multiple scopes through global and nonlocal directives.
+        """
+        if scope is None:
+            scope = self.pymodule.get_scope()
+        elif scope.pyobject.get_module() is not self.pymodule:
+            raise ValueError("import scope belongs to another source module")
+        bindings = {}
+        for owner, layout in self._import_declarations():
+            for name, alias, _ in layout.aliases:
+                if name == "*":
+                    continue
+                local = alias or name.partition(".")[0]
+                if self._binding_owner(owner, local).resolve() is scope:
+                    bindings.setdefault(local, []).append(layout)
+        return {name: tuple(entries) for name, entries in bindings.items()}
+
+    def _import_declarations(self):
         from rope.base import worder
 
-        layouts = []
+        self._complete()
         for fragment in self.fragments:
             node = fragment.context.source_node
             if not isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -1376,7 +1399,8 @@ class SourceBindingIndex:
                 first = words._find_first_non_space_char(4)
                 last = words._find_last_non_space_char(keyword - 1)
                 provider = (start + first, start + last + 1)
-            layouts.append(
+            yield (
+                fragment.context._structural_scope,
                 SourceImportLayout(
                     (start, end),
                     provider,
@@ -1397,9 +1421,8 @@ class SourceBindingIndex:
                             ),
                         )
                     ),
-                )
+                ),
             )
-        return tuple(layouts)
 
     def string_mapping_arguments(
         self,
@@ -2340,7 +2363,7 @@ class SourceBindingIndex:
             return "ambiguous"
         return "absent"
 
-    def _header_binding_owner(self, owner, name):
+    def _binding_owner(self, owner, name):
         if owner.parent is None:
             return owner
         _, globals_, nonlocals = self._class_lexical_symbols(owner.node)
@@ -2372,7 +2395,7 @@ class SourceBindingIndex:
         )
 
     def _register_header_binding(self, owner, target, value):
-        declaring = self._header_binding_owner(owner, target.id)
+        declaring = self._binding_owner(owner, target.id)
         declaring.header_slots.setdefault(target.id, []).append(
             pynames.AssignmentValue(value, branch_context=self._branch_context)
         )
