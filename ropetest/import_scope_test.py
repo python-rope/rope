@@ -150,6 +150,7 @@ def test_name_references_respect_binding_and_native_spans():
     assert len(index.name_references("δ", shadow)) == 1
     assert not index.name_references("attribute")
     assert index.accessed_names() == {"δ", "attribute"}
+    assert mod.get_occurrence_names() == {"value", "δ", "attribute"}
 
 
 def test_quoted_cast_types_resolve_the_callee_and_ignore_values():

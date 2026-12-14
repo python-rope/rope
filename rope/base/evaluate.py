@@ -105,15 +105,7 @@ def version_guard(module, node, *, names=None):
         binding = context.environment.lookup(name)
         if not isinstance(binding, rope.base.pynames.ImportedModule):
             return None
-        scope = context.structural_scope
-        declarations = index.import_bindings(scope).get(name, ())
-        if (
-            len(declarations) != 1
-            or declarations[0].region[1] > index._span(test)[0]
-            or declarations[0] not in index.import_layouts(scope=scope)
-        ):
-            return None
-        if index.name_writes(binding, name):
+        if not index.is_stable_import(test.left.value, binding):
             return None
     else:
         binding = names.get(name)

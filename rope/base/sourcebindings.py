@@ -1087,6 +1087,7 @@ class SourceBindingIndex:
         self._attribute_write_index = None
         self._name_write_index = None
         self._name_accesses = None
+        self._direct_names = None
         self._token_offsets = None
         self.source = pymodule.source_code
         self.fragments = []
@@ -1134,6 +1135,360 @@ class SourceBindingIndex:
         if not self._pending_bodies:
             self._sort_fragments()
         self.state = "FROZEN"
+
+    def group_attribute_receivers(self, lines):
+        """Expose a formatter break before the last dot in each selected chain.
+
+        Only group a single-line receiver. Grouping leaves attribute lookup
+        and evaluation order intact, including calls with side effects.
+        """
+        selected = set(lines)
+        changes = codeanalyze.ChangeCollector(self.source)
+        tree = self.global_reference.node
+        pending = [(tree, False)]
+        while pending and selected:
+            node, formatted = pending.pop()
+            if isinstance(node, ast.pattern):
+                continue
+            if isinstance(node, ast.FormattedValue):
+                _, end = self._span(node.value)
+                if self.source[end:].lstrip().startswith("="):
+                    continue
+                formatted = True
+            if (
+                isinstance(node, ast.Attribute)
+                and node.lineno in selected
+                and node.end_lineno == node.lineno
+                and isinstance(node.value, ast.Attribute)
+            ):
+                start, end = self._span(node.value)
+                if (
+                    self.source[start - 1 : start] != "("
+                    or self.source[end : end + 1] != ")"
+                ):
+                    changes.add_change(start, start, "(\n" if formatted else "(")
+                    changes.add_change(end, end, "\n)" if formatted else ")")
+                selected.remove(node.lineno)
+            pending.extend((child, formatted) for child in ast.iter_child_nodes(node))
+        result = changes.get_changed()
+        if result and ast.dump(ast.parse(result)) != ast.dump(tree):
+            raise exceptions.RefactoringError("Grouping would change the expression")
+        return result or self.source
+
+    def is_stable_import(self, node, binding):
+        """Prove one unconditional import precedes this lexical read."""
+        name = node.id
+        context = self.context_for_node(node)
+        if context is None or self.name_writes(binding, name):
+            return False
+        scope = context.structural_scope
+        while scope is not None and scope.get_defined_names().get(name) is not binding:
+            scope = scope.parent
+        if scope is None:
+            return False
+        declarations = self.import_bindings(scope).get(name, ())
+        return (
+            len(declarations) == 1
+            and declarations[0].region[1] <= self._span(node)[0]
+            and declarations[0] in self.import_layouts(scope=scope)
+        )
+
+    def _typing_arm(self, test):
+        from rope.base.oi import soi
+
+        inverse = isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not)
+        if soi._is_type_checking(test.operand if inverse else test, self.pymodule):
+            return not inverse
+        return None
+
+    def runtime_generic_alias_edits(self):
+        """Keep static parameters for classes without runtime subscription.
+
+        Only specialize a direct subscription of a statically resolved plain
+        Python class. Dynamic construction, metaclasses and stubs are opaque.
+        """
+        from rope.base import evaluate
+
+        edits = []
+        scope = self.pymodule.get_scope()
+        if scope.lookup("types") is not None:
+            return ()
+        guards = {
+            self._span(stmt): guard
+            for guard in self.global_reference.node.body
+            if isinstance(guard, ast.If) and isinstance(guard.test, ast.Name)
+            for stmt in guard.body
+            if isinstance(stmt, (ast.ImportFrom, ast.Import))
+        }
+        if not guards:
+            return ()
+        bindings = self.import_bindings(scope)
+        for alias in ast.walk(self.global_reference.node):
+            if not isinstance(alias, _TYPE_ALIAS_TYPES):
+                continue
+            value = alias.value
+            if not isinstance(value, ast.Subscript) or alias.lineno != alias.end_lineno:
+                continue
+            context = self.context_for_node(value)
+            if context is None or context.branch_context:
+                continue
+            primary = value.value
+            while isinstance(primary, ast.Attribute):
+                primary = primary.value
+            if not isinstance(primary, ast.Name):
+                continue
+            imports = bindings.get(primary.id, ())
+            guard = guards.get(imports[0].region) if len(imports) == 1 else None
+            if (
+                guard is None
+                or guard.lineno >= alias.lineno
+                or not self._typing_arm(guard.test)
+            ):
+                continue
+            owner = context.structural_scope
+            if owner.lookup(guard.test.id) is not scope.lookup(guard.test.id):
+                continue
+            if owner.lookup("types") is not None or owner.lookup(
+                primary.id
+            ) is not scope.lookup(primary.id):
+                continue
+            if any(param.name == "types" for param in alias.type_params):
+                continue
+            name = evaluate.eval_node(context.structural_scope, value.value)
+            obj = name.get_object() if name is not None else None
+            if not isinstance(obj, pyobjects.PyClass):
+                continue
+            if "__class_getitem__" in obj.get_attributes():
+                continue
+            if not self._plain_class_tree(obj):
+                continue
+            start, end = self._span(alias)
+            left = self.pymodule.lines.get_line_start(alias.lineno)
+            indent = self.source[left:start]
+            if indent.strip() or self.source[end:].partition("\n")[0].strip():
+                continue
+            prefix = self.source[start : self._span(value)[0]]
+            origin = self.source[slice(*self._span(value.value))]
+            args = self.source[slice(*self._span(value.slice))]
+            if isinstance(value.slice, ast.Tuple):
+                args = f"({args})"
+            if not edits:
+                point = self._span(guard)[0]
+                edits.append((point, point, "import types\n"))
+            edits.append(
+                (
+                    start,
+                    end,
+                    (
+                        f"if {guard.test.id}:\n{indent}    {self.source[start:end]}\n"
+                        f"{indent}else:\n{indent}    {prefix}types.GenericAlias({origin}, {args})"
+                    ),
+                )
+            )
+        return tuple(edits)
+
+    @staticmethod
+    def _plain_class_tree(obj):
+        pending = [obj]
+        seen = set()
+        while pending:
+            cls = pending.pop()
+            if cls in seen:
+                continue
+            seen.add(cls)
+            if not isinstance(cls, pyobjects.PyClass):
+                return False
+            node = cls.get_ast()
+            resource = cls.get_module().get_resource()
+            if resource is None or not resource.path.endswith(".py"):
+                return False
+            if node.keywords or node.decorator_list or getattr(node, "type_params", ()):
+                return False
+            bases = cls.get_superclasses()
+            if len(bases) != len(node.bases):
+                return False
+            pending.extend(bases)
+        return True
+
+    def runtime_alias_import_edits(self, route=None):
+        """Expose imports needed when evaluating a runtime type alias.
+
+        Only move unique module bindings directly inside a proven typing
+        branch. Keep competing declarations and shadowed names untouched.
+        """
+        body = self.global_reference.node.body
+        if not any(isinstance(node, ast.If) for node in body):
+            return ()
+        names, _ = self._accesses()
+        needed = {
+            name
+            for name, refs in names.items()
+            if any(ref.context.role == "type-alias-value" for ref in refs)
+            and any(
+                ref.context.role == "type-alias-value"
+                and not any(
+                    isinstance(branch, ast.If) and self._typing_arm(branch.test) is arm
+                    for branch, arm in ref.context.branch_context
+                )
+                for ref in self.name_references(name)
+            )
+        }
+        if not needed:
+            return ()
+        bindings = self.import_bindings()
+        edits = []
+        for guard in body:
+            if not isinstance(guard, ast.If):
+                continue
+            arm = self._typing_arm(guard.test)
+            if arm is None:
+                continue
+            suite = guard.body if arm else guard.orelse
+            moved, replacements = [], []
+            for node in suite:
+                if not isinstance(node, (ast.Import, ast.ImportFrom)):
+                    continue
+                start, end = self._span(node)
+                if "#" in self.source[start:end]:
+                    continue
+                take, keep = [], []
+                for alias in node.names:
+                    local = alias.asname or alias.name.partition(".")[0]
+                    target = keep
+                    if local in needed and len(bindings.get(local, ())) == 1:
+                        binding = self.pymodule.get_scope().lookup(local)
+                        if isinstance(
+                            binding, (pynames.ImportedName, pynames.ImportedModule)
+                        ) and not self.name_writes(binding, local):
+                            target = take
+                    target.append((alias.name, alias.asname))
+                if not take:
+                    continue
+                for name, alias in take:
+                    local = alias or name.partition(".")[0]
+                    statement = self._alias_import(
+                        node, [(name, alias)]
+                    ).get_import_statement()
+                    provider = (
+                        "." * node.level + (node.module or "")
+                        if isinstance(node, ast.ImportFrom)
+                        else name
+                    )
+                    receiver = route(provider, local, statement) if route else None
+                    if receiver is None:
+                        moved.append(statement)
+                        continue
+                    self._route_alias_import(local, receiver, bindings, moved, edits)
+                retained = self._alias_import(node, keep)
+                text = retained.get_import_statement() if keep else ""
+                replacements.append((start, end, text))
+            if not replacements:
+                continue
+            start, end = self._span(guard)
+            empty = len(replacements) == len(suite) and not any(
+                text for _, _, text in replacements
+            )
+            prefix = "\n".join(moved)
+            if empty and not guard.orelse and "#" not in self.source[start:end]:
+                edits.append((start, end, prefix))
+                continue
+            if prefix:
+                edits.append((start, start, prefix + "\n"))
+            for left, right, text in replacements:
+                if (
+                    empty
+                    or self.source[self.source.rfind("\n", 0, left) + 1 : left].strip()
+                    or self.source[right:].lstrip(" \t").startswith(";")
+                ):
+                    text = text or "pass"
+                edits.append((left, right, text))
+        return tuple(edits)
+
+    @staticmethod
+    def _alias_import(node, items):
+        from rope.refactor.importutils.importinfo import FromImport, NormalImport
+
+        if isinstance(node, ast.ImportFrom):
+            return FromImport(node.module or "", node.level, items)
+        return NormalImport(items)
+
+    def _route_alias_import(self, local, receiver, bindings, moved, edits):
+        from rope.refactor.importutils.importinfo import FromImport, NormalImport
+
+        package, _, leaf = receiver.rpartition(".")
+        declaration = (
+            FromImport(package, 0, [(leaf, None)])
+            if package
+            else NormalImport([(leaf, None)])
+        )
+        refs = self.name_references(local)
+        scope = self.pymodule.get_scope()
+        if any(
+            ref.context.environment.lookup(leaf) is not scope.lookup(leaf)
+            or ref.context.access != "read"
+            for ref in refs
+        ):
+            raise exceptions.RefactoringError(
+                f"Cannot qualify {local} through shadowed {leaf}"
+            )
+        if leaf == local:
+            raise exceptions.RefactoringError(f"Receiver would replace {local}")
+        if leaf in bindings:
+            imports = bindings[leaf]
+            if len(imports) != 1 or imports[0] not in self.import_layouts(scope=scope):
+                raise exceptions.RefactoringError(f"Ambiguous receiver {leaf}")
+            existing = imports[0]
+            if (
+                existing.level
+                or (existing.module_name or "") != package
+                or not any(
+                    original == leaf and not alias
+                    for original, alias, _ in existing.aliases
+                )
+            ):
+                raise exceptions.RefactoringError(f"Conflicting receiver {leaf}")
+        elif scope.lookup(leaf) is not None:
+            raise exceptions.RefactoringError(f"Bound receiver {leaf}")
+        elif declaration.get_import_statement() not in moved:
+            moved.append(declaration.get_import_statement())
+        edits.extend((ref.start, ref.end, f"{leaf}.{local}") for ref in refs)
+
+    def import_dependencies(self, package):
+        """Return runtime and exclusively type-checked import targets.
+
+        Include imports in local scopes. A type-only branch stays type-only
+        inside nested definitions. Unknown guards retain both runtime paths.
+        """
+        from importlib.util import resolve_name
+
+        runtime, static = set(), set()
+        for node, checked in self._import_nodes():
+            targets = static if checked else runtime
+            if isinstance(node, ast.Import):
+                targets.update(alias.name for alias in node.names)
+            else:
+                source = resolve_name("." * node.level + (node.module or ""), package)
+                targets.add(source)
+                targets.update(f"{source}.{alias.name}" for alias in node.names)
+        return frozenset(runtime), frozenset(static - runtime)
+
+    def _import_nodes(self):
+        """Carry static guards across deferred function and class bodies."""
+        pending = [(self.global_reference.node, False)]
+        while pending:
+            node, checked = pending.pop()
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                yield node, checked
+            elif isinstance(node, ast.If) and not checked:
+                arm = self._typing_arm(node.test)
+                pending.extend((child, arm is True) for child in node.body)
+                pending.extend((child, arm is False) for child in node.orelse)
+            else:
+                pending.extend(
+                    (child, checked)
+                    for child in ast.iter_child_nodes(node)
+                    if isinstance(child, (ast.stmt, ast.excepthandler, ast.match_case))
+                )
 
     def attribute_writes(self, name):
         """Return matching stores/deletions from this immutable source snapshot."""
@@ -1396,6 +1751,63 @@ class SourceBindingIndex:
             if ref.context.environment.lookup(name) is binding
         )
 
+    def import_guard_edits(self, exceptions):
+        """Unwrap module imports caught only by the specified exception classes.
+
+        Leave success and cleanup clauses intact. Resolve handlers in their
+        source environment so aliases work and shadowed builtins stay untouched.
+        """
+        from textwrap import dedent
+
+        from rope.base import builtins, evaluate
+
+        def matches(expr):
+            if isinstance(expr, ast.Tuple):
+                return bool(expr.elts) and all(matches(item) for item in expr.elts)
+            if not isinstance(expr, (ast.Name, ast.Attribute)):
+                return False
+            binding = evaluate.eval_node(self.context_for_node(expr).environment, expr)
+            if binding is None:
+                return False
+            origin = binding.get_object()
+            return any(
+                builtins._is_runtime_class(origin, kind, binding=binding)
+                for kind in exceptions
+            )
+
+        edits = []
+        for node in self.pymodule.get_ast().body:
+            if (
+                not isinstance(node, ast.Try)
+                or node.orelse
+                or node.finalbody
+                or not node.handlers
+                or not all(
+                    isinstance(stmt, (ast.Import, ast.ImportFrom)) for stmt in node.body
+                )
+                or not all(matches(handler.type) for handler in node.handlers)
+            ):
+                continue
+            first, last = node.body[0], node.body[-1]
+            start = (
+                self._span(first)[0]
+                if first.lineno == node.lineno
+                else self.pymodule.lines.get_line_start(node.lineno + 1)
+            )
+            end = self.pymodule.lines.get_line_end(last.end_lineno)
+            replacement = tuple(dedent(self.source[start:end]).splitlines())
+            edits.append((node.lineno, node.end_lineno, replacement))
+        return tuple(edits)
+
+    def import_contexts(self):
+        """Pair each import with its module ownership and typing-only status."""
+        scope = self.pymodule.get_scope()
+        guards = dict(self._import_nodes())
+        return tuple(
+            (layout, context.structural_scope is scope, guards[context.source_node])
+            for context, layout in self._import_declarations()
+        )
+
     def import_layouts(self, *, scope=None):
         """Return all imports, or only statements directly in the requested body."""
         if scope is None:
@@ -1415,7 +1827,8 @@ class SourceBindingIndex:
         elif scope.pyobject.get_module() is not self.pymodule:
             raise ValueError("import scope belongs to another source module")
         bindings = {}
-        for owner, layout in self._import_declarations():
+        for context, layout in self._import_declarations():
+            owner = context._structural_scope
             for name, alias, _ in layout.aliases:
                 if name == "*":
                     continue
@@ -1453,7 +1866,7 @@ class SourceBindingIndex:
                 last = words._find_last_non_space_char(keyword - 1)
                 provider = (start + first, start + last + 1)
             yield (
-                context._structural_scope,
+                context,
                 SourceImportLayout(
                     (start, end),
                     provider,
@@ -1695,6 +2108,111 @@ class SourceBindingIndex:
             return None
         return tuple(zip(strings, (self._span(item) for item in value.elts)))
 
+    @staticmethod
+    def _assignment_targets(node):
+        if isinstance(node, ast.Assign):
+            return node.targets
+        if isinstance(node, _TYPE_ALIAS_TYPES):
+            return (node.name,)
+        return (node.target,)
+
+    def _direct_declarations(self):
+        """Keep competing declarations in source order, including unpacking."""
+        if self._direct_names is None:
+            names = {}
+            for node in self.pymodule.get_ast().body:
+                if isinstance(node, (ast.Import, ast.ImportFrom)):
+                    for alias in node.names:
+                        if alias.name != "*":
+                            name = alias.asname or alias.name.partition(".")[0]
+                            names.setdefault(name, []).append((node, alias))
+                elif isinstance(
+                    node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+                ):
+                    names.setdefault(node.name, []).append((node, None))
+                elif isinstance(node, (ast.Assign, ast.AnnAssign, _TYPE_ALIAS_TYPES)):
+                    if node.value is not None:
+                        for target in self._assignment_targets(node):
+                            for name, _ in nameanalyze.get_name_levels(target):
+                                names.setdefault(name, []).append((node, target))
+            self._direct_names = names
+        return self._direct_names
+
+    def direct_definition_names(self):
+        """Direct module definitions, excluding imports and bare annotations."""
+        return frozenset(
+            name
+            for name, entries in self._direct_declarations().items()
+            if any(
+                not isinstance(node, (ast.Import, ast.ImportFrom))
+                for node, _ in entries
+            )
+        )
+
+    def direct_binding_names(self):
+        """Names bound directly in the module body, including imports."""
+        return frozenset(self._direct_declarations())
+
+    def direct_alias_name(self, name):
+        """Follow simple aliases only while their captured binding is stable."""
+        declarations = self._direct_declarations()
+        while True:
+            entries = declarations.get(name)
+            if not entries:
+                return name
+            node, target = entries[-1]
+            if not (
+                isinstance(node, (ast.Assign, ast.AnnAssign))
+                and isinstance(target, ast.Name)
+                and isinstance(node.value, ast.Name)
+            ):
+                return name
+            origin = node.value.id
+            originals = declarations.get(origin)
+            if originals and self._span(originals[-1][0])[0] >= self._span(node)[0]:
+                return name
+            name = origin
+
+    @staticmethod
+    def same_import(node, alias, other, item):
+        """Compare one imported target and its local spelling."""
+        return (
+            type(other) is type(node)
+            and item.name == alias.name
+            and item.asname == alias.asname
+            and (
+                isinstance(node, ast.Import)
+                or (node.level, node.module) == (other.level, other.module)
+            )
+        )
+
+    def compatible_import(self, node, alias, other):
+        """Can both imports share a binding without replacing its provider?"""
+        return any(
+            self.same_import(node, alias, other, item)
+            or (
+                isinstance(node, ast.Import)
+                and isinstance(other, ast.Import)
+                and item.asname is alias.asname is None
+                and item.name.partition(".")[0] == alias.name.partition(".")[0]
+            )
+            for item in other.names
+        )
+
+    def competing_import_matches(self, node, alias):
+        """Return None for no competitor, True for identical imports only."""
+        if not any(item is alias for item in node.names):
+            raise ValueError("alias does not belong to import")
+        name = alias.asname or alias.name.partition(".")[0]
+        found = None
+        for other, item in self._direct_declarations().get(name, ()):
+            if other is node and item is alias:
+                continue
+            if not self.same_import(node, alias, other, item):
+                return False
+            found = True
+        return found
+
     def assignment_layouts(
         self,
         scope=None,
@@ -1717,15 +2235,7 @@ class SourceBindingIndex:
                 or (_TYPE_ALIAS_TYPES and isinstance(node, _TYPE_ALIAS_TYPES))
             ):
                 continue
-            targets = (
-                node.targets
-                if isinstance(node, ast.Assign)
-                else (
-                    (node.name,)
-                    if _TYPE_ALIAS_TYPES and isinstance(node, _TYPE_ALIAS_TYPES)
-                    else (node.target,)
-                )
-            )
+            targets = self._assignment_targets(node)
             selected = tuple(
                 (target.id, self._span(target))
                 for target in targets
@@ -2014,6 +2524,32 @@ class SourceBindingIndex:
             cache = self._quoted_reference_cache = {}
         if name in cache:
             return cache[name]
+        references = []
+        for node, strings in self._annotation_roots():
+            if not any(name in value for value in strings):
+                continue
+            context = self.context_for_node(node)
+            references.extend(
+                self._quoted_type_operands(node, self.source, None, context, name)
+            )
+        cache[name] = tuple(references)
+        return cache[name]
+
+    def quoted_annotation_lines(self):
+        """Locate annotation roots containing strings in type positions."""
+        self._complete()
+        return tuple(
+            node.lineno
+            for node, strings in self._annotation_roots()
+            if strings
+            and any(
+                self._quoted_type_operands(
+                    node, self.source, None, self.context_for_node(node), None
+                )
+            )
+        )
+
+    def _annotation_roots(self):
         roots = getattr(self, "_quoted_annotation_roots", None)
         if roots is None:
             root_nodes = []
@@ -2054,16 +2590,7 @@ class SourceBindingIndex:
                 )
                 for node in root_nodes
             )
-        references = []
-        for node, strings in roots:
-            if not any(name in value for value in strings):
-                continue
-            context = self.context_for_node(node)
-            references.extend(
-                self._quoted_type_operands(node, self.source, None, context, name)
-            )
-        cache[name] = tuple(references)
-        return cache[name]
+        return roots
 
     @staticmethod
     def annotation_arguments(node, environment):
@@ -2087,6 +2614,9 @@ class SourceBindingIndex:
         from rope.base import builtins, evaluate
 
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if name is None:
+                yield node
+                return
             if name not in node.value:
                 return
             try:
@@ -2558,6 +3088,19 @@ class SourceBindingIndex:
         if node is None:
             return
         self._record(node, environment, owner, role, depth, annotation)
+        if isinstance(node, ast.AnnAssign):
+            self._visit(node.target, environment, owner, role, depth + 1)
+            self._visit(
+                node.annotation,
+                environment,
+                owner,
+                "variable-annotation",
+                depth + 1,
+                node,
+            )
+            if node.value is not None:
+                self._visit(node.value, environment, owner, role, depth + 1)
+            return
         if isinstance(node, ast.If):
             self._visit(node.test, environment, owner, role, depth + 1, annotation)
             previous = self._branch_context

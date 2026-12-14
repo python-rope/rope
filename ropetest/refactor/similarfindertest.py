@@ -1,7 +1,7 @@
 import unittest
 from textwrap import dedent
 
-from rope.refactor import similarfinder
+from rope.refactor import similarfinder, wildcards
 from ropetest import testutils
 
 
@@ -19,6 +19,64 @@ class SimilarFinderTest(unittest.TestCase):
         self.mod.write(source)
         pymodule = self.project.get_pymodule(self.mod)
         return similarfinder.SimilarFinder(pymodule, **kwds)
+
+    def test_calls_matches_import_identity_across_arities_and_shadowing(self):
+        finder = self._create_finder(
+            "from pathlib import Path as P\n"
+            "import pathlib\n"
+            "use(P())\n"
+            "use(pathlib.Path(root, name))\n"
+            "use(P(*parts))\n"
+            "use(P)\n"
+            "use(other.Path(root))\n"
+            "def inner(P):\n"
+            "    use(P(root))\n"
+        )
+        matches = finder.get_matches("${value}", {"value": "calls=pathlib.Path"})
+        self.assertEqual(
+            ["P()", "pathlib.Path(root, name)", "P(*parts)"],
+            [self.mod.read()[slice(*match.get_region())] for match in matches],
+        )
+
+    def test_guarded_wildcard_requires_same_unmodified_receiver(self):
+        for body, expected in [
+            ("if value.ready: use(value)", 1),
+            ("if other.ready: use(value)", 0),
+            ("if value.ready: pass\nelse: use(value)", 0),
+            ("if value.ready: value = other; use(value)", 0),
+            ("if value.ready: value.ready = False; use(value)", 0),
+            ("if value.ready: import other as value; use(value)", 0),
+            ("if value.ready: [use(value) for value in others]", 0),
+            ("if value.ready:\n    def inner(value): use(value)", 0),
+            ("if value.ready:\n    if other.ready: use(value)", 1),
+        ]:
+            with self.subTest(body=body):
+                finder = self._create_finder("value = other = None\n" + body + "\n")
+                matches = finder.get_matches("use(${item})", {"item": "guarded_by=ready"})
+                self.assertEqual(expected, len(list(matches)))
+
+    def test_single_argument_and_decoded_string_constraints(self):
+        finder = self._create_finder(
+            'read(*items)\nread("r" "t")\nread(mode)\nread(b"r")\nread("rb")\n'
+        )
+        pattern = "read(${arg})"
+        self.assertEqual(4, len(list(finder.get_matches(pattern, {"arg": "scalar"}))))
+        literal = {"arg": "string_literal=rt?"}
+        matches = list(finder.get_matches(pattern, literal))
+        self.assertEqual(1, len(matches))
+        start, end = matches[0].get_capture_region("arg")
+        self.assertEqual('"r" "t"', finder.source[start:end])
+
+    def test_compile_constraints_validates_all_alternatives(self):
+        compile_args = wildcards.DefaultWildcard.compile_constraints
+        with self.assertRaises(ValueError):
+            compile_args(["scalar", "unsupported=yes"])
+        finder = self._create_finder('use("a")\nuse("b")\nuse("c")\n')
+        choices = compile_args(["string_literal=a", "string_literal=b"])
+        matches = finder.get_matches("use(${arg})", {"arg": choices})
+        self.assertEqual(2, len(list(matches)))
+        with self.assertRaises(ValueError):
+            list(finder.get_matches("use(${arg})", {"arg": "unsupported=yes"}))
 
     def _assert_try_else_with_finally_regions(self, handler):
         source = dedent(

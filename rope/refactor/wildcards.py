@@ -1,3 +1,5 @@
+import re
+
 from rope.base import ast, builtins, evaluate, pyobjects
 from rope.refactor import occurrences, patchedast
 
@@ -24,10 +26,14 @@ class DefaultWildcard:
     ``key1=value1,key2=value2,...`` format.  Possible keys are:
 
     * name - for checking the reference
+    * calls - match a direct call to the specified binding, regardless of arguments
     * type - for checking the type
     * object - for checking the object
     * instance - for checking types but similar to builtin isinstance
     * exact - matching only occurrences with the same name as the wildcard
+    * scalar - match a single expression without positional unpacking
+    * string_literal - full-match a pattern against a decoded string constant
+    * guarded_by - require a positive guard on this name's attribute
     * unsure - matching unsure occurrences
 
     """
@@ -38,14 +44,138 @@ class DefaultWildcard:
     def get_name(self):
         return "default"
 
+    @staticmethod
+    def compile_constraints(constraints):
+        """Validate every alternative before matching and preserve native dispatch."""
+        choices = (
+            (constraints,) if isinstance(constraints, (str, dict)) else constraints
+        )
+        alternatives = tuple(parse_arg(choice) for choice in choices)
+        if not alternatives:
+            raise ValueError("A wildcard requires at least one alternative")
+        for args in alternatives:
+            unknown = args.keys() - {
+                "object",
+                "type",
+                "instance",
+                "name",
+                "calls",
+                "exact",
+                "unsure",
+                "scalar",
+                "string_literal",
+                "guarded_by",
+            }
+            if unknown:
+                raise ValueError(f"Unsupported wildcard constraints: {sorted(unknown)}")
+            for key in (
+                "name",
+                "calls",
+                "object",
+                "type",
+                "instance",
+                "guarded_by",
+                "string_literal",
+            ):
+                if key in args and not isinstance(args[key], str):
+                    raise ValueError(f"Expected a value for wildcard constraint {key}")
+            if "guarded_by" in args and not args["guarded_by"].isidentifier():
+                raise ValueError("A guard must name an attribute")
+            if "string_literal" in args:
+                re.compile(args["string_literal"])
+        return "default", alternatives
+
     def matches(self, suspect, arg=""):
-        args = parse_arg(arg)
+        if isinstance(arg, tuple):
+            return any(self.matches(suspect, item) for item in arg)
+        if isinstance(arg, str) and arg:
+            _, (args,) = self.compile_constraints(arg)
+        else:
+            args = parse_arg(arg)
 
         if not self._check_exact(args, suspect):
             return False
-        if not self._check_object(args, suspect):
+        if args.get("scalar") and isinstance(suspect.node, ast.Starred):
             return False
-        return True
+        if "string_literal" in args and not (
+            isinstance(suspect.node, ast.Constant)
+            and isinstance(suspect.node.value, str)
+            and re.fullmatch(args["string_literal"], suspect.node.value)
+        ):
+            return False
+        if "guarded_by" in args and not self._guarded_by(suspect, args["guarded_by"]):
+            return False
+        if "calls" in args and not (
+            isinstance(suspect.node, ast.Call)
+            and _CheckObject(self.project, args["calls"], "name")(
+                suspect.pymodule, suspect.node.func
+            )
+        ):
+            return False
+        return self._check_object(args, suspect)
+
+    @staticmethod
+    def _guarded_by(suspect, attribute):
+        """Require a positive attribute guard on this binding in the same scope."""
+        node = suspect.node
+        if not isinstance(node, ast.Name) or not isinstance(attribute, str):
+            return False
+        index = suspect.pymodule.get_source_binding_index()
+        context = index.context_for_node(node)
+        binding = context.environment.lookup(node.id)
+        if binding is None:
+            return False
+
+        def same_receiver(expr):
+            return (
+                isinstance(expr, ast.Attribute)
+                and expr.attr == attribute
+                and isinstance(expr.value, ast.Name)
+                and expr.value.id == node.id
+            )
+
+        def rebinds(part):
+            if isinstance(part, ast.Name):
+                return part.id == node.id and isinstance(part.ctx, (ast.Store, ast.Del))
+            if isinstance(part, ast.alias):
+                return (part.asname or part.name.split(".")[0]) in (node.id, "*")
+            if isinstance(
+                part,
+                (
+                    ast.ExceptHandler,
+                    ast.FunctionDef,
+                    ast.AsyncFunctionDef,
+                    ast.ClassDef,
+                    ast.MatchAs,
+                    ast.MatchStar,
+                ),
+            ):
+                return part.name == node.id
+            if isinstance(part, ast.MatchMapping):
+                return part.rest == node.id
+            return same_receiver(part) and isinstance(part.ctx, (ast.Store, ast.Del))
+
+        position = node.lineno, node.col_offset
+        for guard in ast.walk(context.structural_scope.pyobject.get_ast()):
+            if not isinstance(guard, ast.If) or not same_receiver(guard.test):
+                continue
+            first, last = guard.body[0], guard.body[-1]
+            if (
+                not (first.lineno, first.col_offset)
+                <= position
+                < (last.end_lineno, last.end_col_offset)
+            ):
+                continue
+            owner = index.context_for_node(guard.test.value)
+            if (
+                owner.structural_scope is context.structural_scope
+                and owner.environment.lookup(node.id) is binding
+                and not any(
+                    rebinds(part) for stmt in guard.body for part in ast.walk(stmt)
+                )
+            ):
+                return True
+        return False
 
     def _check_object(self, args, suspect):
         kind = None

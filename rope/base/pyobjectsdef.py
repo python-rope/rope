@@ -651,6 +651,23 @@ class PyModule(pyobjects.PyModule):
     def _create_scope(self):
         return rope.base.pyscopes.GlobalScope(self.pycore, self)
 
+    @utils.saveit
+    def get_occurrence_names(self):
+        """Index candidate names before resolving scopes for an occurrence search.
+
+        This is a superset of accesses. Import aliases retain the provider name,
+        even when the local binding differs. The finder checks identity later.
+        """
+        names = set()
+        for node in ast.walk(self.get_ast()):
+            if isinstance(node, ast.Name):
+                names.add(node.id)
+            elif isinstance(node, ast.Attribute):
+                names.add(node.attr)
+            elif isinstance(node, ast.alias):
+                names.add(node.name)
+        return frozenset(names)
+
     def get_source_binding_index(self):
         return self._get_source_binding_index()._complete()
 
