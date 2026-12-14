@@ -20,7 +20,7 @@ def real_code(source):
     * comments with spaces
     * strs with a new str filled with spaces
     * implicit and explicit continuations with spaces
-    * tabs and semicolons with spaces
+    * tabs and form feeds with spaces and semicolons with newlines
 
     The resulting code is a lot easier to analyze if we are interested
     only in offsets.
@@ -57,7 +57,12 @@ def real_code(source):
         if c == "\n" and parens > 0:
             collector.add_change(i, i + 1, " ")
     source = collector.get_changed() or source
-    return source.replace("\\\n", "  ").replace("\t", " ").replace(";", "\n")
+    return (
+        source.replace("\\\n", "  ")
+        .replace("\t", " ")
+        .replace("\f", " ")
+        .replace(";", "\n")
+    )
 
 
 def _blank_interpolated_literal_brackets(source):

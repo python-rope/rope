@@ -34,6 +34,15 @@ class RenameTestMixin:
 
 
 class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
+    def test_method_rename_after_non_newline_separators(self):
+        code = (
+            "class Owner:\n"
+            "    async def\fmeasure(self): return 1\n"
+            "    def invoke(self): return self.measure()\n"
+        )
+        result = self._local_rename(code, code.index("measure"), "_measure")
+        self.assertEqual(code.replace("measure", "_measure"), result)
+
     @testutils.only_for_versions_higher("3.14")
     def test_renaming_occurrence_in_t_string(self):
         code = dedent("""\
