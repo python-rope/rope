@@ -2629,6 +2629,14 @@ class SourceBindingIndex:
         if node is None:
             return
         self._record(node, environment, owner, role, depth, annotation)
+        if isinstance(node, ast.AnnAssign):
+            self._visit(node.target, environment, owner, role, depth + 1)
+            self._visit(
+                node.annotation, environment, owner, "variable-annotation", depth + 1, node
+            )
+            if node.value is not None:
+                self._visit(node.value, environment, owner, role, depth + 1)
+            return
         if isinstance(node, ast.If):
             self._visit(node.test, environment, owner, role, depth + 1, annotation)
             previous = self._branch_context

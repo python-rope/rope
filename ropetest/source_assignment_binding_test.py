@@ -99,3 +99,21 @@ def test_assignment_docstrings_are_bound_to_the_next_statement(tmp_path):
         assert chained.attribute_docstring is None
     finally:
         project.close()
+
+
+def test_annotation_context_excludes_the_assignment_value(tmp_path):
+    from rope.base.libutils import get_string_module
+
+    project = Project(str(tmp_path), save_objectdb=False, save_history=False)
+    try:
+        for prefix in ("", "from __future__ import annotations\n"):
+            source = prefix + "class C:\n    item: list[Token] = [Token()]\n"
+            module = get_string_module(project, source)
+            index = module.get_source_binding_index()
+            hint = index.context_at(source.index("Token"))
+            value = index.context_at(source.rindex("Token"))
+            assert hint.role == "variable-annotation"
+            assert hint.annotation_owner is module.get_ast().body[-1].body[0]
+            assert value.annotation_owner is None
+    finally:
+        project.close()
