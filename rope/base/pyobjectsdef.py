@@ -199,7 +199,10 @@ class PyModule(pyobjects.PyModule):
                     source_bytes = source_code
             ast_node = ast.parse(source_bytes, filename=filename)
         except SyntaxError as e:
-            raise exceptions.ModuleSyntaxError(filename, e.lineno, e.msg)
+            # tokenize.detect_encoding() raises SyntaxError without a
+            # line number, and ast.parse() reports encoding errors on
+            # line 0; the coding declaration is at the top of the file.
+            raise exceptions.ModuleSyntaxError(filename, e.lineno or 1, e.msg)
         except UnicodeDecodeError as e:
             raise exceptions.ModuleSyntaxError(filename, 1, "%s" % (e.reason))
         except LookupError as e:
