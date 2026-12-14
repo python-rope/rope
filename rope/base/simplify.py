@@ -133,6 +133,15 @@ def _template_string_end(source, start):
 
     The tokenizer reads only as far as that string, starting at `start`.
     Return `None` if it cannot tokenize it, e.g. when it is not closed.
+
+    Note that an unclosed string is only detected once the tokenizer
+    reaches the end of `source`, so each such string costs time
+    proportional to the rest of the buffer.  Many unclosed f-strings
+    of this kind in a large buffer (e.g. 50 in 60 kB take about half a
+    second) can therefore make `ignored_regions()` noticeably slower.
+    This should be rare while editing, but keep it in mind before
+    calling this for more strings than `_stops_inside_replacement_field`
+    lets through.
     """
     starts = {tokenize.FSTRING_START, getattr(tokenize, "TSTRING_START", None)}
     ends = {tokenize.FSTRING_END, getattr(tokenize, "TSTRING_END", None)}
