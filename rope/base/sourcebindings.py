@@ -1085,6 +1085,7 @@ class SourceBindingIndex:
         self._pending_bodies = {}
         self._attribute_write_index = None
         self._name_write_index = None
+        self._name_accesses = None
         self.source = pymodule.source_code
         self.fragments = []
         self._fragment_positions = {}
@@ -1355,9 +1356,45 @@ class SourceBindingIndex:
             for callee in callees
         )
 
-    def import_layouts(self):
-        """Expose indexed import boundaries without moving or reparsing them."""
-        return tuple(layout for _, layout in self._import_declarations())
+    def _accesses(self):
+        if self._name_accesses is None:
+            self._complete()
+            names = {}
+            members = set()
+            for fragment in self.fragments:
+                node = fragment.context.source_node
+                if isinstance(node, ast.Name):
+                    names.setdefault(node.id, []).append(fragment)
+                elif isinstance(node, ast.Attribute):
+                    members.add(node.attr)
+            self._name_accesses = names, frozenset(members.union(names))
+        return self._name_accesses
+
+    def accessed_names(self):
+        """Return identifiers used as names or attributes, excluding literal text."""
+        return self._accesses()[1]
+
+    def name_references(self, name, scope=None):
+        """Return source reads, stores and deletions resolving to one lexical name."""
+        if scope is None:
+            scope = self.pymodule.get_scope()
+        elif scope.pyobject.get_module() is not self.pymodule:
+            raise ValueError("reference scope belongs to another source module")
+        binding = scope.lookup(name)
+        names, _ = self._accesses()
+        return tuple(
+            ref
+            for ref in names.get(name, ())
+            if ref.context.environment.lookup(name) is binding
+        )
+
+    def import_layouts(self, *, scope=None):
+        """Return all imports, or only statements directly in the requested body."""
+        if scope is None:
+            return tuple(layout for _, layout in self._import_declarations())
+        if scope.pyobject.get_module() is not self.pymodule:
+            raise ValueError("import scope belongs to another source module")
+        return tuple(layout for _, layout in self._import_declarations(scope))
 
     def import_bindings(self, scope=None):
         """Group import declarations by the name bound in the requested scope.
@@ -1379,12 +1416,20 @@ class SourceBindingIndex:
                     bindings.setdefault(local, []).append(layout)
         return {name: tuple(entries) for name, entries in bindings.items()}
 
-    def _import_declarations(self):
+    def _import_declarations(self, scope=None):
         from rope.base import worder
 
         self._complete()
-        for fragment in self.fragments:
-            node = fragment.context.source_node
+        if scope is None:
+            contexts = (fragment.context for fragment in self.fragments)
+        else:
+            contexts = (
+                self.context_for_node(node)
+                for node in scope.pyobject.get_ast().body
+                if isinstance(node, (ast.Import, ast.ImportFrom))
+            )
+        for context in contexts:
+            node = context.source_node
             if not isinstance(node, (ast.Import, ast.ImportFrom)):
                 continue
             start, end = self._span(node)
@@ -1400,7 +1445,7 @@ class SourceBindingIndex:
                 last = words._find_last_non_space_char(keyword - 1)
                 provider = (start + first, start + last + 1)
             yield (
-                fragment.context._structural_scope,
+                context._structural_scope,
                 SourceImportLayout(
                     (start, end),
                     provider,

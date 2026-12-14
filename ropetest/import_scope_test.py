@@ -100,3 +100,53 @@ def test_import_bindings_preserve_competing_declarations():
     """)
     index = mod.get_source_binding_index()
     assert index.import_bindings() == {"dep": index.import_layouts()[:2]}
+
+
+def test_direct_import_layouts_exclude_nested_statements():
+    mod = subject("""\
+        import direct; import second
+        if enabled: import conditional
+        try:
+            import optional
+        except ImportError:
+            pass
+        def f():
+            import local
+            if enabled: import guarded
+            global replacement
+            import replacement
+    """)
+    index = mod.get_source_binding_index()
+    root = mod.get_scope()
+    function, = root.get_scopes()
+    assert len(index.import_layouts()) == 7
+    assert [item.aliases[0][0] for item in index.import_layouts(scope=root)] == [
+        "direct", "second"
+    ]
+    assert [item.aliases[0][0] for item in index.import_layouts(scope=function)] == [
+        "local", "replacement"
+    ]
+    assert set(index.import_bindings()) == {
+        "direct", "second", "conditional", "optional", "replacement"
+    }
+
+
+def test_name_references_respect_binding_and_native_spans():
+    mod = subject("""\
+        from pkg import value as δ
+        def shadow(δ):
+            return δ
+        def use():
+            return f"literal.attribute {δ.attribute}"
+        def clear():
+            global δ
+            del δ
+    """)
+    index = mod.get_source_binding_index()
+    shadow = mod.get_scope().get_scopes()[0]
+    refs = index.name_references("δ")
+    assert [ref.context.access for ref in refs] == ["read", "delete"]
+    assert all(mod.source_code[ref.start:ref.end] == "δ" for ref in refs)
+    assert len(index.name_references("δ", shadow)) == 1
+    assert not index.name_references("attribute")
+    assert index.accessed_names() == {"δ", "attribute"}
