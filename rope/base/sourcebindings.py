@@ -269,6 +269,7 @@ class SourceAssignmentLayout:
     string_sequence: tuple[str, ...] | None
     type_parameters: tuple[tuple[str, tuple[int, int]], ...]
     string_tokens: tuple[tuple[str, tuple[int, int]], ...] | None = None
+    attribute_docstring: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -1709,7 +1710,8 @@ class SourceBindingIndex:
         if owner.get_module() is not self.pymodule:
             raise ValueError("assignment scope belongs to another source module")
         assignments = []
-        for node in owner.get_ast().body:
+        body = owner.get_ast().body
+        for position, node in enumerate(body):
             if not (
                 isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign))
                 or (_TYPE_ALIAS_TYPES and isinstance(node, _TYPE_ALIAS_TYPES))
@@ -1737,11 +1739,28 @@ class SourceBindingIndex:
             root = value
             while isinstance(root, ast.Attribute):
                 root = root.value
+            # PEP 258 attaches a following string statement to a simple
+            # assignment, independently of whitespace and physical lines.
+            docstring = None
+            if (
+                isinstance(node, (ast.Assign, ast.AnnAssign))
+                and len(targets) == 1
+                and isinstance(targets[0], (ast.Name, ast.Attribute))
+                and position + 1 < len(body)
+            ):
+                following = body[position + 1]
+                if (
+                    isinstance(following, ast.Expr)
+                    and isinstance(following.value, ast.Constant)
+                    and isinstance(following.value.value, str)
+                ):
+                    docstring = self._span(following)
             assignments.append(
                 SourceAssignmentLayout(
                     kind=type(node).__name__,
                     region=self._span(node),
                     targets=selected,
+                    attribute_docstring=docstring,
                     value=self._span(value) if value is not None else None,
                     annotation=(
                         self._span(annotation) if annotation is not None else None

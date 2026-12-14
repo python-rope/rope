@@ -76,3 +76,26 @@ def test_occurrences_share_tokens_until_source_changes(tmp_path, monkeypatch):
         assert not list(Finder(project, "left").find_occurrences(pymodule=changed))
     finally:
         project.close()
+
+
+def test_assignment_docstrings_are_bound_to_the_next_statement(tmp_path):
+    project = Project(str(tmp_path), save_objectdb=False, save_history=False)
+    try:
+        source = dedent('''\
+            título: str = "café"
+            # Attribute documentation may span physical lines.
+            ("short" " description")
+            other = 1
+            b"binary"
+            first = second = 2
+            "ambiguous"
+        ''')
+        resource = project.root.create_file("attributes.py")
+        resource.write(source)
+        index = project.get_pymodule(resource).get_source_binding_index()
+        title, other, chained = index.assignment_layouts()
+        assert source[slice(*title.attribute_docstring)] == '("short" " description")'
+        assert other.attribute_docstring is None
+        assert chained.attribute_docstring is None
+    finally:
+        project.close()
