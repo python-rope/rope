@@ -253,3 +253,30 @@ def test_direct_definitions_distinguish_rebinding_from_mutation(tmp_path):
         }
     finally:
         project.close()
+
+
+def test_guard_resolution_preserves_cleanup_shadowing_and_inline_imports(tmp_path):
+    from rope.base.libutils import get_string_module
+
+    project = Project(str(tmp_path), save_objectdb=False, save_history=False)
+    try:
+        source = dedent("""\
+            from builtins import ImportError as Missing
+            class ImportError(Exception): pass
+            try: import a; import b  # preserve
+            except (Missing, ModuleNotFoundError): pass
+            try: import c
+            except ImportError: pass
+            try: import d
+            except Missing: pass
+            finally: cleanup()
+            try: import e
+            except Missing: pass
+            else: success()
+        """)
+        index = get_string_module(project, source).get_source_binding_index()
+        assert index.import_guard_edits((ImportError, ModuleNotFoundError)) == (
+            (3, 4, ("import a; import b  # preserve",)),
+        )
+    finally:
+        project.close()

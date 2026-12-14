@@ -1750,6 +1750,54 @@ class SourceBindingIndex:
             if ref.context.environment.lookup(name) is binding
         )
 
+    def import_guard_edits(self, exceptions):
+        """Unwrap module imports caught only by the specified exception classes.
+
+        Leave success and cleanup clauses intact. Resolve handlers in their
+        source environment so aliases work and shadowed builtins stay untouched.
+        """
+        from textwrap import dedent
+
+        from rope.base import builtins, evaluate
+
+        def matches(expr):
+            if isinstance(expr, ast.Tuple):
+                return bool(expr.elts) and all(matches(item) for item in expr.elts)
+            if not isinstance(expr, (ast.Name, ast.Attribute)):
+                return False
+            binding = evaluate.eval_node(self.context_for_node(expr).environment, expr)
+            if binding is None:
+                return False
+            origin = binding.get_object()
+            return any(
+                builtins._is_runtime_class(origin, kind, binding=binding)
+                for kind in exceptions
+            )
+
+        edits = []
+        for node in self.pymodule.get_ast().body:
+            if (
+                not isinstance(node, ast.Try)
+                or node.orelse
+                or node.finalbody
+                or not node.handlers
+                or not all(
+                    isinstance(stmt, (ast.Import, ast.ImportFrom)) for stmt in node.body
+                )
+                or not all(matches(handler.type) for handler in node.handlers)
+            ):
+                continue
+            first, last = node.body[0], node.body[-1]
+            start = (
+                self._span(first)[0]
+                if first.lineno == node.lineno
+                else self.pymodule.lines.get_line_start(node.lineno + 1)
+            )
+            end = self.pymodule.lines.get_line_end(last.end_lineno)
+            replacement = tuple(dedent(self.source[start:end]).splitlines())
+            edits.append((node.lineno, node.end_lineno, replacement))
+        return tuple(edits)
+
     def import_contexts(self):
         """Pair each import with its module ownership and typing-only status."""
         scope = self.pymodule.get_scope()
@@ -2080,15 +2128,10 @@ class SourceBindingIndex:
             elif isinstance(node, (ast.Assign, ast.AnnAssign, _TYPE_ALIAS_TYPES)):
                 if node.value is None:
                     continue
-                targets = list(self._assignment_targets(node))
-                while targets:
-                    target = targets.pop()
-                    if isinstance(target, ast.Name):
-                        names.add(target.id)
-                    elif isinstance(target, (ast.Tuple, ast.List)):
-                        targets.extend(target.elts)
-                    elif isinstance(target, ast.Starred):
-                        targets.append(target.value)
+                for target in self._assignment_targets(node):
+                    names.update(
+                        name for name, _ in nameanalyze.get_name_levels(target)
+                    )
         return frozenset(names)
 
     def assignment_layouts(
