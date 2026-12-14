@@ -1,3 +1,5 @@
+import re
+
 from rope.base import ast, builtins, evaluate, pyobjects
 from rope.refactor import occurrences, patchedast
 
@@ -28,6 +30,8 @@ class DefaultWildcard:
     * object - for checking the object
     * instance - for checking types but similar to builtin isinstance
     * exact - matching only occurrences with the same name as the wildcard
+    * scalar - match a single expression without positional unpacking
+    * string_literal - full-match a pattern against a decoded string constant
     * guarded_by - require a positive guard on this name's attribute
     * unsure - matching unsure occurrences
 
@@ -43,6 +47,14 @@ class DefaultWildcard:
         args = parse_arg(arg)
 
         if not self._check_exact(args, suspect):
+            return False
+        if args.get("scalar") and isinstance(suspect.node, ast.Starred):
+            return False
+        if "string_literal" in args and not (
+            isinstance(suspect.node, ast.Constant)
+            and isinstance(suspect.node.value, str)
+            and re.fullmatch(args["string_literal"], suspect.node.value)
+        ):
             return False
         if "guarded_by" in args and not self._guarded_by(suspect, args["guarded_by"]):
             return False

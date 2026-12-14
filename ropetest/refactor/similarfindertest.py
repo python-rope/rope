@@ -37,6 +37,18 @@ class SimilarFinderTest(unittest.TestCase):
                 matches = finder.get_matches("use(${item})", {"item": "guarded_by=ready"})
                 self.assertEqual(expected, len(list(matches)))
 
+    def test_single_argument_and_decoded_string_constraints(self):
+        finder = self._create_finder(
+            'read(*items)\nread("r" "t")\nread(mode)\nread(b"r")\nread("rb")\n'
+        )
+        pattern = "read(${arg})"
+        self.assertEqual(4, len(list(finder.get_matches(pattern, {"arg": "scalar"}))))
+        literal = {"arg": "string_literal=rt?"}
+        matches = list(finder.get_matches(pattern, literal))
+        self.assertEqual(1, len(matches))
+        start, end = matches[0].get_capture_region("arg")
+        self.assertEqual('"r" "t"', finder.source[start:end])
+
     def _assert_try_else_with_finally_regions(self, handler):
         source = dedent(
             f"""\
