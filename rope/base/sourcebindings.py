@@ -1200,6 +1200,115 @@ class SourceBindingIndex:
             return not inverse
         return None
 
+    def runtime_generic_alias_edits(self):
+        """Keep static parameters for classes without runtime subscription.
+
+        Only specialize a direct subscription of a statically resolved plain
+        Python class. Dynamic construction, metaclasses and stubs are opaque.
+        """
+        from rope.base import evaluate
+
+        edits = []
+        scope = self.pymodule.get_scope()
+        if scope.lookup("types") is not None:
+            return ()
+        guards = {
+            self._span(stmt): guard
+            for guard in self.global_reference.node.body
+            if isinstance(guard, ast.If) and isinstance(guard.test, ast.Name)
+            for stmt in guard.body
+            if isinstance(stmt, (ast.ImportFrom, ast.Import))
+        }
+        if not guards:
+            return ()
+        bindings = self.import_bindings(scope)
+        for alias in ast.walk(self.global_reference.node):
+            if not isinstance(alias, _TYPE_ALIAS_TYPES):
+                continue
+            value = alias.value
+            if not isinstance(value, ast.Subscript) or alias.lineno != alias.end_lineno:
+                continue
+            context = self.context_for_node(value)
+            if context is None or context.branch_context:
+                continue
+            primary = value.value
+            while isinstance(primary, ast.Attribute):
+                primary = primary.value
+            if not isinstance(primary, ast.Name):
+                continue
+            imports = bindings.get(primary.id, ())
+            guard = guards.get(imports[0].region) if len(imports) == 1 else None
+            if (
+                guard is None
+                or guard.lineno >= alias.lineno
+                or not self._typing_arm(guard.test)
+            ):
+                continue
+            owner = context.structural_scope
+            if owner.lookup(guard.test.id) is not scope.lookup(guard.test.id):
+                continue
+            if owner.lookup("types") is not None or owner.lookup(
+                primary.id
+            ) is not scope.lookup(primary.id):
+                continue
+            if any(param.name == "types" for param in alias.type_params):
+                continue
+            name = evaluate.eval_node(context.structural_scope, value.value)
+            obj = name.get_object() if name is not None else None
+            if not isinstance(obj, pyobjects.PyClass):
+                continue
+            if "__class_getitem__" in obj.get_attributes():
+                continue
+            if not self._plain_class_tree(obj):
+                continue
+            start, end = self._span(alias)
+            left = self.pymodule.lines.get_line_start(alias.lineno)
+            indent = self.source[left:start]
+            if indent.strip() or self.source[end:].partition("\n")[0].strip():
+                continue
+            prefix = self.source[start : self._span(value)[0]]
+            origin = self.source[slice(*self._span(value.value))]
+            args = self.source[slice(*self._span(value.slice))]
+            if isinstance(value.slice, ast.Tuple):
+                args = f"({args})"
+            if not edits:
+                point = self._span(guard)[0]
+                edits.append((point, point, "import types\n"))
+            edits.append(
+                (
+                    start,
+                    end,
+                    (
+                        f"if {guard.test.id}:\n{indent}    {self.source[start:end]}\n"
+                        f"{indent}else:\n{indent}    {prefix}types.GenericAlias({origin}, {args})"
+                    ),
+                )
+            )
+        return tuple(edits)
+
+    @staticmethod
+    def _plain_class_tree(obj):
+        pending = [obj]
+        seen = set()
+        while pending:
+            cls = pending.pop()
+            if cls in seen:
+                continue
+            seen.add(cls)
+            if not isinstance(cls, pyobjects.PyClass):
+                return False
+            node = cls.get_ast()
+            resource = cls.get_module().get_resource()
+            if resource is None or not resource.path.endswith(".py"):
+                return False
+            if node.keywords or node.decorator_list or getattr(node, "type_params", ()):
+                return False
+            bases = cls.get_superclasses()
+            if len(bases) != len(node.bases):
+                return False
+            pending.extend(bases)
+        return True
+
     def runtime_alias_import_edits(self, route=None):
         """Expose imports needed when evaluating a runtime type alias.
 

@@ -151,3 +151,39 @@ def test_runtime_alias_imports_respect_guard_and_type_parameter_identity(tmp_pat
         assert revised.runtime_alias_import_edits() == ()
     finally:
         project.close()
+
+
+def test_runtime_generic_alias_only_for_plain_unsubscriptable_classes(tmp_path):
+    import sys
+
+    import pytest
+
+    from rope.base.libutils import get_string_module
+
+    if sys.version_info < (3, 12):
+        pytest.skip("PEP 695 syntax requires Python 3.12")
+    project = Project(str(tmp_path), save_objectdb=False, save_history=False)
+    try:
+        project.root.create_file("provider.py").write(
+            "class Plain: pass\n"
+            "class Generic:\n"
+            "    def __class_getitem__(cls, item): return item\n"
+            "class Child(Generic): pass\n"
+        )
+        source = dedent("""\
+            from typing import TYPE_CHECKING
+            if TYPE_CHECKING:
+                import provider as api
+            type First = api.Plain[str]
+            type Second = api.Child[str]
+        """)
+        module = get_string_module(project, source)
+        changes = codeanalyze.ChangeCollector(source)
+        for edit in module.get_source_binding_index().runtime_generic_alias_edits():
+            changes.add_change(*edit)
+        changed = changes.get_changed()
+        assert "types.GenericAlias(api.Plain, str)" in changed
+        assert changed.count("type Second = api.Child[str]") == 1
+        assert "types.GenericAlias(api.Child" not in changed
+    finally:
+        project.close()
