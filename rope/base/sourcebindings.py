@@ -1135,6 +1135,37 @@ class SourceBindingIndex:
             self._sort_fragments()
         self.state = "FROZEN"
 
+    def group_attribute_receivers(self, lines):
+        """Expose a formatter break before the last dot in each selected chain.
+
+        Only group a single-line receiver. Grouping leaves attribute lookup
+        and evaluation order intact, including calls with side effects.
+        """
+        selected = set(lines)
+        changes = codeanalyze.ChangeCollector(self.source)
+        tree = self.global_reference.node
+        pending = [tree]
+        while pending and selected:
+            node = pending.pop()
+            if isinstance(node, (ast.JoinedStr, ast.pattern)):
+                continue
+            if (
+                isinstance(node, ast.Attribute)
+                and node.lineno in selected
+                and node.end_lineno == node.lineno
+                and isinstance(node.value, ast.Attribute)
+            ):
+                start, end = self._span(node.value)
+                if (
+                    self.source[start - 1 : start] != "("
+                    or self.source[end : end + 1] != ")"
+                ):
+                    changes.add_change(start, start, "(")
+                    changes.add_change(end, end, ")")
+                selected.remove(node.lineno)
+            pending.extend(ast.iter_child_nodes(node))
+        return changes.get_changed() or self.source
+
     def attribute_writes(self, name):
         """Return matching stores/deletions from this immutable source snapshot."""
         if self._attribute_write_index is None:
