@@ -48,6 +48,13 @@ class SourceLinesAdapterTest(unittest.TestCase):
 
 
 class WordRangeFinderTest(unittest.TestCase):
+    def test_function_offset_keeps_the_first_definition_across_whitespace(self):
+        for separator in (" ", "  ", "\t", "\f", "\\\n    "):
+            with self.subTest(separator=separator):
+                code = f"async def{separator}target(): pass\ndef other(): pass\n"
+                finder = worder.Worder(code)
+                self.assertEqual(code.index("target"), finder.find_function_offset(0))
+
     def _find_primary(self, code, offset):
         word_finder = worder.Worder(code)
         return word_finder.get_primary_at(offset)
