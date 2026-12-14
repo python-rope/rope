@@ -280,3 +280,36 @@ def test_guard_resolution_preserves_cleanup_shadowing_and_inline_imports(tmp_pat
         )
     finally:
         project.close()
+
+
+def test_direct_bindings_keep_captured_aliases_and_competing_providers(tmp_path):
+    from rope.base.libutils import get_string_module
+
+    project = Project(str(tmp_path), save_objectdb=False, save_history=False)
+    try:
+        module = get_string_module(project, dedent("""\
+            from pkg import T
+            old = T
+            T = int
+            fresh: type = T
+            from first import X
+            from second import X
+            import pkg.left
+            def inner():
+                from first import X
+                import pkg.right
+                import other
+                from pkg import fresh
+                import pkg.left
+        """))
+        index = module.get_source_binding_index()
+        assert index.direct_alias_name("old") == "old"
+        assert index.direct_alias_name("fresh") == "int"
+        body = module.get_ast().body
+        inline = body[-1].body
+        assert [
+            index.competing_import_matches(node, node.names[0]) for node in inline
+        ] == [False, False, None, False, True]
+        assert index.compatible_import(inline[1], inline[1].names[0], body[-2])
+    finally:
+        project.close()

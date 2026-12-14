@@ -1087,6 +1087,7 @@ class SourceBindingIndex:
         self._attribute_write_index = None
         self._name_write_index = None
         self._name_accesses = None
+        self._direct_names = None
         self._token_offsets = None
         self.source = pymodule.source_code
         self.fragments = []
@@ -2115,24 +2116,102 @@ class SourceBindingIndex:
             return (node.name,)
         return (node.target,)
 
-    def direct_definition_names(self):
-        """Names introduced by direct module definitions, excluding imports.
+    def _direct_declarations(self):
+        """Keep competing declarations in source order, including unpacking."""
+        if self._direct_names is None:
+            names = {}
+            for node in self.pymodule.get_ast().body:
+                if isinstance(node, (ast.Import, ast.ImportFrom)):
+                    for alias in node.names:
+                        if alias.name != "*":
+                            name = alias.asname or alias.name.partition(".")[0]
+                            names.setdefault(name, []).append((node, alias))
+                elif isinstance(
+                    node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+                ):
+                    names.setdefault(node.name, []).append((node, None))
+                elif isinstance(node, (ast.Assign, ast.AnnAssign, _TYPE_ALIAS_TYPES)):
+                    if node.value is not None:
+                        for target in self._assignment_targets(node):
+                            for name, _ in nameanalyze.get_name_levels(target):
+                                names.setdefault(name, []).append((node, target))
+            self._direct_names = names
+        return self._direct_names
 
-        A bare annotation creates no value. Augmented assignments require
-        an existing binding, and mutations do not bind their receiver.
-        """
-        names = set()
-        for node in self.pymodule.get_ast().body:
-            if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-                names.add(node.name)
-            elif isinstance(node, (ast.Assign, ast.AnnAssign, _TYPE_ALIAS_TYPES)):
-                if node.value is None:
-                    continue
-                for target in self._assignment_targets(node):
-                    names.update(
-                        name for name, _ in nameanalyze.get_name_levels(target)
-                    )
-        return frozenset(names)
+    def direct_definition_names(self):
+        """Direct module definitions, excluding imports and bare annotations."""
+        return frozenset(
+            name
+            for name, entries in self._direct_declarations().items()
+            if any(
+                not isinstance(node, (ast.Import, ast.ImportFrom))
+                for node, _ in entries
+            )
+        )
+
+    def direct_binding_names(self):
+        """Names bound directly in the module body, including imports."""
+        return frozenset(self._direct_declarations())
+
+    def direct_alias_name(self, name):
+        """Follow simple aliases only while their captured binding is stable."""
+        declarations = self._direct_declarations()
+        while True:
+            entries = declarations.get(name)
+            if not entries:
+                return name
+            node, target = entries[-1]
+            if not (
+                isinstance(node, (ast.Assign, ast.AnnAssign))
+                and isinstance(target, ast.Name)
+                and isinstance(node.value, ast.Name)
+            ):
+                return name
+            origin = node.value.id
+            originals = declarations.get(origin)
+            if originals and self._span(originals[-1][0])[0] >= self._span(node)[0]:
+                return name
+            name = origin
+
+    @staticmethod
+    def same_import(node, alias, other, item):
+        """Compare one imported target and its local spelling."""
+        return (
+            type(other) is type(node)
+            and item.name == alias.name
+            and item.asname == alias.asname
+            and (
+                isinstance(node, ast.Import)
+                or (node.level, node.module) == (other.level, other.module)
+            )
+        )
+
+    def compatible_import(self, node, alias, other):
+        """Can both imports share a binding without replacing its provider?"""
+        return any(
+            self.same_import(node, alias, other, item)
+            or (
+                isinstance(node, ast.Import)
+                and isinstance(other, ast.Import)
+                and item.asname is alias.asname is None
+                and item.name.partition(".")[0] == alias.name.partition(".")[0]
+            )
+            for item in other.names
+        )
+
+    def competing_import_matches(self, node, alias):
+        """Return None for no competitor, True for identical imports only."""
+        if not any(item is alias for item in node.names):
+            raise ValueError("alias does not belong to import")
+        name = alias.asname or alias.name.partition(".")[0]
+        found = None
+        for other, item in self._direct_declarations().get(name, ()):
+            if other is node and item is alias:
+                continue
+            if not self.same_import(node, alias, other, item):
+                return False
+            found = True
+        return found
 
     def assignment_layouts(
         self,
