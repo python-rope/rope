@@ -28,6 +28,155 @@ def module(project, source):
     return resource
 
 
+def test_string_mapping_call_preserves_native_argument_and_token_regions(model_project):
+    source = dedent("""\
+        from library import install as publish
+        import library as api
+        from types import MappingProxyType
+
+        names = ('Exposé',)
+        routes = MappingProxyType({'Exposé': ('.provider', 'Actual')})
+        publish(globals(), __name__, routes, public=names)
+        api.install(globals(), __name__, mapping=routes, public=names, deferred=None)
+        api.install(globals(), __name__, mapping=MappingProxyType({'Other': '.other'}))
+        __all__ = ['Exposé']
+    """)
+    pymodule = model_project.get_pymodule(module(model_project, source))
+    index = pymodule.get_source_binding_index()
+    direct, qualified, wrapped = index.string_mapping_arguments(
+        "install", 2, keyword="mapping", sequence_keywords=("public", "deferred")
+    )
+
+    def text(region):
+        return source[slice(*region)]
+
+    assert direct.structural_scope is qualified.structural_scope is pymodule.get_scope()
+    assert direct.callee_binding.imported_name == "install"
+    assert direct.callee_binding.imported_module.module_name == "library"
+    assert direct.callee_member is None
+    assert qualified.callee_binding.module_name == "library"
+    assert qualified.callee_member == "install"
+    assert text(direct.call_region) == "publish(globals(), __name__, routes, public=names)"
+    assert text(qualified.call_region).startswith("api.install(")
+    assert text(direct.argument_region) == text(qualified.argument_region) == "routes"
+    assert direct.argument_region != qualified.argument_region
+    assert text(wrapped.argument_region) == "MappingProxyType({'Other': '.other'})"
+    assert text(wrapped.region) == "{'Other': '.other'}"
+    assert direct.entries == qualified.entries
+    (key, values, spans), = direct.entries
+    assert (key, values) == ("Exposé", (".provider", "Actual"))
+    assert tuple(map(text, spans)) == ("'.provider'", "'Actual'")
+    assert tuple(map(text, direct.key_regions)) == ("'Exposé'",)
+    assert direct.key_regions == qualified.key_regions
+    assert qualified.wrapper_bindings[0].imported_name == "MappingProxyType"
+
+    public, deferred = qualified.sequence_arguments
+    (direct_public,) = direct.sequence_arguments
+    assert direct_public.tokens == public.tokens
+    assert direct_public.region == public.region
+    assert direct_public.argument_region != public.argument_region
+    assert public.name == "public"
+    assert text(public.argument_region) == "names"
+    assert text(public.region) == "('Exposé',)"
+    assert [(name, text(region)) for name, region in public.tokens] == [
+        ("Exposé", "'Exposé'")
+    ]
+    assert deferred.name == "deferred" and deferred.tokens == ()
+    assert text(deferred.region) == "None"
+    (legacy_exports,) = index.assignment_layouts(name="__all__")
+    assert legacy_exports.string_tokens is None
+    (exports,) = index.assignment_layouts(name="__all__", include_string_tokens=True)
+    assert exports.string_sequence == ("Exposé",)
+    assert [(name, text(region)) for name, region in exports.string_tokens] == [
+        ("Exposé", "'Exposé'")
+    ]
+    assert pymodule.get_source_binding_index() is index
+
+
+def test_string_mapping_call_refuses_ambiguous_arguments_without_changing_legacy_query(
+    model_project,
+):
+    source = dedent("""\
+        from library import install
+        names = ('before',)
+        names = ('after',)
+        install(globals(), __name__, {'entry': 'value'}, public=names)
+        install(globals(), __name__, {'conflict': 'value'}, mapping={})
+        install(globals(), __name__, mapping={'extra': 'value'}, public=make_names())
+        install(*args, mapping={'starred': 'value'}, public=names)
+        install(globals(), __name__, {'unpacked': 'value'}, **kwargs)
+    """)
+    pymodule = model_project.get_pymodule(module(model_project, source))
+    index = pymodule.get_source_binding_index()
+    first, second, unpacked = index.string_mapping_arguments("install", 2)
+    assert first.entries[0][:2] == ("entry", ("value",))
+    assert second.entries[0][:2] == ("conflict", ("value",))
+    assert unpacked.entries[0][:2] == ("unpacked", ("value",))
+    assert first.call_region is None
+    assert first.argument_region is None
+
+    first, conflicting, third, starred, unpacked = index.string_mapping_arguments(
+        "install", 2, keyword="mapping", sequence_keywords=("public",)
+    )
+    assert first.entries[0][:2] == ("entry", ("value",))
+    assert third.entries[0][:2] == ("extra", ("value",))
+    assert first.sequence_arguments[0].tokens is None
+    assert third.sequence_arguments[0].tokens is None
+    for ambiguous in (conflicting, starred, unpacked):
+        assert ambiguous.entries is None
+        assert ambiguous.key_regions == ambiguous.sequence_arguments == ()
+        assert ambiguous.region == ambiguous.call_region
+        assert ambiguous.argument_region is None
+        assert ambiguous.callee_binding.imported_name == "install"
+
+
+def test_string_mapping_call_projects_selected_argument_bindings(model_project):
+    source = dedent("""\
+        from library import install
+        namespace = {}
+        def local_globals():
+            return namespace
+        install(__name__, globals(), {'direct': 'value'})
+        install(
+            scope=globals(), label=__name__, mapping={'keyword': 'value'}
+        )
+        install(__name__, namespace, {'foreign': 'value'})
+        install(__name__, local_globals(), {'shadowed': 'value'})
+        install(__name__, globals(1, option=True), {'extra': 'value'})
+        install(*args, mapping={'ambiguous': 'value'})
+    """)
+    pymodule = model_project.get_pymodule(module(model_project, source))
+    index = pymodule.get_source_binding_index()
+    direct, keyword, foreign, shadowed, extra, ambiguous = index.string_mapping_arguments(
+        "install",
+        2,
+        keyword="mapping",
+        argument_selectors=(0, 1, "label", "scope"),
+    )
+    label, namespace = direct.arguments
+    assert label.selector == 0 and namespace.selector == 1
+    assert label.name == "__name__" and label.call_arity is None
+    assert source[slice(*namespace.region)] == "globals()"
+    assert namespace.name == "globals" and namespace.call_arity == (0, 0)
+    assert namespace.binding is pymodule.get_scope().get_name("globals")
+    assert namespace.binding.get_object().builtin is globals
+    assert [argument.selector for argument in keyword.arguments] == ["scope", "label"]
+    assert keyword.arguments[0].binding is namespace.binding
+    assert keyword.arguments[1].binding is label.binding
+
+    assert foreign.arguments[1].name == "namespace"
+    assert foreign.arguments[1].call_arity is None
+    assert foreign.arguments[1].binding is pymodule["namespace"]
+    assert shadowed.arguments[1].binding is pymodule["local_globals"]
+    assert shadowed.arguments[1].call_arity == (0, 0)
+    assert extra.arguments[1].call_arity == (1, 1)
+    assert ambiguous.arguments == ()
+    assert all(
+        result.arguments == ()
+        for result in index.string_mapping_arguments("install", 2, keyword="mapping")
+    )
+
+
 def test_definition_queries_complete_the_same_index_on_body_demand(model_project):
     source = dedent("""\
         class Base:

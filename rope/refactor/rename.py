@@ -174,9 +174,14 @@ class Rename:
                 else None
             )
             if imported_resource is not None and (
-                imported_resource.project == self.project
-                and not self.project.is_ignored(imported_resource)
+                imported_resource == self.resource
+                or (
+                    imported_resource.project == self.project
+                    and not self.project.is_ignored(imported_resource)
+                )
             ):
+                # The rename starts at the declaration this import names, so
+                # the import follows it even when that module is external.
                 continue
             for alias in names:
                 start, _ = lines[alias]

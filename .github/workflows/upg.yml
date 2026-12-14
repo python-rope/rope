@@ -1,0 +1,81 @@
+# Copyright (c) 2026 Datacosmos Consultoria Ltda.
+# SPDX-License-Identifier: LGPL-3.0-or-later
+name: Upgrade hooks
+
+on:
+  pull_request:
+    branches: [dc-use]
+    types: [opened, reopened, synchronize, labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  native-upg:
+    name: Native hook upgrade receipt
+    if: ${{ contains(github.event.pull_request.labels.*.name, 'maintenance:upg') }}
+    runs-on: ubuntu-latest
+    env:
+      UPG_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      UPG_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+      - name: Set up uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: '0.13.9'
+          save-cache: false
+      - name: Prepare native environment
+        run: make setup
+      - name: Upgrade the selected hooks natively
+        id: upg
+        run: make upg UPG_REPOS="https://github.com/pre-commit/pre-commit-hooks https://github.com/pycqa/isort"
+      - name: Check the generated configuration and source
+        run: make check
+      - name: Publish the generated file receipt and require a clean tree
+        if: ${{ !cancelled() && steps.upg.outcome == 'success' }}
+        run: |
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          def git(*arguments):
+              return subprocess.check_output(["git", *arguments], text=True).strip()
+
+          changed = subprocess.check_output(
+              ["git", "diff", "HEAD", "--name-only", "-z"], text=True,
+          ).split("\0")
+          paths = sorted(set(filter(None, changed)) | {".pre-commit-config.yaml"})
+          files = []
+          for path in paths:
+              file = Path(path)
+              if not file.is_file() or file.is_symlink():
+                  raise ValueError(f"Generated receipt requires a regular file: {path}")
+              content = file.read_bytes()
+              files.append({
+                  "path": path,
+                  "mode": "100755" if file.stat().st_mode & 0o111 else "100644",
+                  "before_blob_sha": git("rev-parse", f"HEAD:{path}"),
+                  "generated_blob_sha": git("hash-object", path),
+                  "sha256": hashlib.sha256(content).hexdigest(),
+                  "content": content.decode("utf-8"),
+              })
+          print("UPG_RECEIPT " + json.dumps({
+              "head_sha": os.environ["UPG_HEAD_SHA"],
+              "base_sha": os.environ["UPG_BASE_SHA"],
+              "checkout_sha": git("rev-parse", "HEAD"),
+              "files": files,
+          }, ensure_ascii=True, sort_keys=True))
+          PY
+          git diff --exit-code HEAD

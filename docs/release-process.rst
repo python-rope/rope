@@ -10,15 +10,16 @@ Pre-Release
 Release
 -------
 
-1. Ensure tickets assigned to Milestones are up to date
-2. Update ``CHANGELOG.md``
+1. Increment version number in ``pyproject.toml`` and collect the
+   changelog entries: ``python bin/changelog.py collect``
+2. Ensure tickets assigned to Milestones are up to date and match
+   ``CHANGELOG.md``
 3. Close milestone
-4. Increment version number in ``pyproject.toml``
-5. `git commit && git push`
-6. Tag the release with the tag annotation containing the release information,
+4. ``git commit -a && git push``
+5. Tag the release with the tag annotation containing the release information,
    ``python bin/tag-release.py``
-7. Create Github Release
-8. Publish release announcements to GitHub Discussions
+6. Create Github Release
+7. Publish release announcements to GitHub Discussions
 
 Downstream Fork Releases
 ------------------------

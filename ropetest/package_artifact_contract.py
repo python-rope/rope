@@ -11,10 +11,11 @@ import tarfile
 import tempfile
 import venv
 import zipfile
-from importlib.metadata import version
+from importlib.metadata import distribution
 from pathlib import Path
 
 import toml
+from packaging.specifiers import SpecifierSet
 
 
 def installed_contract(expected_version, contract):
@@ -24,9 +25,12 @@ def installed_contract(expected_version, contract):
     installed = Path(sysconfig.get_path("purelib")).resolve()
     if not origin.is_relative_to(installed):
         raise RuntimeError(f"rope did not load from the installed wheel: {origin}")
-    if version("rope") != expected_version:
+    package = distribution("rope")
+    if SpecifierSet(package.metadata["Requires-Python"]) != SpecifierSet(">=3.13,<3.14"):
+        raise RuntimeError("installed rope must declare Python 3.13 as its supported minor")
+    if package.version != expected_version:
         raise RuntimeError("installed rope version differs from the built artifact")
-    print(f"Installed rope {version('rope')} from {origin}", flush=True)
+    print(f"Installed rope {package.version} from {origin}", flush=True)
     subprocess.run(
         [
             sys.executable,

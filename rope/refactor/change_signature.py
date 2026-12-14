@@ -237,12 +237,7 @@ class ChangeSignature:
     @utils.deprecated()
     def remove(self, index):
         functionutils._check_signature_parameters(self.pyname.get_object())
-        changer = _FunctionChangers(
-            self.pyname.get_object(),
-            self._definfo(),
-            [ArgumentRemover(index)],
-        )
-        return self._change_calls(changer)
+        return self.get_changes([ArgumentRemover(index)])
 
     @utils.deprecated()
     def add(self, index, name, default=None, value=None):
@@ -313,9 +308,13 @@ class ChangeSignature:
                 resources,
                 task_handle,
             )
-        functionutils._check_signature_parameters(self.pyname.get_object())
         function_changer = _FunctionChangers(
-            self.pyname.get_object(), self._definfo(), changers
+            self.pyname.get_object(),
+            self._definfo(),
+            changers,
+            allow_keyword_only=not in_hierarchy
+            and bool(changers)
+            and all(isinstance(changer, ArgumentRemover) for changer in changers),
         )
         return self._change_calls(
             function_changer, in_hierarchy, resources, task_handle
@@ -323,11 +322,21 @@ class ChangeSignature:
 
 
 class _FunctionChangers:
-    def __init__(self, pyfunction, definition_info, changers=None):
+    def __init__(
+        self, pyfunction, definition_info, changers=None, *, allow_keyword_only=False
+    ):
         self.pyfunction = pyfunction
         self.definition_info = definition_info
         self.changers = changers
+        self.allow_keyword_only = allow_keyword_only
+        self.check_parameters(pyfunction)
         self.changed_definition_infos = self._get_changed_definition_infos()
+
+    def check_parameters(self, pyfunction):
+        functionutils._check_signature_parameters(
+            pyfunction,
+            allow_keyword_only=self.allow_keyword_only,
+        )
 
     def _get_changed_definition_infos(self):
         definition_info = self.definition_info
@@ -352,7 +361,11 @@ class _FunctionChangers:
         ):
             changer.change_argument_mapping(definition_info, mapping)
 
-        return mapping.to_call_info(self.changed_definition_infos[-1]).to_string()
+        return mapping.to_call_info(
+            self.changed_definition_infos[-1],
+            preserve_argument_order=bool(self.changers)
+            and all(isinstance(changer, ArgumentRemover) for changer in self.changers),
+        ).to_string()
 
 
 class _ArgumentChanger:
@@ -372,8 +385,15 @@ class ArgumentRemover(_ArgumentChanger):
         self.index = index
 
     def change_definition_info(self, call_info):
-        if self.index < len(call_info.args_with_defaults):
+        positional_count = len(call_info.args_with_defaults)
+        if self.index < positional_count:
             del call_info.args_with_defaults[self.index]
+        elif self.index - positional_count < len(call_info.keyword_only):
+            del call_info.keyword_only[self.index - positional_count]
+        elif call_info.keyword_only:
+            raise rope.base.exceptions.RefactoringError(
+                "Cannot remove a variadic binding from a keyword-only signature."
+            )
         elif (
             self.index == len(call_info.args_with_defaults)
             and call_info.args_arg is not None
@@ -391,10 +411,15 @@ class ArgumentRemover(_ArgumentChanger):
             call_info.keywords_arg = None
 
     def change_argument_mapping(self, definition_info, mapping):
-        if self.index < len(definition_info.args_with_defaults):
-            name = definition_info.args_with_defaults[0]
-            if name in mapping.param_dict:
-                del mapping.param_dict[name]
+        positional_count = len(definition_info.args_with_defaults)
+        if self.index < positional_count:
+            name = definition_info.args_with_defaults[self.index][0]
+            mapping.param_dict.pop(name, None)
+        elif self.index - positional_count < len(definition_info.keyword_only):
+            name = definition_info.keyword_only[self.index - positional_count][0]
+            mapping.keyword_args = [
+                (key, value) for key, value in mapping.keyword_args if key != name
+            ]
 
 
 class ArgumentAdder(_ArgumentChanger):
@@ -1132,7 +1157,7 @@ class _ChangeCallsInModule:
                 ):
                     pyfunction = pyfunction["__init__"].get_object()
                 if isinstance(pyfunction, pyobjects.PyFunction):
-                    functionutils._check_signature_parameters(pyfunction)
+                    self.call_changer.check_parameters(pyfunction)
             start, end = occurrence.get_primary_range()
             begin_parens, end_parens = word_finder.get_word_parens_range(end - 1)
             if occurrence.is_called():

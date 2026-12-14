@@ -562,7 +562,7 @@ def get_formatted_string_pattern():
 
 
 def get_any_string_pattern():
-    prefix = r"[bBfFrRuU]{,4}"
+    prefix = r"[bBfFrRuUtT]{,4}"
     return get_string_pattern_with_prefix(
         prefix,
         prefix_group_name="prefix",
@@ -594,13 +594,11 @@ def _name_offsets(source: str) -> dict:
 
 
 def _token_names(source: str) -> Iterator:
-    line_starts = [0]
-    for line in source.splitlines(keepends=True):
-        line_starts.append(line_starts[-1] + len(line))
+    lines = SourceLinesAdapter(source)
     for item in tokenize.generate_tokens(io.StringIO(source).readline):
         row, column = item.start
         if item.type == tokenize.NAME:
-            yield item.string, line_starts[row - 1] + column
+            yield item.string, lines.get_line_start(row) + column
         elif item.type == tokenize.STRING and item.string.lower().startswith(
             ("f", "rf", "fr")
         ):
@@ -609,7 +607,7 @@ def _token_names(source: str) -> Iterator:
             for name, offset in _formatted_names(
                 item.string, module.body[0].value, positions
             ):
-                yield name, line_starts[row - 1] + column + offset
+                yield name, lines.get_line_start(row) + column + offset
 
 
 def _formatted_names(source, node, positions) -> Iterator:

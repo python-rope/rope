@@ -126,10 +126,10 @@ def modname(resource):
 
     # An explicitly elected import root also owns intervening PEP 420 parts.
     # Inferred folders retain the historical regular-package naming contract.
-    declared = {
-        resource.project.get_folder(path)
-        for path in resource.project.prefs.get("source_folders", [])
-    }
+    source_folders = resource.project.prefs.get("source_folders", [])
+    if not source_folders:
+        return module_name
+    declared = {resource.project.get_folder(path) for path in source_folders}
     ancestor = source_folder
     while ancestor not in declared and ancestor != ancestor.parent:
         ancestor = ancestor.parent

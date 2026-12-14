@@ -447,6 +447,7 @@ class NoProject(_Project):
     """
 
     _no_project: Optional[NoProject] = None
+    root = None
     ropefolder: Optional[Folder] = None
 
     def __init__(self, fscommands=None):

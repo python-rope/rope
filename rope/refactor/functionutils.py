@@ -15,10 +15,10 @@ def _get_function_signature(pyfunction):
     return word_finder.get_function_and_args_in_header(start)
 
 
-def _check_signature_parameters(pyfunction):
+def _check_signature_parameters(pyfunction, *, allow_keyword_only=False):
     """Refuse parameter kinds the legacy signature writer cannot preserve."""
     arguments = pyfunction.get_ast().args
-    if arguments.posonlyargs or arguments.kwonlyargs:
+    if arguments.posonlyargs or (arguments.kwonlyargs and not allow_keyword_only):
         raise exceptions.RefactoringError(
             "This refactoring does not support positional-only or keyword-only parameters."
         )
@@ -33,6 +33,7 @@ class DefinitionInfo:
         args_arg,
         keywords_arg,
         annotations=None,
+        keyword_only=None,
     ):
         self.function_name = function_name
         self.is_method = is_method
@@ -40,6 +41,7 @@ class DefinitionInfo:
         self.args_arg = args_arg
         self.keywords_arg = keywords_arg
         self.annotations = annotations or {}
+        self.keyword_only = [] if keyword_only is None else keyword_only
 
     def to_string(self, *, annotated=False):
         return f"{self.function_name}({self.arguments_to_string(annotated=annotated)})"
@@ -50,13 +52,17 @@ class DefinitionInfo:
             return f"{name}: {annotation}" if annotation is not None else name
 
         params = []
-        for arg, default in self.args_with_defaults:
-            if default is not None:
-                params.append(f"{parameter(arg)}={default}")
-            else:
-                params.append(parameter(arg))
+
+        def definition(name, default):
+            declaration = parameter(name)
+            return declaration if default is None else f"{declaration}={default}"
+
+        params.extend(definition(*pair) for pair in self.args_with_defaults)
         if self.args_arg is not None:
             params.append("*" + parameter(self.args_arg))
+        elif self.keyword_only:
+            params.append("*")
+        params.extend(definition(*pair) for pair in self.keyword_only)
         if self.keywords_arg:
             params.append("**" + parameter(self.keywords_arg))
         return ", ".join(params[from_index:])
@@ -67,28 +73,29 @@ class DefinitionInfo:
         is_method = kind == "method"
         is_lambda = kind == "lambda"
         info = _FunctionDefParser(code, is_method, is_lambda)
-        args, keywords = info.get_parameters()
-        args_arg = None
-        keywords_arg = None
-        if args and args[-1].startswith("**"):
-            keywords_arg = args[-1][2:]
-            del args[-1]
-        if args and args[-1].startswith("*"):
-            args_arg = args[-1][1:]
-            del args[-1]
-        args_with_defaults = [(name, None) for name in args]
-        args_with_defaults.extend(keywords)
+        arguments = info.ast.args
+        positional = arguments.posonlyargs + arguments.args
+        defaults = [None] * (len(positional) - len(arguments.defaults))
+        defaults.extend(arguments.defaults)
+
+        def definitions(parameters, values):
+            return [
+                (item.arg, None if value is None else info._get_source_range(value))
+                for item, value in zip(parameters, values)
+            ]
+
         return DefinitionInfo(
             info.get_function_name(),
             is_method,
-            args_with_defaults,
-            args_arg,
-            keywords_arg,
+            definitions(positional, defaults),
+            arguments.vararg.arg if arguments.vararg else None,
+            arguments.kwarg.arg if arguments.kwarg else None,
             {
                 argument.arg: info._get_source_range(argument.annotation)
-                for argument in ast.walk(info.ast.args)
+                for argument in ast.walk(arguments)
                 if isinstance(argument, ast.arg) and argument.annotation is not None
             },
+            keyword_only=definitions(arguments.kwonlyargs, arguments.kw_defaults),
         )
 
     @staticmethod
@@ -190,6 +197,7 @@ class CallInfo:
 
 class ArgumentMapping:
     def __init__(self, definition_info, call_info):
+        self.definition_info = definition_info
         self.call_info = call_info
         self.param_dict = {}
         self.keyword_args = []
@@ -209,21 +217,37 @@ class ArgumentMapping:
             else:
                 self.keyword_args.append((name, value))
 
-    def to_call_info(self, definition_info):
-        args = []
-        keywords = []
-        for index in range(len(definition_info.args_with_defaults)):
-            name = definition_info.args_with_defaults[index][0]
-            if name in self.param_dict:
-                args.append(self.param_dict[name])
-            else:
-                for i in range(index, len(definition_info.args_with_defaults)):
-                    name = definition_info.args_with_defaults[i][0]
-                    if name in self.param_dict:
-                        keywords.append((name, self.param_dict[name]))
-                break
-        args.extend(self.args_arg)
-        keywords.extend(self.keyword_args)
+    def to_call_info(self, definition_info, *, preserve_argument_order=False):
+        if preserve_argument_order:
+            original_parameters = self.definition_info.args_with_defaults
+            args = [
+                value
+                for index, value in enumerate(self.call_info.args)
+                if index >= len(original_parameters)
+                or original_parameters[index][0] in self.param_dict
+            ]
+            surviving_keywords = set(self.param_dict)
+            surviving_keywords.update(name for name, _ in self.keyword_args)
+            keywords = [
+                (name, value)
+                for name, value in self.call_info.keywords
+                if name in surviving_keywords
+            ]
+        else:
+            args = []
+            keywords = []
+            for index in range(len(definition_info.args_with_defaults)):
+                name = definition_info.args_with_defaults[index][0]
+                if name in self.param_dict:
+                    args.append(self.param_dict[name])
+                else:
+                    for i in range(index, len(definition_info.args_with_defaults)):
+                        name = definition_info.args_with_defaults[i][0]
+                        if name in self.param_dict:
+                            keywords.append((name, self.param_dict[name]))
+                    break
+            args.extend(self.args_arg)
+            keywords.extend(self.keyword_args)
         return CallInfo(
             self.call_info.function_name,
             args,
@@ -273,36 +297,6 @@ class _FunctionDefParser(_BaseFunctionParser):
         self._lines = ASTLinesAdapter(_modified_call)
         self.ast = ast.parse(_modified_call).body[0]
         assert isinstance(self.ast, ast.FunctionDef)
-
-    def get_parameters(self) -> Tuple[List[str], List[Tuple[str, str]]]:
-        # FIXME: the weird parsing here is because we're replicating what
-        # _FunctionParser originally did, which was designed before the
-        # existence of posonlyargs and kwonlyargs, we'll want to rewrite this
-        # properly to handle them properly at some point
-        args = []
-        kwargs = []
-        positional = self.ast.args.posonlyargs + self.ast.args.args
-        defaults = self.ast.args.defaults
-        required = len(positional) - len(defaults)
-        args += [arg.arg for arg in positional[:required]]
-        kwargs += [
-            (argument.arg, self._get_source_range(value))
-            for argument, value in zip(positional[required:], defaults)
-        ]
-        if self.ast.args.vararg is not None:
-            args += ["*" + self.ast.args.vararg.arg]
-        if self.ast.args.kwarg is not None:
-            args += ["**" + self.ast.args.kwarg.arg]
-        if self.ast.args.kwonlyargs:
-            args += ["*"] + [arg.arg for arg in self.ast.args.kwonlyargs]
-        if len(self.ast.args.kw_defaults) > 0:
-            kw_defaults = self.ast.args.kw_defaults
-            kwargs += [
-                (name, self._get_source_range(value))
-                for name, value in zip(kwargs[-len(kw_defaults) :], kw_defaults)
-            ]
-            del args[-len(self.ast.args.kw_defaults) :]
-        return args, kwargs
 
 
 class _FunctionCallParser(_BaseFunctionParser):

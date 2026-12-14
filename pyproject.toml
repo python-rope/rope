@@ -2,7 +2,7 @@
 name = 'rope'
 description = 'a python refactoring library...'
 readme = 'README.rst'
-requires-python = '>=3.13'
+requires-python = '>=3.13,<3.14'
 classifiers = [
     'Development Status :: 4 - Beta',
     'Operating System :: OS Independent',
@@ -14,11 +14,9 @@ classifiers = [
     'Programming Language :: Python',
     'Programming Language :: Python :: 3',
     'Programming Language :: Python :: 3.13',
-    'Programming Language :: Python :: 3.14',
-    'Programming Language :: Python :: 3.15',
     'Topic :: Software Development',
 ]
-version = '1.15.2+dc.9'
+version = '1.15.2+dc.13'
 license = 'LGPL-3.0-or-later'
 license-files = ['COPYING']
 dependencies = ['pytoolconfig[global] >= 1.2.2']
@@ -51,6 +49,9 @@ dev = [
     'pre-commit>=3.2.0',
     'toml>=0.10.2',
 ]
+upg = [
+    'prek>=0.5.11',
+]
 release = [
     'toml>=0.10.2',
     'twine>=4.0.2',
@@ -62,6 +63,9 @@ exclude = ['ropetest*']
 
 [tool.setuptools.package-data]
 rope = ["py.typed"]
+
+[tool.uv]
+exclude-newer = "7 days"
 
 [tool.black]
 target-version = ['py313']

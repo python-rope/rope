@@ -1,6 +1,7 @@
 """This module can be used for finding similar code"""
 
 import re
+from functools import partial
 
 import rope.base.builtins  # Use full qualification for clarity.
 import rope.refactor.wildcards  # Use full qualification for clarity.
@@ -25,9 +26,7 @@ class SimilarFinder:
         """Construct a SimilarFinder"""
         self.source = pymodule.source_code
         try:
-            self.raw_finder = RawSimilarFinder(
-                pymodule.source_code, pymodule.get_ast(), self._does_match
-            )
+            self.raw_finder = RawSimilarFinder(pymodule.source_code, pymodule.get_ast())
         except MismatchedTokenError:
             print("in file %s" % pymodule.resource.path)
             raise
@@ -44,7 +43,6 @@ class SimilarFinder:
     def get_matches(self, code, args=None, start=0, end=None):
         if args is None:
             args = {}
-        self.args = args
         if end is None:
             end = len(self.source)
         skip_region = None
@@ -52,14 +50,20 @@ class SimilarFinder:
             resource, region = args[""]["skip"]
             if resource == self.pymodule.get_resource():
                 skip_region = region
-        return self.raw_finder.get_matches(code, start=start, end=end, skip=skip_region)
+        return self.raw_finder.get_matches(
+            code,
+            start=start,
+            end=end,
+            skip=skip_region,
+            does_match=partial(self._does_match, dict(args)),
+        )
 
     def get_match_regions(self, *args, **kwds):
         for match in self.get_matches(*args, **kwds):
             yield match.get_region()
 
-    def _does_match(self, node, name):
-        arg = self.args.get(name, "")
+    def _does_match(self, args, node, name):
+        arg = args.get(name, "")
         kind = "default"
         if isinstance(arg, (tuple, list)):
             kind = arg[0]
@@ -89,12 +93,12 @@ class RawSimilarFinder:
 
     def _init_using_ast(self, node, source):
         self.source = source
-        self._matched_asts = {}
+        self._patterns = {}
         if not hasattr(node, "region"):
             patchedast.patch_ast(node, source)
         self.ast = node
 
-    def get_matches(self, code, start=0, end=None, skip=None):
+    def get_matches(self, code, start=0, end=None, skip=None, *, does_match=None):
         """Search for `code` in source and return a list of `Match`-es
 
         `code` can contain wildcards.  ``${name}`` matches normal
@@ -105,19 +109,17 @@ class RawSimilarFinder:
         """
         if end is None:
             end = len(self.source)
-        for match in self._get_matched_asts(code):
+        if code not in self._patterns:
+            self._patterns[code] = self._create_pattern(code)
+        matcher = _ASTMatcher(
+            self.ast, self._patterns[code], does_match or self.does_match
+        )
+        for match in matcher.find_matches():
             match_start, match_end = match.get_region()
             if start <= match_start and match_end <= end:
                 if skip is not None and (skip[0] < match_end and skip[1] > match_start):
                     continue
                 yield match
-
-    def _get_matched_asts(self, code):
-        if code not in self._matched_asts:
-            wanted = self._create_pattern(code)
-            matches = _ASTMatcher(self.ast, wanted, self.does_match).find_matches()
-            self._matched_asts[code] = matches
-        return self._matched_asts[code]
 
     def _create_pattern(self, expression):
         expression = self._replace_wildcards(expression)

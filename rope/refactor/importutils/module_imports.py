@@ -468,10 +468,56 @@ class _UnboundNameFinder(ast.RopeNodeVisitor):
             visitor.visit(child)
 
     def _FunctionDef(self, node):
+        # Signature annotations resolve outside the function's local scope.
+        arguments = node.args
+        for argument in (
+            arguments.posonlyargs
+            + arguments.args
+            + arguments.kwonlyargs
+            + [arguments.vararg, arguments.kwarg]
+        ):
+            if argument is not None:
+                self._visit_annotation(argument.annotation)
+        self._visit_annotation(node.returns)
         self._visit_child_scope(node)
+
+    _AsyncFunctionDef = _FunctionDef
 
     def _ClassDef(self, node):
         self._visit_child_scope(node)
+
+    def _AnnAssign(self, node):
+        self._visit_annotation(node.annotation)
+        self.generic_visit(node)
+
+    def _visit_annotation(self, node, environment=None):
+        if node is None:
+            return
+        if isinstance(node, (ast.Name, ast.Attribute)):
+            self.visit(node)
+            return
+        index = self.pyobject.get_module().get_source_binding_index()
+        if environment is None:
+            environment = index.context_for_node(node).environment
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            try:
+                parsed = ast.parse(node.value, mode="eval").body
+            except SyntaxError:
+                return
+            for child in ast.walk(parsed):
+                if hasattr(child, "lineno"):
+                    child.lineno = node.lineno
+            self._visit_annotation(parsed, environment)
+        elif isinstance(node, ast.Subscript):
+            self.visit(node.value)
+            types, values = index.annotation_arguments(node, environment)
+            for argument in types:
+                self._visit_annotation(argument, environment)
+            for value in values:
+                self.visit(value)
+        else:
+            for child in ast.iter_child_nodes(node):
+                self._visit_annotation(child, environment)
 
     def _Name(self, node):
         if self._get_root()._is_node_interesting(node) and not self.is_bound(node.id):

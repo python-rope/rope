@@ -268,6 +268,8 @@ class SourceAssignmentLayout:
     root_binding: pynames.PyName | None
     string_sequence: tuple[str, ...] | None
     type_parameters: tuple[tuple[str, tuple[int, int]], ...]
+    string_tokens: tuple[tuple[str, tuple[int, int]], ...] | None = None
+    attribute_docstring: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -283,6 +285,27 @@ class SourceImportLayout:
 
 
 @dataclass(frozen=True)
+class SourceStringSequence:
+    """A selected keyword value and its literal string tokens, when known."""
+
+    name: str
+    argument_region: tuple[int, int]
+    region: tuple[int, int]
+    tokens: tuple[tuple[str, tuple[int, int]], ...] | None
+
+
+@dataclass(frozen=True)
+class SourceCallArgument:
+    """A selected call argument's original region and lexical binding shape."""
+
+    selector: int | str
+    region: tuple[int, int]
+    name: str | None
+    binding: pynames.PyName | None
+    call_arity: tuple[int, int] | None
+
+
+@dataclass(frozen=True)
 class SourceStringMapping:
     """Literal mapping tokens and wrapper provenance from an indexed call."""
 
@@ -290,6 +313,13 @@ class SourceStringMapping:
     callee_binding: pynames.PyName | None
     wrapper_bindings: tuple[pynames.PyName | None, ...]
     entries: tuple[tuple[str, tuple[str, ...], tuple[tuple[int, int], ...]], ...] | None
+    key_regions: tuple[tuple[int, int], ...] = ()
+    call_region: tuple[int, int] | None = None
+    structural_scope: pyscopes.Scope | None = None
+    callee_member: str | None = None
+    sequence_arguments: tuple[SourceStringSequence, ...] = ()
+    argument_region: tuple[int, int] | None = None
+    arguments: tuple[SourceCallArgument, ...] = ()
 
 
 class SourceContext:
@@ -1056,6 +1086,9 @@ class SourceBindingIndex:
         self._pending_bodies = {}
         self._attribute_write_index = None
         self._name_write_index = None
+        self._name_accesses = None
+        self._direct_names = None
+        self._token_offsets = None
         self.source = pymodule.source_code
         self.fragments = []
         self._fragment_positions = {}
@@ -1102,6 +1135,360 @@ class SourceBindingIndex:
         if not self._pending_bodies:
             self._sort_fragments()
         self.state = "FROZEN"
+
+    def group_attribute_receivers(self, lines):
+        """Expose a formatter break before the last dot in each selected chain.
+
+        Only group a single-line receiver. Grouping leaves attribute lookup
+        and evaluation order intact, including calls with side effects.
+        """
+        selected = set(lines)
+        changes = codeanalyze.ChangeCollector(self.source)
+        tree = self.global_reference.node
+        pending = [(tree, False)]
+        while pending and selected:
+            node, formatted = pending.pop()
+            if isinstance(node, ast.pattern):
+                continue
+            if isinstance(node, ast.FormattedValue):
+                _, end = self._span(node.value)
+                if self.source[end:].lstrip().startswith("="):
+                    continue
+                formatted = True
+            if (
+                isinstance(node, ast.Attribute)
+                and node.lineno in selected
+                and node.end_lineno == node.lineno
+                and isinstance(node.value, ast.Attribute)
+            ):
+                start, end = self._span(node.value)
+                if (
+                    self.source[start - 1 : start] != "("
+                    or self.source[end : end + 1] != ")"
+                ):
+                    changes.add_change(start, start, "(\n" if formatted else "(")
+                    changes.add_change(end, end, "\n)" if formatted else ")")
+                selected.remove(node.lineno)
+            pending.extend((child, formatted) for child in ast.iter_child_nodes(node))
+        result = changes.get_changed()
+        if result and ast.dump(ast.parse(result)) != ast.dump(tree):
+            raise exceptions.RefactoringError("Grouping would change the expression")
+        return result or self.source
+
+    def is_stable_import(self, node, binding):
+        """Prove one unconditional import precedes this lexical read."""
+        name = node.id
+        context = self.context_for_node(node)
+        if context is None or self.name_writes(binding, name):
+            return False
+        scope = context.structural_scope
+        while scope is not None and scope.get_defined_names().get(name) is not binding:
+            scope = scope.parent
+        if scope is None:
+            return False
+        declarations = self.import_bindings(scope).get(name, ())
+        return (
+            len(declarations) == 1
+            and declarations[0].region[1] <= self._span(node)[0]
+            and declarations[0] in self.import_layouts(scope=scope)
+        )
+
+    def _typing_arm(self, test):
+        from rope.base.oi import soi
+
+        inverse = isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not)
+        if soi._is_type_checking(test.operand if inverse else test, self.pymodule):
+            return not inverse
+        return None
+
+    def runtime_generic_alias_edits(self):
+        """Keep static parameters for classes without runtime subscription.
+
+        Only specialize a direct subscription of a statically resolved plain
+        Python class. Dynamic construction, metaclasses and stubs are opaque.
+        """
+        from rope.base import evaluate
+
+        edits = []
+        scope = self.pymodule.get_scope()
+        if scope.lookup("types") is not None:
+            return ()
+        guards = {
+            self._span(stmt): guard
+            for guard in self.global_reference.node.body
+            if isinstance(guard, ast.If) and isinstance(guard.test, ast.Name)
+            for stmt in guard.body
+            if isinstance(stmt, (ast.ImportFrom, ast.Import))
+        }
+        if not guards:
+            return ()
+        bindings = self.import_bindings(scope)
+        for alias in ast.walk(self.global_reference.node):
+            if not isinstance(alias, _TYPE_ALIAS_TYPES):
+                continue
+            value = alias.value
+            if not isinstance(value, ast.Subscript) or alias.lineno != alias.end_lineno:
+                continue
+            context = self.context_for_node(value)
+            if context is None or context.branch_context:
+                continue
+            primary = value.value
+            while isinstance(primary, ast.Attribute):
+                primary = primary.value
+            if not isinstance(primary, ast.Name):
+                continue
+            imports = bindings.get(primary.id, ())
+            guard = guards.get(imports[0].region) if len(imports) == 1 else None
+            if (
+                guard is None
+                or guard.lineno >= alias.lineno
+                or not self._typing_arm(guard.test)
+            ):
+                continue
+            owner = context.structural_scope
+            if owner.lookup(guard.test.id) is not scope.lookup(guard.test.id):
+                continue
+            if owner.lookup("types") is not None or owner.lookup(
+                primary.id
+            ) is not scope.lookup(primary.id):
+                continue
+            if any(param.name == "types" for param in alias.type_params):
+                continue
+            name = evaluate.eval_node(context.structural_scope, value.value)
+            obj = name.get_object() if name is not None else None
+            if not isinstance(obj, pyobjects.PyClass):
+                continue
+            if "__class_getitem__" in obj.get_attributes():
+                continue
+            if not self._plain_class_tree(obj):
+                continue
+            start, end = self._span(alias)
+            left = self.pymodule.lines.get_line_start(alias.lineno)
+            indent = self.source[left:start]
+            if indent.strip() or self.source[end:].partition("\n")[0].strip():
+                continue
+            prefix = self.source[start : self._span(value)[0]]
+            origin = self.source[slice(*self._span(value.value))]
+            args = self.source[slice(*self._span(value.slice))]
+            if isinstance(value.slice, ast.Tuple):
+                args = f"({args})"
+            if not edits:
+                point = self._span(guard)[0]
+                edits.append((point, point, "import types\n"))
+            edits.append(
+                (
+                    start,
+                    end,
+                    (
+                        f"if {guard.test.id}:\n{indent}    {self.source[start:end]}\n"
+                        f"{indent}else:\n{indent}    {prefix}types.GenericAlias({origin}, {args})"
+                    ),
+                )
+            )
+        return tuple(edits)
+
+    @staticmethod
+    def _plain_class_tree(obj):
+        pending = [obj]
+        seen = set()
+        while pending:
+            cls = pending.pop()
+            if cls in seen:
+                continue
+            seen.add(cls)
+            if not isinstance(cls, pyobjects.PyClass):
+                return False
+            node = cls.get_ast()
+            resource = cls.get_module().get_resource()
+            if resource is None or not resource.path.endswith(".py"):
+                return False
+            if node.keywords or node.decorator_list or getattr(node, "type_params", ()):
+                return False
+            bases = cls.get_superclasses()
+            if len(bases) != len(node.bases):
+                return False
+            pending.extend(bases)
+        return True
+
+    def runtime_alias_import_edits(self, route=None):
+        """Expose imports needed when evaluating a runtime type alias.
+
+        Only move unique module bindings directly inside a proven typing
+        branch. Keep competing declarations and shadowed names untouched.
+        """
+        body = self.global_reference.node.body
+        if not any(isinstance(node, ast.If) for node in body):
+            return ()
+        names, _ = self._accesses()
+        needed = {
+            name
+            for name, refs in names.items()
+            if any(ref.context.role == "type-alias-value" for ref in refs)
+            and any(
+                ref.context.role == "type-alias-value"
+                and not any(
+                    isinstance(branch, ast.If) and self._typing_arm(branch.test) is arm
+                    for branch, arm in ref.context.branch_context
+                )
+                for ref in self.name_references(name)
+            )
+        }
+        if not needed:
+            return ()
+        bindings = self.import_bindings()
+        edits = []
+        for guard in body:
+            if not isinstance(guard, ast.If):
+                continue
+            arm = self._typing_arm(guard.test)
+            if arm is None:
+                continue
+            suite = guard.body if arm else guard.orelse
+            moved, replacements = [], []
+            for node in suite:
+                if not isinstance(node, (ast.Import, ast.ImportFrom)):
+                    continue
+                start, end = self._span(node)
+                if "#" in self.source[start:end]:
+                    continue
+                take, keep = [], []
+                for alias in node.names:
+                    local = alias.asname or alias.name.partition(".")[0]
+                    target = keep
+                    if local in needed and len(bindings.get(local, ())) == 1:
+                        binding = self.pymodule.get_scope().lookup(local)
+                        if isinstance(
+                            binding, (pynames.ImportedName, pynames.ImportedModule)
+                        ) and not self.name_writes(binding, local):
+                            target = take
+                    target.append((alias.name, alias.asname))
+                if not take:
+                    continue
+                for name, alias in take:
+                    local = alias or name.partition(".")[0]
+                    statement = self._alias_import(
+                        node, [(name, alias)]
+                    ).get_import_statement()
+                    provider = (
+                        "." * node.level + (node.module or "")
+                        if isinstance(node, ast.ImportFrom)
+                        else name
+                    )
+                    receiver = route(provider, local, statement) if route else None
+                    if receiver is None:
+                        moved.append(statement)
+                        continue
+                    self._route_alias_import(local, receiver, bindings, moved, edits)
+                retained = self._alias_import(node, keep)
+                text = retained.get_import_statement() if keep else ""
+                replacements.append((start, end, text))
+            if not replacements:
+                continue
+            start, end = self._span(guard)
+            empty = len(replacements) == len(suite) and not any(
+                text for _, _, text in replacements
+            )
+            prefix = "\n".join(moved)
+            if empty and not guard.orelse and "#" not in self.source[start:end]:
+                edits.append((start, end, prefix))
+                continue
+            if prefix:
+                edits.append((start, start, prefix + "\n"))
+            for left, right, text in replacements:
+                if (
+                    empty
+                    or self.source[self.source.rfind("\n", 0, left) + 1 : left].strip()
+                    or self.source[right:].lstrip(" \t").startswith(";")
+                ):
+                    text = text or "pass"
+                edits.append((left, right, text))
+        return tuple(edits)
+
+    @staticmethod
+    def _alias_import(node, items):
+        from rope.refactor.importutils.importinfo import FromImport, NormalImport
+
+        if isinstance(node, ast.ImportFrom):
+            return FromImport(node.module or "", node.level, items)
+        return NormalImport(items)
+
+    def _route_alias_import(self, local, receiver, bindings, moved, edits):
+        from rope.refactor.importutils.importinfo import FromImport, NormalImport
+
+        package, _, leaf = receiver.rpartition(".")
+        declaration = (
+            FromImport(package, 0, [(leaf, None)])
+            if package
+            else NormalImport([(leaf, None)])
+        )
+        refs = self.name_references(local)
+        scope = self.pymodule.get_scope()
+        if any(
+            ref.context.environment.lookup(leaf) is not scope.lookup(leaf)
+            or ref.context.access != "read"
+            for ref in refs
+        ):
+            raise exceptions.RefactoringError(
+                f"Cannot qualify {local} through shadowed {leaf}"
+            )
+        if leaf == local:
+            raise exceptions.RefactoringError(f"Receiver would replace {local}")
+        if leaf in bindings:
+            imports = bindings[leaf]
+            if len(imports) != 1 or imports[0] not in self.import_layouts(scope=scope):
+                raise exceptions.RefactoringError(f"Ambiguous receiver {leaf}")
+            existing = imports[0]
+            if (
+                existing.level
+                or (existing.module_name or "") != package
+                or not any(
+                    original == leaf and not alias
+                    for original, alias, _ in existing.aliases
+                )
+            ):
+                raise exceptions.RefactoringError(f"Conflicting receiver {leaf}")
+        elif scope.lookup(leaf) is not None:
+            raise exceptions.RefactoringError(f"Bound receiver {leaf}")
+        elif declaration.get_import_statement() not in moved:
+            moved.append(declaration.get_import_statement())
+        edits.extend((ref.start, ref.end, f"{leaf}.{local}") for ref in refs)
+
+    def import_dependencies(self, package):
+        """Return runtime and exclusively type-checked import targets.
+
+        Include imports in local scopes. A type-only branch stays type-only
+        inside nested definitions. Unknown guards retain both runtime paths.
+        """
+        from importlib.util import resolve_name
+
+        runtime, static = set(), set()
+        for node, checked in self._import_nodes():
+            targets = static if checked else runtime
+            if isinstance(node, ast.Import):
+                targets.update(alias.name for alias in node.names)
+            else:
+                source = resolve_name("." * node.level + (node.module or ""), package)
+                targets.add(source)
+                targets.update(f"{source}.{alias.name}" for alias in node.names)
+        return frozenset(runtime), frozenset(static - runtime)
+
+    def _import_nodes(self):
+        """Carry static guards across deferred function and class bodies."""
+        pending = [(self.global_reference.node, False)]
+        while pending:
+            node, checked = pending.pop()
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                yield node, checked
+            elif isinstance(node, ast.If) and not checked:
+                arm = self._typing_arm(node.test)
+                pending.extend((child, arm is True) for child in node.body)
+                pending.extend((child, arm is False) for child in node.orelse)
+            else:
+                pending.extend(
+                    (child, checked)
+                    for child in ast.iter_child_nodes(node)
+                    if isinstance(child, (ast.stmt, ast.excepthandler, ast.match_case))
+                )
 
     def attribute_writes(self, name):
         """Return matching stores/deletions from this immutable source snapshot."""
@@ -1326,13 +1713,144 @@ class SourceBindingIndex:
             for callee in callees
         )
 
-    def import_layouts(self):
-        """Expose indexed import boundaries without moving or reparsing them."""
+    def _accesses(self):
+        if self._name_accesses is None:
+            self._complete()
+            names = {}
+            members = set()
+            for fragment in self.fragments:
+                node = fragment.context.source_node
+                if isinstance(node, ast.Name):
+                    names.setdefault(node.id, []).append(fragment)
+                elif isinstance(node, ast.Attribute):
+                    members.add(node.attr)
+            self._name_accesses = names, frozenset(members.union(names))
+        return self._name_accesses
+
+    def name_offsets(self, name):
+        """Keep the token table for the lifetime of this source revision."""
+        if self._token_offsets is None:
+            self._token_offsets = codeanalyze._name_offsets(self.source)
+        return self._token_offsets.get(name, ())
+
+    def accessed_names(self):
+        """Return identifiers used as names or attributes, excluding literal text."""
+        return self._accesses()[1]
+
+    def name_references(self, name, scope=None):
+        """Return source reads, stores and deletions resolving to one lexical name."""
+        if scope is None:
+            scope = self.pymodule.get_scope()
+        elif scope.pyobject.get_module() is not self.pymodule:
+            raise ValueError("reference scope belongs to another source module")
+        binding = scope.lookup(name)
+        names, _ = self._accesses()
+        return tuple(
+            ref
+            for ref in names.get(name, ())
+            if ref.context.environment.lookup(name) is binding
+        )
+
+    def import_guard_edits(self, exceptions):
+        """Unwrap module imports caught only by the specified exception classes.
+
+        Leave success and cleanup clauses intact. Resolve handlers in their
+        source environment so aliases work and shadowed builtins stay untouched.
+        """
+        from textwrap import dedent
+
+        from rope.base import builtins, evaluate
+
+        def matches(expr):
+            if isinstance(expr, ast.Tuple):
+                return bool(expr.elts) and all(matches(item) for item in expr.elts)
+            if not isinstance(expr, (ast.Name, ast.Attribute)):
+                return False
+            binding = evaluate.eval_node(self.context_for_node(expr).environment, expr)
+            if binding is None:
+                return False
+            origin = binding.get_object()
+            return any(
+                builtins._is_runtime_class(origin, kind, binding=binding)
+                for kind in exceptions
+            )
+
+        edits = []
+        for node in self.pymodule.get_ast().body:
+            if (
+                not isinstance(node, ast.Try)
+                or node.orelse
+                or node.finalbody
+                or not node.handlers
+                or not all(
+                    isinstance(stmt, (ast.Import, ast.ImportFrom)) for stmt in node.body
+                )
+                or not all(matches(handler.type) for handler in node.handlers)
+            ):
+                continue
+            first, last = node.body[0], node.body[-1]
+            start = (
+                self._span(first)[0]
+                if first.lineno == node.lineno
+                else self.pymodule.lines.get_line_start(node.lineno + 1)
+            )
+            end = self.pymodule.lines.get_line_end(last.end_lineno)
+            replacement = tuple(dedent(self.source[start:end]).splitlines())
+            edits.append((node.lineno, node.end_lineno, replacement))
+        return tuple(edits)
+
+    def import_contexts(self):
+        """Pair each import with its module ownership and typing-only status."""
+        scope = self.pymodule.get_scope()
+        guards = dict(self._import_nodes())
+        return tuple(
+            (layout, context.structural_scope is scope, guards[context.source_node])
+            for context, layout in self._import_declarations()
+        )
+
+    def import_layouts(self, *, scope=None):
+        """Return all imports, or only statements directly in the requested body."""
+        if scope is None:
+            return tuple(layout for _, layout in self._import_declarations())
+        if scope.pyobject.get_module() is not self.pymodule:
+            raise ValueError("import scope belongs to another source module")
+        return tuple(layout for _, layout in self._import_declarations(scope))
+
+    def import_bindings(self, scope=None):
+        """Group import declarations by the name bound in the requested scope.
+
+        Preserve competing declarations. A single statement can bind names
+        in multiple scopes through global and nonlocal directives.
+        """
+        if scope is None:
+            scope = self.pymodule.get_scope()
+        elif scope.pyobject.get_module() is not self.pymodule:
+            raise ValueError("import scope belongs to another source module")
+        bindings = {}
+        for context, layout in self._import_declarations():
+            owner = context._structural_scope
+            for name, alias, _ in layout.aliases:
+                if name == "*":
+                    continue
+                local = alias or name.partition(".")[0]
+                if self._binding_owner(owner, local).resolve() is scope:
+                    bindings.setdefault(local, []).append(layout)
+        return {name: tuple(entries) for name, entries in bindings.items()}
+
+    def _import_declarations(self, scope=None):
         from rope.base import worder
 
-        layouts = []
-        for fragment in self.fragments:
-            node = fragment.context.source_node
+        self._complete()
+        if scope is None:
+            contexts = (fragment.context for fragment in self.fragments)
+        else:
+            contexts = (
+                self.context_for_node(node)
+                for node in scope.pyobject.get_ast().body
+                if isinstance(node, (ast.Import, ast.ImportFrom))
+            )
+        for context in contexts:
+            node = context.source_node
             if not isinstance(node, (ast.Import, ast.ImportFrom)):
                 continue
             start, end = self._span(node)
@@ -1347,7 +1865,8 @@ class SourceBindingIndex:
                 first = words._find_first_non_space_char(4)
                 last = words._find_last_non_space_char(keyword - 1)
                 provider = (start + first, start + last + 1)
-            layouts.append(
+            yield (
+                context,
                 SourceImportLayout(
                     (start, end),
                     provider,
@@ -1368,94 +1887,340 @@ class SourceBindingIndex:
                             ),
                         )
                     ),
-                )
+                ),
             )
-        return tuple(layouts)
 
-    def string_mapping_arguments(self, callee, position):
-        """Read literal mapping arguments through the existing declaration index."""
-        from rope.base import evaluate
+    def string_mapping_arguments(
+        self,
+        callee,
+        position,
+        *,
+        keyword=None,
+        sequence_keywords=(),
+        argument_selectors=(),
+    ):
+        """Read literal mapping arguments through the existing declaration index.
 
+        Any keyword option also selects calls by imported name or a bare
+        qualifier's member and provides source regions.
+        Ambiguous calls retain their provenance without editable tokens.
+        """
+        include_call = keyword is not None or bool(
+            sequence_keywords or argument_selectors
+        )
         selected = []
         for fragment in self.fragments:
             call = fragment.context.source_node
-            if not (
-                isinstance(call, ast.Call)
-                and isinstance(call.func, ast.Name)
-                and call.func.id == callee
-                and 0 <= position < len(call.args)
-            ):
+            if not isinstance(call, ast.Call):
                 continue
-            value = call.args[position]
-            wrappers = []
-            visited = set()
-            while id(value) not in visited:
-                visited.add(id(value))
-                if isinstance(value, ast.Name):
-                    binding = evaluate.eval_node(
-                        self.node_contexts[id(value)].environment, value
-                    )
-                    if isinstance(binding, SourceValueName):
-                        binding = binding.source_pyname
-                    if not isinstance(binding, pynames.AssignedName):
-                        break
-                    if len(binding.assignments) != 1:
-                        break
-                    assigned = binding.assignments[0].ast_node
-                    if id(assigned) not in self.node_contexts:
-                        break
-                    value = assigned
-                    continue
-                if (
-                    isinstance(value, ast.Call)
-                    and len(value.args) == 1
-                    and not value.keywords
-                ):
-                    wrappers.append(
-                        evaluate.eval_node(
-                            self.node_contexts[id(value.func)].environment, value.func
-                        )
-                    )
-                    value = value.args[0]
-                    continue
-                break
-            entries = []
-            if isinstance(value, ast.Dict):
-                for key, item in zip(value.keys, value.values):
-                    values = item.elts if isinstance(item, ast.Tuple) else (item,)
-                    if not (
-                        isinstance(key, ast.Constant)
-                        and isinstance(key.value, str)
-                        and all(
-                            isinstance(part, ast.Constant)
-                            and isinstance(part.value, str)
-                            for part in values
-                        )
-                    ):
-                        entries = None
-                        break
-                    entries.append(
-                        (
-                            key.value,
-                            tuple(part.value for part in values),
-                            tuple(self._span(part) for part in values),
-                        )
-                    )
+            arguments = []
+            if 0 <= position < len(call.args):
+                arguments.append(call.args[position])
+            arguments.extend(
+                item.value
+                for item in call.keywords
+                if keyword is not None and item.arg == keyword
+            )
+            unpacked = include_call and (
+                any(isinstance(item, ast.Starred) for item in call.args)
+                or any(item.arg is None for item in call.keywords)
+            )
+            if not arguments and not unpacked:
+                continue
+            binding = self._string_mapping_callee(call.func, callee, include_call)
+            if binding is None:
+                continue
+            callee_binding, callee_member = binding
+            argument = None if unpacked or len(arguments) > 1 else arguments[0]
+            if argument is None:
+                value, wrappers, entries, sequences = call, (), None, ()
             else:
-                entries = None
+                value, wrappers = self._literal_argument(
+                    argument, unwrap=True, local=include_call
+                )
+                entries = self._string_mapping_entries(value)
+                sequences = tuple(
+                    self._string_sequence_argument(item)
+                    for item in call.keywords
+                    if item.arg in sequence_keywords
+                )
             selected.append(
                 SourceStringMapping(
                     self._span(value),
-                    evaluate.eval_node(
-                        self.node_contexts[id(call.func)].environment, call.func
+                    callee_binding,
+                    wrappers,
+                    entries,
+                    key_regions=(
+                        tuple(self._span(key) for key in value.keys)
+                        if include_call and entries is not None
+                        else ()
                     ),
-                    tuple(wrappers),
-                    None if entries is None else tuple(entries),
+                    call_region=self._span(call) if include_call else None,
+                    structural_scope=(
+                        fragment.context.structural_scope if include_call else None
+                    ),
+                    callee_member=callee_member,
+                    sequence_arguments=sequences,
+                    argument_region=(
+                        self._span(argument)
+                        if include_call and argument is not None
+                        else None
+                    ),
+                    arguments=(
+                        self._selected_call_arguments(call, argument_selectors)
+                        if argument is not None and argument_selectors
+                        else ()
+                    ),
                 )
             )
         return tuple(selected)
 
-    def assignment_layouts(self, scope=None, *, name=None, resolve_values=False):
+    def _selected_call_arguments(self, call, selectors):
+        values = list(enumerate(call.args))
+        values.extend((item.arg, item.value) for item in call.keywords)
+        arguments = []
+        for selector, value in values:
+            if selector not in selectors:
+                continue
+            call_arity = None
+            expression = value
+            if isinstance(value, ast.Call):
+                call_arity = len(value.args), len(value.keywords)
+                expression = value.func
+            arguments.append(
+                SourceCallArgument(
+                    selector,
+                    self._span(value),
+                    expression.id if isinstance(expression, ast.Name) else None,
+                    (
+                        self._argument_binding(expression)
+                        if isinstance(expression, ast.Name)
+                        or (
+                            call_arity is not None
+                            and isinstance(expression, ast.Attribute)
+                        )
+                        else None
+                    ),
+                    call_arity,
+                )
+            )
+        return tuple(arguments)
+
+    def _argument_binding(self, node):
+        from rope.base import evaluate
+
+        return evaluate.eval_node(self.node_contexts[id(node)].environment, node)
+
+    def _string_mapping_callee(self, function, callee, include_call):
+        if isinstance(function, ast.Name):
+            if not include_call and function.id != callee:
+                return None
+            binding = self._argument_binding(function)
+            if function.id == callee or (
+                isinstance(binding, pynames.ImportedName)
+                and binding.imported_name == callee
+            ):
+                return binding, None
+        if (
+            include_call
+            and isinstance(function, ast.Attribute)
+            and isinstance(function.value, ast.Name)
+            and function.attr == callee
+        ):
+            return self._argument_binding(function.value), function.attr
+        return None
+
+    def _literal_argument(self, value, *, unwrap, local):
+        wrappers = []
+        visited = set()
+        while id(value) not in visited:
+            visited.add(id(value))
+            if isinstance(value, ast.Name):
+                binding = self._argument_binding(value)
+                if isinstance(binding, SourceValueName):
+                    binding = binding.source_pyname
+                if not isinstance(binding, pynames.AssignedName):
+                    break
+                if len(binding.assignments) != 1:
+                    break
+                assigned = binding.assignments[0].ast_node
+                context = self.node_contexts.get(id(assigned))
+                if context is None or (
+                    local
+                    and (
+                        context.structural_scope
+                        is not self.node_contexts[id(value)].structural_scope
+                        or self._span(assigned)[0] >= self._span(value)[0]
+                    )
+                ):
+                    break
+                value = assigned
+                continue
+            if (
+                unwrap
+                and isinstance(value, ast.Call)
+                and len(value.args) == 1
+                and not value.keywords
+            ):
+                wrappers.append(self._argument_binding(value.func))
+                value = value.args[0]
+                continue
+            break
+        return value, tuple(wrappers)
+
+    def _string_mapping_entries(self, value):
+        if not isinstance(value, ast.Dict):
+            return None
+        entries = []
+        for key, item in zip(value.keys, value.values):
+            values = item.elts if isinstance(item, ast.Tuple) else (item,)
+            if not (
+                isinstance(key, ast.Constant)
+                and isinstance(key.value, str)
+                and all(
+                    isinstance(part, ast.Constant) and isinstance(part.value, str)
+                    for part in values
+                )
+            ):
+                return None
+            entries.append(
+                (
+                    key.value,
+                    tuple(part.value for part in values),
+                    tuple(self._span(part) for part in values),
+                )
+            )
+        return tuple(entries)
+
+    def _string_sequence_argument(self, keyword):
+        value, _ = self._literal_argument(keyword.value, unwrap=False, local=True)
+        tokens = (
+            ()
+            if isinstance(value, ast.Constant) and value.value is None
+            else self._string_sequence_tokens(value, self._literal_strings(value))
+        )
+        return SourceStringSequence(
+            keyword.arg, self._span(keyword.value), self._span(value), tokens
+        )
+
+    def _string_sequence_tokens(self, value, strings):
+        if strings is None:
+            return None
+        return tuple(zip(strings, (self._span(item) for item in value.elts)))
+
+    @staticmethod
+    def _assignment_targets(node):
+        if isinstance(node, ast.Assign):
+            return node.targets
+        if isinstance(node, _TYPE_ALIAS_TYPES):
+            return (node.name,)
+        return (node.target,)
+
+    def _direct_declarations(self):
+        """Keep competing declarations in source order, including unpacking."""
+        if self._direct_names is None:
+            names = {}
+            for node in self.pymodule.get_ast().body:
+                if isinstance(node, (ast.Import, ast.ImportFrom)):
+                    for alias in node.names:
+                        if alias.name != "*":
+                            name = alias.asname or alias.name.partition(".")[0]
+                            names.setdefault(name, []).append((node, alias))
+                elif isinstance(
+                    node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+                ):
+                    names.setdefault(node.name, []).append((node, None))
+                elif isinstance(node, (ast.Assign, ast.AnnAssign, _TYPE_ALIAS_TYPES)):
+                    if node.value is not None:
+                        for target in self._assignment_targets(node):
+                            for name, _ in nameanalyze.get_name_levels(target):
+                                names.setdefault(name, []).append((node, target))
+            self._direct_names = names
+        return self._direct_names
+
+    def direct_definition_names(self):
+        """Direct module definitions, excluding imports and bare annotations."""
+        return frozenset(
+            name
+            for name, entries in self._direct_declarations().items()
+            if any(
+                not isinstance(node, (ast.Import, ast.ImportFrom))
+                for node, _ in entries
+            )
+        )
+
+    def direct_binding_names(self):
+        """Names bound directly in the module body, including imports."""
+        return frozenset(self._direct_declarations())
+
+    def direct_alias_name(self, name):
+        """Follow simple aliases only while their captured binding is stable."""
+        declarations = self._direct_declarations()
+        while True:
+            entries = declarations.get(name)
+            if not entries:
+                return name
+            node, target = entries[-1]
+            if not (
+                isinstance(node, (ast.Assign, ast.AnnAssign))
+                and isinstance(target, ast.Name)
+                and isinstance(node.value, ast.Name)
+            ):
+                return name
+            origin = node.value.id
+            originals = declarations.get(origin)
+            if originals and self._span(originals[-1][0])[0] >= self._span(node)[0]:
+                return name
+            name = origin
+
+    @staticmethod
+    def same_import(node, alias, other, item):
+        """Compare one imported target and its local spelling."""
+        return (
+            type(other) is type(node)
+            and item.name == alias.name
+            and item.asname == alias.asname
+            and (
+                isinstance(node, ast.Import)
+                or (node.level, node.module) == (other.level, other.module)
+            )
+        )
+
+    def compatible_import(self, node, alias, other):
+        """Can both imports share a binding without replacing its provider?"""
+        return any(
+            self.same_import(node, alias, other, item)
+            or (
+                isinstance(node, ast.Import)
+                and isinstance(other, ast.Import)
+                and item.asname is alias.asname is None
+                and item.name.partition(".")[0] == alias.name.partition(".")[0]
+            )
+            for item in other.names
+        )
+
+    def competing_import_matches(self, node, alias):
+        """Return None for no competitor, True for identical imports only."""
+        if not any(item is alias for item in node.names):
+            raise ValueError("alias does not belong to import")
+        name = alias.asname or alias.name.partition(".")[0]
+        found = None
+        for other, item in self._direct_declarations().get(name, ()):
+            if other is node and item is alias:
+                continue
+            if not self.same_import(node, alias, other, item):
+                return False
+            found = True
+        return found
+
+    def assignment_layouts(
+        self,
+        scope=None,
+        *,
+        name=None,
+        resolve_values=False,
+        include_string_tokens=False,
+    ):
         """Return direct binding regions without reparsing the module source."""
         from rope.base import evaluate
 
@@ -1463,21 +2228,14 @@ class SourceBindingIndex:
         if owner.get_module() is not self.pymodule:
             raise ValueError("assignment scope belongs to another source module")
         assignments = []
-        for node in owner.get_ast().body:
+        body = owner.get_ast().body
+        for position, node in enumerate(body):
             if not (
                 isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign))
                 or (_TYPE_ALIAS_TYPES and isinstance(node, _TYPE_ALIAS_TYPES))
             ):
                 continue
-            targets = (
-                node.targets
-                if isinstance(node, ast.Assign)
-                else (
-                    (node.name,)
-                    if _TYPE_ALIAS_TYPES and isinstance(node, _TYPE_ALIAS_TYPES)
-                    else (node.target,)
-                )
-            )
+            targets = self._assignment_targets(node)
             selected = tuple(
                 (target.id, self._span(target))
                 for target in targets
@@ -1486,15 +2244,33 @@ class SourceBindingIndex:
             if name is not None and all(target != name for target, _ in selected):
                 continue
             value = node.value
+            strings = self._literal_strings(value)
             annotation = getattr(node, "annotation", None)
             root = value
             while isinstance(root, ast.Attribute):
                 root = root.value
+            # PEP 258 attaches a following string statement to a simple
+            # assignment, independently of whitespace and physical lines.
+            docstring = None
+            if (
+                isinstance(node, (ast.Assign, ast.AnnAssign))
+                and len(targets) == 1
+                and isinstance(targets[0], (ast.Name, ast.Attribute))
+                and position + 1 < len(body)
+            ):
+                following = body[position + 1]
+                if (
+                    isinstance(following, ast.Expr)
+                    and isinstance(following.value, ast.Constant)
+                    and isinstance(following.value.value, str)
+                ):
+                    docstring = self._span(following)
             assignments.append(
                 SourceAssignmentLayout(
                     kind=type(node).__name__,
                     region=self._span(node),
                     targets=selected,
+                    attribute_docstring=docstring,
                     value=self._span(value) if value is not None else None,
                     annotation=(
                         self._span(annotation) if annotation is not None else None
@@ -1513,19 +2289,15 @@ class SourceBindingIndex:
                         if resolve_values and isinstance(root, ast.Name)
                         else None
                     ),
-                    string_sequence=(
-                        tuple(item.value for item in value.elts)
-                        if isinstance(value, (ast.List, ast.Tuple, ast.Set))
-                        and all(
-                            isinstance(item, ast.Constant)
-                            and isinstance(item.value, str)
-                            for item in value.elts
-                        )
-                        else None
-                    ),
+                    string_sequence=strings,
                     type_parameters=tuple(
                         (parameter.name, self._span(parameter))
                         for parameter in getattr(node, "type_params", ())
+                    ),
+                    string_tokens=(
+                        self._string_sequence_tokens(value, strings)
+                        if include_string_tokens
+                        else None
                     ),
                 )
             )
@@ -1720,6 +2492,30 @@ class SourceBindingIndex:
                     known.add(id(node))
         return tuple(self._opaque_references)
 
+    def _cast_annotation(self, call):
+        """Return only the type operand of a resolved typing.cast call."""
+        from rope.base import builtins, evaluate
+
+        operand = (
+            call.args[0]
+            if call.args
+            else next((kw.value for kw in call.keywords if kw.arg == "typ"), None)
+        )
+        if not isinstance(operand, (ast.Constant, ast.Subscript, ast.BinOp)):
+            return None
+        if not any(
+            isinstance(part, ast.Constant) and isinstance(part.value, str)
+            for part in ast.walk(operand)
+        ):
+            return None
+        environment = self.context_for_node(call).environment
+        binding = evaluate.eval_node(environment, call.func)
+        if binding is not None and builtins._is_runtime_form(
+            binding.get_object(), typing.cast
+        ):
+            return operand
+        return None
+
     def quoted_annotation_references(self, name):
         """Index native type operands in quoted annotations, never literal values."""
         self._complete()
@@ -1728,34 +2524,9 @@ class SourceBindingIndex:
             cache = self._quoted_reference_cache = {}
         if name in cache:
             return cache[name]
-        roots = []
-        for node in ast.walk(self.pymodule.get_ast()):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                arguments = (
-                    node.args.posonlyargs + node.args.args + node.args.kwonlyargs
-                )
-                arguments += [
-                    arg
-                    for arg in (node.args.vararg, node.args.kwarg)
-                    if arg is not None
-                ]
-                roots.extend(
-                    arg.annotation for arg in arguments if arg.annotation is not None
-                )
-                if node.returns is not None:
-                    roots.append(node.returns)
-            elif isinstance(node, ast.AnnAssign):
-                roots.append(node.annotation)
-            elif isinstance(node, _TYPE_ALIAS_TYPES):
-                roots.append(node.value)
         references = []
-        for node in roots:
-            if not any(
-                isinstance(part, ast.Constant)
-                and isinstance(part.value, str)
-                and name in part.value
-                for part in ast.walk(node)
-            ):
+        for node, strings in self._annotation_roots():
+            if not any(name in value for value in strings):
                 continue
             context = self.context_for_node(node)
             references.extend(
@@ -1764,10 +2535,88 @@ class SourceBindingIndex:
         cache[name] = tuple(references)
         return cache[name]
 
+    def quoted_annotation_lines(self):
+        """Locate annotation roots containing strings in type positions."""
+        self._complete()
+        return tuple(
+            node.lineno
+            for node, strings in self._annotation_roots()
+            if strings
+            and any(
+                self._quoted_type_operands(
+                    node, self.source, None, self.context_for_node(node), None
+                )
+            )
+        )
+
+    def _annotation_roots(self):
+        roots = getattr(self, "_quoted_annotation_roots", None)
+        if roots is None:
+            root_nodes = []
+            for node in ast.walk(self.pymodule.get_ast()):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    arguments = (
+                        node.args.posonlyargs + node.args.args + node.args.kwonlyargs
+                    )
+                    arguments += [
+                        arg
+                        for arg in (node.args.vararg, node.args.kwarg)
+                        if arg is not None
+                    ]
+                    root_nodes.extend(
+                        arg.annotation
+                        for arg in arguments
+                        if arg.annotation is not None
+                    )
+                    if node.returns is not None:
+                        root_nodes.append(node.returns)
+                elif isinstance(node, ast.Call):
+                    operand = self._cast_annotation(node)
+                    if operand is not None:
+                        root_nodes.append(operand)
+                elif isinstance(node, ast.AnnAssign):
+                    root_nodes.append(node.annotation)
+                elif isinstance(node, _TYPE_ALIAS_TYPES):
+                    root_nodes.append(node.value)
+            roots = self._quoted_annotation_roots = tuple(
+                (
+                    node,
+                    tuple(
+                        part.value
+                        for part in ast.walk(node)
+                        if isinstance(part, ast.Constant)
+                        and isinstance(part.value, str)
+                    ),
+                )
+                for node in root_nodes
+            )
+        return roots
+
+    @staticmethod
+    def annotation_arguments(node, environment):
+        """Separate type operands from runtime values using the resolved origin."""
+        from rope.base import builtins, evaluate
+
+        binding = evaluate.eval_node(environment, node.value)
+        origin = None if binding is None else binding.get_object()
+        arguments = (
+            node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
+        )
+        if builtins._is_runtime_form(origin, typing.Literal):
+            return (), arguments
+        if builtins._is_runtime_class(
+            origin, typing.Annotated
+        ) or builtins._is_runtime_form(origin, typing.Annotated):
+            return arguments[:1], arguments[1:]
+        return arguments, ()
+
     def _quoted_type_operands(self, node, source, coordinates, context, name):
         from rope.base import builtins, evaluate
 
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if name is None:
+                yield node
+                return
             if name not in node.value:
                 return
             try:
@@ -1838,17 +2687,7 @@ class SourceBindingIndex:
             yield from self._quoted_type_operands(
                 node.value, source, coordinates, context, name
             )
-            binding = evaluate.eval_node(context.environment, node.value)
-            origin = None if binding is None else binding.get_object()
-            arguments = (
-                node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
-            )
-            if builtins._is_runtime_form(origin, typing.Literal):
-                return
-            if builtins._is_runtime_class(
-                origin, typing.Annotated
-            ) or builtins._is_runtime_form(origin, typing.Annotated):
-                arguments = arguments[:1]
+            arguments, _ = self.annotation_arguments(node, context.environment)
             for argument in arguments:
                 yield from self._quoted_type_operands(
                     argument, source, coordinates, context, name
@@ -2161,7 +3000,7 @@ class SourceBindingIndex:
             return "ambiguous"
         return "absent"
 
-    def _header_binding_owner(self, owner, name):
+    def _binding_owner(self, owner, name):
         if owner.parent is None:
             return owner
         _, globals_, nonlocals = self._class_lexical_symbols(owner.node)
@@ -2193,7 +3032,7 @@ class SourceBindingIndex:
         )
 
     def _register_header_binding(self, owner, target, value):
-        declaring = self._header_binding_owner(owner, target.id)
+        declaring = self._binding_owner(owner, target.id)
         declaring.header_slots.setdefault(target.id, []).append(
             pynames.AssignmentValue(value, branch_context=self._branch_context)
         )
@@ -2249,6 +3088,19 @@ class SourceBindingIndex:
         if node is None:
             return
         self._record(node, environment, owner, role, depth, annotation)
+        if isinstance(node, ast.AnnAssign):
+            self._visit(node.target, environment, owner, role, depth + 1)
+            self._visit(
+                node.annotation,
+                environment,
+                owner,
+                "variable-annotation",
+                depth + 1,
+                node,
+            )
+            if node.value is not None:
+                self._visit(node.value, environment, owner, role, depth + 1)
+            return
         if isinstance(node, ast.If):
             self._visit(node.test, environment, owner, role, depth + 1, annotation)
             previous = self._branch_context
@@ -2439,7 +3291,19 @@ class SourceBindingIndex:
         self._branch_context = ()
         try:
             self._record(node, body_env, owner, "function-body", depth)
-            if self._defer_bodies:
+            # Future annotations share the module's environment order when
+            # header bindings already require eager body discovery.
+            if self._defer_bodies and (
+                not self.pymodule.requires_header_bindings()
+                or (
+                    not self.future_annotations
+                    and not any(
+                        isinstance(child, ast.NamedExpr)
+                        for statement in node.body
+                        for child in ast.walk(statement)
+                    )
+                )
+            ):
                 self._pending_bodies[id(node)] = (node, body_env, owner, depth)
             else:
                 for statement in node.body:

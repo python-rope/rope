@@ -90,7 +90,9 @@ region, named target regions, optional value/annotation regions and the native
 value binding resolved in its original source context. ``root_binding`` is the
 binding of a bare-name root below attribute access, or ``None`` for other
 expressions. ``string_sequence`` is the exact tuple of a direct literal string
-list, tuple or set, or ``None`` for another value. ``type_parameters`` retains
+list, tuple or set, or ``None`` for another value. ``include_string_tokens=True``
+pairs those strings with their original source regions in ``string_tokens``.
+``type_parameters`` retains
 named parameter regions of generic type aliases. Value inference is explicit:
 ``resolve_values=True`` resolves ``value_binding`` and ``root_binding``; the
 default returns layout only. A name selection is applied before this inference,
@@ -114,6 +116,38 @@ executed by this query.
 
 ``string_mapping_arguments(callee, position)`` locates a named call's positional
 mapping argument in the existing index.
+
+The optional ``keyword`` names an alternative mapping argument. A call query
+that supplies ``keyword``, ``sequence_keywords`` or ``argument_selectors`` also
+matches direct import aliases and members of a bare qualifier and returns the
+call's region and structural scope. For a qualified call, ``callee_binding``
+identifies the qualifier and ``callee_member`` identifies the attribute. Each
+``key_regions`` item corresponds to a key in ``entries``.
+The original mapping argument is recorded in ``argument_region`` separately
+from the resolved mapping ``region``, which can be inside a wrapper or at a
+different statement.
+With both mapping arguments or unpacked arguments, the query retains call
+provenance and reports ``entries=None`` without an argument region or editable
+tokens.
+
+``sequence_keywords`` selects metadata arguments on the same call. Each supplied
+argument has its original argument region, resolved region and string tokens.
+A literal ``None`` has no
+tokens, an absent keyword has no record, and an unsupported value has
+``tokens=None``. To resolve a named value, this form follows only one earlier
+assignment in the same structural scope. When calls share a literal, their
+token regions identify that same source. Consumers decide whether rewriting
+that shared source is safe. Assignment provenance alone does not prove
+exclusive use or rule out mutation in place.
+
+``argument_selectors`` requests original arguments by zero-based position or
+keyword. Each item in ``arguments`` reports the matching selector and expression
+region, a bare name if present, and its native lexical binding. For a call
+expression, ``name`` identifies a bare callee and ``binding`` resolves a bare or
+attribute callee. Other callee shapes retain ``None`` for both fields.
+``call_arity`` gives the counts of positional and keyword expressions, including
+unpacking. For other expressions ``call_arity`` is ``None``. An absent selector
+has no record, and an ambiguous outer call supplies no argument facts.
 
 ``import_layouts()`` exposes imports from that same index, including guarded and
 local imports. Each immutable record retains the statement region, optional
@@ -578,9 +612,33 @@ scope.  These APIs describe bindings and do not serialize a modified signature.
 They do not provide a general annotation-expression scope model; existing
 same-name annotation shadowing remains a separate limitation.
 
-Positional Change Signature operations, Introduce Parameter, Inline Parameter,
-and Move Method raise ``RefactoringError`` for signatures containing positional-only
-or keyword-only parameters before generating changes. Explicit keyword-only
+.. Revision 1.1 (2026-11-29): Marlon Costa
+   <marlon.costa@datacosmos.com.br>, Datacosmos.
+
+.. Revision 1.2 (2026-11-29): Marlon Costa
+   <marlon.costa@datacosmos.com.br>, Datacosmos.
+
+Python 3's ``builtins`` module and Rope's legacy ``__builtin__`` identity share
+one native module. Imported builtin members, including aliased ``classmethod``
+and ``staticmethod`` decorators, retain their implicit binding identity for
+semantic matching. A lexically shadowed name still denotes its own declaration;
+other extension modules retain their existing admission rules.
+
+Change Signature with ``ArgumentRemover`` preserves surviving keyword-only
+parameters, their defaults and annotations, and keyword arguments at callers
+when removing a named parameter from one declaration. It accepts indexes in
+``get_parameter_layout()`` order. Positional-only parameters, hierarchy-wide
+rewrites, and variadic removal from mixed signatures are still refused.
+For a nonempty sequence consisting only of ``ArgumentRemover``, surviving
+explicit arguments retain their positional or keyword form and evaluation
+order. Each removal index refers to the declaration after preceding removals
+in the sequence. Bound receivers and constructor slots retain their roles.
+``ArgumentNormalizer``, reordering, and mixed changer sequences keep their
+existing behavior. This does not extend caller unpacking support or infer
+values from an unknown ``*args`` expansion.
+Other positional Change Signature operations,
+Introduce Parameter, Inline Parameter, and Move Method refuse signatures that
+contain either kind before generating changes. Explicit keyword-only
 ``ArgumentAdder`` operations preserve modern headers and analyze every resource
 the caller selected. Import-connected components classify internal provenance;
 they never exclude selected consumers from validation or rewriting.
@@ -1366,8 +1424,11 @@ but may defer function bodies until their lexical source is queried. A full publ
 index request or public binding-scope enumeration completes those bodies before
 returning, including nested annotations whose binding parent is the module.
 Body demands include decorators on the body's first declaration. Parsing and native C3
-resolution are unchanged. Modules containing assignment expressions remain eager:
-their nested headers can write bindings into enclosing or global scopes.
+resolution are unchanged. Function bodies containing assignment expressions remain
+eager, including expressions in nested declarations, because those headers can write
+bindings into enclosing or global scopes. Modules with assignment expressions and
+``from __future__ import annotations`` retain eager body discovery to preserve the
+order of module-owned annotation environments. Other function bodies remain deferred.
 
 .. code-block:: python
 

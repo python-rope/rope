@@ -8,7 +8,12 @@ from unittest.mock import patch
 
 from rope.base.exceptions import ResourceNotFoundError, RopeError
 from rope.base.fscommands import FileSystemCommands
-from rope.base.libutils import path_relative_to_project_root, path_to_resource, relative
+from rope.base.libutils import (
+    modname,
+    path_relative_to_project_root,
+    path_to_resource,
+    relative,
+)
 from rope.base.project import NoProject, Project, _realpath
 from rope.base.resourceobserver import ChangeIndicator, FilteredResourceObserver
 from rope.base.resources import File, Folder
@@ -948,6 +953,17 @@ class OutOfProjectTest(unittest.TestCase):
         testutils.remove_project(self.project)
         testutils.remove_recursively(self.test_directory)
         super().tearDown()
+
+    def test_module_names_stop_at_an_implicit_namespace(self):
+        namespace = self.project.root.create_folder("namespace")
+        package = testutils.create_package(self.project, "regular", namespace)
+        module = testutils.create_module(self.project, "example", package)
+        for resource in (module, self.no_project.get_resource(module.real_path)):
+            with self.subTest(resource=resource):
+                self.assertEqual("regular.example", modname(resource))
+                self.assertEqual("regular", modname(resource.parent))
+                initializer = resource.parent.get_child("__init__.py")
+                self.assertEqual("regular", modname(initializer))
 
     def test_simple_out_of_project_file(self):
         sample_file_path = os.path.join(self.test_directory, "sample.txt")

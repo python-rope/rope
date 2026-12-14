@@ -286,7 +286,7 @@ class _ExtensionCache:
         self.extensions = {}
 
     def get_pymodule(self, name):
-        if name == "__builtin__":
+        if name in ("builtins", "__builtin__"):
             return builtins.builtins
         allowed = self.pycore.extension_modules
         if name not in self.extensions and name in allowed:

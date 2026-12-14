@@ -5,11 +5,12 @@ BOOTSTRAP_PYTHON ?= 3.13
 TEST_PROFILE ?=
 TEST_WORKERS ?= 2
 EDITABLE_MODE ?=
+UPG_REPOS ?=
 export PYTHONDONTWRITEBYTECODE :=
 export PYTHONPYCACHEPREFIX := $(VENV)/pycache
 export COVERAGE_FILE := $(VENV)/.coverage
 
-.PHONY: setup test test-file check check-codecov fmt build artifact-check source-ancestry source-fixture
+.PHONY: setup upg test test-file check check-codecov fmt build artifact-check source-ancestry source-fixture
 
 source-fixture:
 	"$(PYTHON)" -m ropetest.source_ancestry_fixtures
@@ -33,7 +34,10 @@ setup:
 	else \
 		$(UV) venv --python "$$expected_python" "$(VENV)"; \
 	fi
-	$(UV) pip install --python "$(PYTHON)" $(if $(EDITABLE_MODE),--config-setting 'editable_mode=$(EDITABLE_MODE)') -e '$(CURDIR)[doc,dev]'
+	$(UV) pip install --python "$(PYTHON)" $(if $(EDITABLE_MODE),--config-setting 'editable_mode=$(EDITABLE_MODE)') -e '$(CURDIR)[doc,dev,upg]'
+
+upg:
+	"$(PYTHON)" -m prek update --cooldown-days 7 $(foreach repo,$(UPG_REPOS),--repo "$(repo)")
 
 test:
 	@set -- --cov -v -ra -o cache_dir="$(VENV)/pytest-cache" \
@@ -82,3 +86,44 @@ build:
 
 artifact-check:
 	"$(PYTHON)" "$(CURDIR)/ropetest/package_artifact_contract.py"
+
+# Upstream changelog and documentation maintenance (bin/changelog.py).
+CHANGELOG = "$(PYTHON)" bin/changelog.py
+ENTRIES != ls changelog.d/[0-9]*.md 2>/dev/null || true
+
+.PHONY: help changelog-add changelog-preview changelog docs release FORCE
+
+help:
+	@echo "make setup                                  create the venv and install rope editable"
+	@echo "make test                                   run the test suite"
+	@echo "make test-file FILE=<path>                  run one test file"
+	@echo "make check                                  run the pre-commit checks"
+	@echo "make fmt                                    run black and isort"
+	@echo "make build                                  build the package and check the artifact"
+	@echo "make artifact-check                         check the built package artifact"
+	@echo "make changelog-add N=<issue/PR> [TEXT=...]  add changelog.d/N.md"
+	@echo "make changelog-preview                     show the next release section"
+	@echo "make changelog                             fold entries into CHANGELOG.md"
+	@echo "make docs                                  build the HTML documentation"
+	@echo "make release                               changelog + docs"
+
+changelog-add:
+	@$(CHANGELOG) add "$$N" "$$TEXT"
+
+changelog-preview:
+	@$(CHANGELOG) preview
+
+changelog: CHANGELOG.md
+
+# Collecting removes the entries, so any entry left means
+# CHANGELOG.md is out of date, whatever the timestamps say.
+CHANGELOG.md: $(ENTRIES) $(ENTRIES:%=FORCE)
+	@$(CHANGELOG) collect
+
+FORCE:
+
+docs: export SPHINXBUILD ?= "$(PYTHON)" -m sphinx
+docs:
+	cd docs && $(MAKE) html
+
+release: changelog docs

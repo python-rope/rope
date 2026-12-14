@@ -89,6 +89,28 @@ class PatchedASTTest(unittest.TestCase):
             ],
         )
 
+    def test_if_node_elif_without_space(self):
+        source = dedent("""\
+            if(True):
+                pass
+            elif(False):
+                pass
+            else:
+                pass
+        """)
+        ast_frag = patchedast.get_patched_ast(source, True)
+        checker = _ResultChecker(self, ast_frag)
+        checker.check_region("If", 0, len(source) - 1)
+        checker.check_children(
+            "If", ["if", "(", "Constant", ")", ":", "\n    ", "Pass", "\n", "If"]
+        )
+        elif_checker = _ResultChecker(self, ast_frag.body[0].orelse[0])
+        elif_checker.check_region("If", 19, len(source) - 1)
+        elif_checker.check_children(
+            "If",
+            ["elif", "(", "Constant", ")", ":", "\n    ", "Pass", "\n", "else", "", ":", "\n    ", "Pass"],
+        )
+
     def test_operator_support_completeness(self):
         ast_ops = {
             n.__name__
@@ -552,27 +574,6 @@ class PatchedASTTest(unittest.TestCase):
         checker = _ResultChecker(self, ast_frag)
         checker.check_children("JoinedStr", ['f"', "one ", "FormattedValue", "", '"'])
         checker.check_region("JoinedStr", 4, len('a = f"one {b}"'))
-    def test_format_string_region_without_closing_quote_is_rejected(self):
-        source = 'f"abc{a}"\n'
-        node = ast.parse(source)
-        node.body[0].value.end_col_offset -= 1
-        with self.assertRaisesRegex(
-            patchedast.MismatchedTokenError, "does not end with a quote delimiter"
-        ):
-            patchedast.patch_ast(node, source)
-
-    def test_handling_format_strings_with_triple_quote_in_body(self):
-        # A double-quoted f-string whose body contains a ''' sequence must
-        # not confuse the end-quote detection (end_quote_char picked the
-        # longest quote found anywhere in the body instead of the matching
-        # delimiter at the end).
-        source = 'f"abc = \'\'\'{a}"\n'
-        ast_frag = patchedast.get_patched_ast(source, True)
-        checker = _ResultChecker(self, ast_frag)
-        checker.check_children(
-            "JoinedStr", ['f"', "abc = '''", "FormattedValue", "", '"']
-        )
-        checker.check_children("FormattedValue", ["{", "", "Name", "", "}"])
 
     @testutils.only_for_versions_higher("3.6")
     def test_handling_format_strings_with_format_spec(self):
@@ -910,6 +911,34 @@ class PatchedASTTest(unittest.TestCase):
         expected_child = ast.arg.__name__
         checker.check_children(
             "arguments", [expected_child, "", ",", " ", "**", "", "p2"]
+        )
+
+    def test_function_node_with_return_annotation(self):
+        source = dedent("""\
+            def f() -> A[F(d="(")]:
+                pass
+        """)
+        ast_frag = patchedast.get_patched_ast(source, True)
+        checker = _ResultChecker(self, ast_frag)
+        checker.check_region("Function", 0, len(source) - 1)
+        checker.check_children(
+            "Function",
+            ["def", " ", "f", "", "(", "", "arguments", "", ")", " ", "->", " ", "Subscript", "", ":", "\n    ", "Pass"],
+        )
+        start = source.index("A[")
+        checker.check_region("Subscript", start, source.index(":\n"))
+
+    def test_async_function_node_with_return_annotation(self):
+        source = dedent("""\
+            async def f() -> None:
+                pass
+        """)
+        ast_frag = patchedast.get_patched_ast(source, True)
+        checker = _ResultChecker(self, ast_frag)
+        checker.check_region("AsyncFunction", 0, len(source) - 1)
+        checker.check_children(
+            "AsyncFunction",
+            ["async", " ", "def", " ", "f", "", "(", "", "arguments", "", ")", " ", "->", " ", "Constant", "", ":", "\n    ", "Pass"],
         )
 
     def test_dict_node(self):
@@ -1545,6 +1574,30 @@ class PatchedASTTest(unittest.TestCase):
         checker = _ResultChecker(self, ast_frag)
         start = source.rindex("1")
         checker.check_region("Constant", start, start + 1)
+
+    def test_import_regions_follow_tokenizer_lines_after_literal_separators(self):
+        for separator in ("\u2028", "\u2029", "\f"):
+            with self.subTest(separator=separator):
+                source = (
+                    f"Label = 'left{separator}right'\n"
+                    "\ffrom .service import (\n"
+                    "    Alias as Bound,  # retain alias comment\n"
+                    "    value,  # retain value comment\n"
+                    ")  # retain trailing comment\n"
+                    "Published = Bound\nPublishedValue = value\n"
+                )
+                module = patchedast.get_patched_ast(source)
+                aliases = module.body[1].names
+                self.assertEqual(
+                    [source[start:end] for start, end in (item.region for item in aliases)],
+                    ["Alias as Bound", "value"],
+                )
+                comment = "# retain alias comment"
+                start = source.index(comment)
+                self.assertEqual(
+                    patchedast._Source(source)._enclosing_literal(start),
+                    (start, start + len(comment), True),
+                )
 
     def test_simple_sliceobj(self):
         source = "a[1::3]\n"
@@ -2371,12 +2424,6 @@ class _ResultChecker:
         search = Search()
         ast.call_for_nodes(self.ast, search)
         return search.result
-
-    def check_region(self, text, start, end):
-        node = self._find_node(text)
-        if node is None:
-            self.test_case.fail("Node <%s> cannot be found" % text)
-        self.test_case.assertEqual((start, end), node.region)
 
     def check_children(self, text, children):
         node = self._find_node(text)

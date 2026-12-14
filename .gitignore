@@ -136,3 +136,17 @@ tags
 
 # Vim swap files
 *.sw[po]
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
+*.gate.lock*
+
+# Versioned benchmark harness (bench/)
+bench/.scratch/
+bench/corpus/
+autoresearch.jsonl
+autoresearch.md
+run.log

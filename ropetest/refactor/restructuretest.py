@@ -17,6 +17,33 @@ class RestructureTest(unittest.TestCase):
         testutils.remove_project(self.project)
         super().tearDown()
 
+    def test_restructuring_with_elif_without_space(self):
+        self.mod.write(dedent("""\
+            lalala = 44453
+            if(lalala == False):
+                lalala = 409024
+            elif(534 == lalala):
+                pass
+            else:
+                lalala = 55223
+        """))
+        refactoring = restructure.Restructure(
+            self.project, "${a}", "True", args={"a": "name=mod.lalala"}
+        )
+        self.project.do(refactoring.get_changes())
+        self.assertEqual(
+            dedent("""\
+                True = 44453
+                if(True == False):
+                    True = 409024
+                elif(534 == True):
+                    pass
+                else:
+                    True = 55223
+            """),
+            self.mod.read(),
+        )
+
     def test_trivial_case(self):
         refactoring = restructure.Restructure(self.project, "a = 1", "a = 0")
         self.mod.write("b = 1\n")

@@ -170,6 +170,8 @@ def _infer_assignment_path(pyname, index, context, recursive, read_point=None):
                 selected = context.get(branch)
                 if selected is None and _is_type_checking(branch.test, pyname.module):
                     selected = True
+                if selected is None:
+                    selected = evaluate.version_guard(pyname.module, branch)
             if selected is not None and selected != arm:
                 break
             if selected is None:
@@ -290,11 +292,16 @@ def _read_binding(node, pymodule):
 
     The binding comes with the name it is bound to in its own namespace.
     """
+    index = pymodule._get_source_binding_index()
     if isinstance(node, ast.Name):
-        context = pymodule._get_source_binding_index().context_for_node(node)
+        context = index.context_for_node(node)
         if context is not None:
-            return context.environment.lookup(node.id), node.id
-    if isinstance(node, ast.Attribute):
+            binding = context.environment.lookup(node.id)
+            if isinstance(binding, (pynames.ImportedName, pynames.ImportedModule)):
+                if not index.is_stable_import(node, binding):
+                    return None, None
+            return binding, node.id
+    if isinstance(node, ast.Attribute) and not index.attribute_writes(node.attr):
         owner, _ = _read_binding(node.value, pymodule)
         if isinstance(owner, pynames.ImportedModule):
             return owner.get_object().get_attributes().get(node.attr), node.attr

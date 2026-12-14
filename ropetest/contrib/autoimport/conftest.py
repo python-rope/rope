@@ -1,5 +1,4 @@
 import importlib.machinery
-import importlib.util
 import pathlib
 import sys
 
@@ -45,18 +44,17 @@ def example_external_package_path(
 
 
 @pytest.fixture
-def compiled_lib():
-    """Return one stdlib extension module that this interpreter loads from a file.
+def compiled_lib(tmp_path):
+    """Return a stdlib extension module file that is not a builtin.
 
-    Which modules are shared libraries depends on how the interpreter was
-    built (python-build-standalone links _sqlite3 statically, so it has no
-    ``__file__``), so the module is discovered from the import system instead
-    of being hard-coded.
+    get_package_tuple classifies a path, so the file only has to carry an
+    extension-module name. Interpreters disagree on which stdlib modules are
+    shared libraries and which they also list as builtins, so the module is
+    elected from the stdlib names that are not builtins instead of from the
+    running interpreter's lib-dynload.
     """
-    for name in sorted(sys.stdlib_module_names):
-        spec = importlib.util.find_spec(name)
-        if spec is not None and isinstance(
-            spec.loader, importlib.machinery.ExtensionFileLoader
-        ):
-            return name, pathlib.Path(spec.origin)
-    pytest.fail("this interpreter loads no stdlib extension module from a file")
+    name = min(set(sys.stdlib_module_names) - set(sys.builtin_module_names))
+    suffix = importlib.machinery.EXTENSION_SUFFIXES[0]
+    path = tmp_path / f"{name}{suffix}"
+    path.touch()
+    return name, path

@@ -1,7 +1,7 @@
 import unittest
 from textwrap import dedent
 
-from rope.refactor import similarfinder
+from rope.refactor import similarfinder, wildcards
 from ropetest import testutils
 
 
@@ -20,6 +20,64 @@ class SimilarFinderTest(unittest.TestCase):
         pymodule = self.project.get_pymodule(self.mod)
         return similarfinder.SimilarFinder(pymodule, **kwds)
 
+    def test_calls_matches_import_identity_across_arities_and_shadowing(self):
+        finder = self._create_finder(
+            "from pathlib import Path as P\n"
+            "import pathlib\n"
+            "use(P())\n"
+            "use(pathlib.Path(root, name))\n"
+            "use(P(*parts))\n"
+            "use(P)\n"
+            "use(other.Path(root))\n"
+            "def inner(P):\n"
+            "    use(P(root))\n"
+        )
+        matches = finder.get_matches("${value}", {"value": "calls=pathlib.Path"})
+        self.assertEqual(
+            ["P()", "pathlib.Path(root, name)", "P(*parts)"],
+            [self.mod.read()[slice(*match.get_region())] for match in matches],
+        )
+
+    def test_guarded_wildcard_requires_same_unmodified_receiver(self):
+        for body, expected in [
+            ("if value.ready: use(value)", 1),
+            ("if other.ready: use(value)", 0),
+            ("if value.ready: pass\nelse: use(value)", 0),
+            ("if value.ready: value = other; use(value)", 0),
+            ("if value.ready: value.ready = False; use(value)", 0),
+            ("if value.ready: import other as value; use(value)", 0),
+            ("if value.ready: [use(value) for value in others]", 0),
+            ("if value.ready:\n    def inner(value): use(value)", 0),
+            ("if value.ready:\n    if other.ready: use(value)", 1),
+        ]:
+            with self.subTest(body=body):
+                finder = self._create_finder("value = other = None\n" + body + "\n")
+                matches = finder.get_matches("use(${item})", {"item": "guarded_by=ready"})
+                self.assertEqual(expected, len(list(matches)))
+
+    def test_single_argument_and_decoded_string_constraints(self):
+        finder = self._create_finder(
+            'read(*items)\nread("r" "t")\nread(mode)\nread(b"r")\nread("rb")\n'
+        )
+        pattern = "read(${arg})"
+        self.assertEqual(4, len(list(finder.get_matches(pattern, {"arg": "scalar"}))))
+        literal = {"arg": "string_literal=rt?"}
+        matches = list(finder.get_matches(pattern, literal))
+        self.assertEqual(1, len(matches))
+        start, end = matches[0].get_capture_region("arg")
+        self.assertEqual('"r" "t"', finder.source[start:end])
+
+    def test_compile_constraints_validates_all_alternatives(self):
+        compile_args = wildcards.DefaultWildcard.compile_constraints
+        with self.assertRaises(ValueError):
+            compile_args(["scalar", "unsupported=yes"])
+        finder = self._create_finder('use("a")\nuse("b")\nuse("c")\n')
+        choices = compile_args(["string_literal=a", "string_literal=b"])
+        matches = finder.get_matches("use(${arg})", {"arg": choices})
+        self.assertEqual(2, len(list(matches)))
+        with self.assertRaises(ValueError):
+            list(finder.get_matches("use(${arg})", {"arg": "unsupported=yes"}))
+
     def _assert_try_else_with_finally_regions(self, handler):
         source = dedent(
             f"""\
@@ -33,35 +91,6 @@ class SimilarFinderTest(unittest.TestCase):
             finally:
                 value = 3
             """
-        )
-        first = source.index("module.Model")
-        last = source.rindex("module.Model")
-        size = len("module.Model")
-        finder = self._create_finder(source)
-        self.assertEqual(
-            [(first, first + size), (last, last + size)],
-            sorted(finder.get_match_regions("module.Model")),
-        )
-
-    def test_matching_try_else_with_finally(self):
-        self._assert_try_else_with_finally_regions("except")
-
-    @testutils.only_for("3.11")
-    def test_matching_try_star_else_with_finally(self):
-        self._assert_try_else_with_finally_regions("except*")
-
-    def test_trivial_case(self):
-        finder = self._create_finder("")
-        self.assertEqual([], list(finder.get_match_regions("10")))
-
-    def _assert_try_else_with_finally_regions(self, handler):
-        source = (
-            "before = module.Model\n"
-            "try:\n    value = 1\n"
-            + handler
-            + " ValueError:\n    value = 2\n"
-            "else:\n    value = module.Model\n"
-            "finally:\n    value = 3\n"
         )
         first = source.index("module.Model")
         last = source.rindex("module.Model")
@@ -88,6 +117,10 @@ class SimilarFinderTest(unittest.TestCase):
     @testutils.only_for("3.11")
     def test_matching_try_star_else_with_finally(self):
         self._assert_try_else_with_finally_regions("except*")
+
+    def test_trivial_case(self):
+        finder = self._create_finder("")
+        self.assertEqual([], list(finder.get_match_regions("10")))
 
     def test_matching_argument_annotation(self):
         source = "def foo(l: list):\n    pass\n"
@@ -376,6 +409,34 @@ class SimilarFinderTest(unittest.TestCase):
         finder = self._create_finder(source)
         self.assertEqual(1, len(list(finder.get_matches(pattern))))
 
+    def test_matching_expression_in_class_header(self):
+        expression = 'choose(")")'
+        for arguments in (
+            f"metaclass={expression}",
+            f"Base, metaclass={expression}",
+            f"metaclass={expression}, *bases, **options",
+        ):
+            with self.subTest(arguments=arguments):
+                source = f"class A({arguments}): pass\n"
+                start = source.index(expression)
+                finder = self._create_finder(source)
+                self.assertEqual(
+                    [(start, start + len(expression))],
+                    list(finder.get_match_regions(expression)),
+                )
+
+    def test_matching_return_annotations(self):
+        for definition in ("def", "async def"):
+            for annotation in ("pkg.Result", 'Container[Name("(")]'):
+                with self.subTest(definition=definition, annotation=annotation):
+                    source = f"{definition} f() -> {annotation}:\n    pass\n"
+                    start = source.index(annotation)
+                    finder = self._create_finder(source)
+                    self.assertEqual(
+                        [(start, start + len(annotation))],
+                        list(finder.get_match_regions(annotation)),
+                    )
+
 
 class CheckingFinderTest(unittest.TestCase):
     def setUp(self):
@@ -486,6 +547,55 @@ class CheckingFinderTest(unittest.TestCase):
             finder.get_matches("${a} = ${assigned}", {"a": "instance=mod1.A"})
         )
         self.assertEqual(1, len(result))
+
+    def test_builtin_decorator_identity_preserves_aliases_and_shadowing(self):
+        cases = (
+            ("", "", "classmethod", True),
+            (
+                "from builtins import classmethod as native_classmethod\n",
+                "",
+                "native_classmethod",
+                True,
+            ),
+            ("import builtins as native\n", "", "native.classmethod", True),
+            (
+                "def classmethod(method):\n    return method\n",
+                "",
+                "classmethod",
+                False,
+            ),
+            (
+                "from builtins import classmethod as native_classmethod\n",
+                "    native_classmethod = lambda method: method\n",
+                "native_classmethod",
+                False,
+            ),
+        )
+        for imports, class_body, decorator, matches_builtin in cases:
+            source = (
+                imports
+                + "class Owner:\n"
+                + class_body
+                + f"    @{decorator}\n"
+                + "    def deliver(cls):\n        return cls\n"
+            )
+            self.mod1.write(source)
+            module = self.project.get_pymodule(self.mod1)
+            first = source.index("@") + 1
+            last = first + len(decorator)
+            for identity in ("__builtin__.classmethod", "builtins.classmethod"):
+                with self.subTest(decorator=decorator, identity=identity, source=source):
+                    finder = similarfinder.SimilarFinder(module)
+                    regions = [
+                        match.get_region()
+                        for match in finder.get_matches(
+                            "${decorator}",
+                            {"decorator": f"name={identity}"},
+                            start=first,
+                            end=source.index("    def deliver"),
+                        )
+                    ]
+                    self.assertEqual([(first, last)] if matches_builtin else [], regions)
 
     def test_checking_equality_of_imported_pynames(self):
         mod2 = testutils.create_module(self.project, "mod2")

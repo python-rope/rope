@@ -38,9 +38,8 @@ class PyCoreTest(unittest.TestCase):
             self.project.get_module('collections.abc')
 
     def test_stdlib_module_election_does_not_cross_origin_shadow(self):
-        import collections.abc
-
         import _collections_abc
+        import collections.abc
 
         resource = testutils.create_module(self.project, '_collections_abc')
         resource.write("raise AssertionError('target code must not execute')\n")
@@ -83,6 +82,93 @@ class PyCoreTest(unittest.TestCase):
         mod = testutils.create_module(self.project, "mod", pkg)  # noqa
         result = self.project.get_module("pkg")
         self.assertEqual(get_base_type("Module"), result.type)
+
+    def test_package_named_attribute_preserves_initializer_binding(self):
+        pkg = testutils.create_package(self.project, "pkg")
+        provider = testutils.create_module(self.project, "provider", pkg)
+        provider.write(dedent("""\
+            class Selected:
+                pass
+        """))
+        broken = testutils.create_module(self.project, "broken", pkg)
+        broken.write(dedent("""\
+            def broken(
+        """))
+        initializer = pkg.get_child("__init__.py")
+        initializer.write(dedent("""\
+            from .broken import *
+            from .provider import Selected as Public
+        """))
+        initializer_module = self.project.get_pymodule(initializer)
+        expected = initializer_module.get_attribute("Public")
+
+        package = self.project.get_module("pkg")
+        actual = package.get_attribute("Public")
+
+        self.assertIs(expected, actual)
+        self.assertIs(
+            self.project.get_pymodule(provider).get_attribute("Selected").get_object(),
+            actual.get_object(),
+        )
+        with self.assertRaises(exceptions.ModuleSyntaxError) as missing:
+            package.get_attribute("Missing")
+        self.assertEqual(broken.path, missing.exception.filename)
+        self.assertEqual(1, missing.exception.lineno)
+        with self.assertRaises(exceptions.ModuleSyntaxError) as enumeration:
+            package.get_attributes()
+        self.assertEqual(broken.path, enumeration.exception.filename)
+        self.assertEqual(1, enumeration.exception.lineno)
+
+    def test_package_named_attribute_preserves_submodule_precedence(self):
+        pkg = testutils.create_package(self.project, "pkg")
+        child = testutils.create_module(self.project, "child", pkg)
+        stars = testutils.create_module(self.project, "stars", pkg)
+        stars.write(dedent("""\
+            class Shared:
+                pass
+            class StarOnly:
+                pass
+        """))
+        initializer = pkg.get_child("__init__.py")
+        initializer.write(dedent("""\
+            from .stars import *
+            class Shared:
+                pass
+            class child:
+                pass
+        """))
+        initializer_module = self.project.get_pymodule(initializer)
+        package = self.project.get_module("pkg")
+
+        shared = package.get_attribute("Shared")
+        star_only = package.get_attribute("StarOnly")
+        child_binding = package.get_attribute("child")
+
+        self.assertIs(initializer_module.get_attribute("Shared"), shared)
+        self.assertIsNot(
+            self.project.get_pymodule(stars).get_attribute("Shared").get_object(),
+            shared.get_object(),
+        )
+        self.assertIs(initializer_module.get_attribute("StarOnly"), star_only)
+        self.assertIs(self.project.get_pymodule(child), child_binding.get_object())
+        all_attributes = package.get_attributes()
+        self.assertIs(shared, all_attributes["Shared"])
+        self.assertIs(star_only, all_attributes["StarOnly"])
+        self.assertIs(child_binding, all_attributes["child"])
+        with self.assertRaises(exceptions.AttributeNotFoundError):
+            package.get_attribute("Missing")
+
+    def test_namespace_package_named_attribute_preserves_child_and_missing(self):
+        namespace = self.project.root.create_folder("namespace")
+        child = testutils.create_module(self.project, "child", namespace)
+        package = self.project.get_pymodule(namespace)
+
+        binding = package.get_attribute("child")
+
+        self.assertIs(self.project.get_pymodule(child), binding.get_object())
+        self.assertIs(binding, package.get_attributes()["child"])
+        with self.assertRaises(exceptions.AttributeNotFoundError):
+            package.get_attribute("Missing")
 
     def test_simple_class(self):
         mod = testutils.create_module(self.project, "mod")

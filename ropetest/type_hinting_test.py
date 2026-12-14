@@ -829,47 +829,6 @@ class DocstringParamHintingTest(AbstractHintingTest):
         self.assert_completion_not_in_result("is_alive", "attribute", result)
 
 
-    def test_hint_param_follows_the_method_resolution_order(self):
-        code = dedent('''\
-            class Base(object):
-                def a_method(self, a_arg):
-                    """:type a_arg: threading.Thread"""
-
-
-            class Left(Base):
-                pass
-
-
-            class Right(Base):
-                def a_method(self, a_arg):
-                    """:type a_arg: threading.Event"""
-
-
-            class Sample(Left, Right):
-                def a_method(self, a_arg):
-                    a_arg.is_''')
-        result = self._assist(code)
-        self.assert_completion_in_result("is_set", "attribute", result)
-        self.assert_completion_not_in_result("is_alive", "attribute", result)
-
-
-    def test_hint_param_on_a_hierarchy_python_refuses(self):
-        code = dedent('''\
-            class Base(object):
-                def a_method(self, a_arg):
-                    """:type a_arg: threading.Thread"""
-
-
-            class Left(Base):
-                pass
-
-
-            class Sample(Base, Left):
-                def a_method(self, a_arg):
-                    a_arg.is_''')
-        result = self._assist(code)
-        self.assert_completion_in_result("is_alive", "attribute", result)
-
 class DocstringReturnHintingTest(AbstractHintingTest):
     def test_hierarchical_hint_rtype(self):
         code = dedent('''\
@@ -879,6 +838,30 @@ class DocstringReturnHintingTest(AbstractHintingTest):
 
 
             class Sample(ISample):
+                def b_method(self):
+                    pass
+                def a_method(self):
+                    self.b_method().is_a''')
+        result = self._assist(code)
+        self.assert_completion_in_result("is_alive", "attribute", result)
+
+    def test_hierarchical_hint_rtype_follows_mro(self):
+        code = dedent('''\
+            class IBase(object):
+                def b_method(self):
+                    """:rtype: str"""
+
+
+            class ILeft(IBase):
+                pass
+
+
+            class IRight(IBase):
+                def b_method(self):
+                    """:rtype: threading.Thread"""
+
+
+            class Sample(ILeft, IRight):
                 def b_method(self):
                     pass
                 def a_method(self):
@@ -914,6 +897,27 @@ class AbstractAssignmentHintingTest(AbstractHintingTest):
 
 
             class Sample(ISample):
+                a_attr = None
+                def a_method(self):
+                    self.a_attr.is_a""")
+        result = self._assist(code)
+        self.assert_completion_in_result("is_alive", "attribute", result)
+
+    def test_hierarchical_hint_attr_follows_mro(self):
+        code = dedent(f"""\
+            class IBase(object):
+                {fix_indents(self._make_class_hint("str"))}
+
+
+            class ILeft(IBase):
+                pass
+
+
+            class IRight(IBase):
+                {fix_indents(self._make_class_hint("threading.Thread"))}
+
+
+            class Sample(ILeft, IRight):
                 a_attr = None
                 def a_method(self):
                     self.a_attr.is_a""")

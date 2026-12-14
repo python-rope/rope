@@ -302,14 +302,17 @@ class _PatchingASTWalker:
     def _Break(self, node):
         self._handle(node, ["break"])
 
-    def _Call(self, node):
+    def _ordered_arguments(self, positional, keywords):
         def _arg_sort_key(node):
             if isinstance(node, ast.keyword):
                 return (node.value.lineno, node.value.col_offset)
             return (node.lineno, node.col_offset)
 
+        return sorted([*positional, *keywords], key=_arg_sort_key)
+
+    def _Call(self, node):
         children = [node.func, "("]
-        args = sorted([*node.args, *node.keywords], key=_arg_sort_key)
+        args = self._ordered_arguments(node.args, node.keywords)
         children.extend(self._child_nodes(args, ","))
         children.append(")")
         self._handle(node, children)
@@ -321,12 +324,9 @@ class _PatchingASTWalker:
         children.extend(["class", node.name])
         self._add_type_params(node, children)
         if node.bases or node.keywords:
+            args = self._ordered_arguments(node.bases, node.keywords)
             children.append("(")
-            arguments = sorted(
-                [*node.bases, *node.keywords],
-                key=lambda argument: (argument.lineno, argument.col_offset),
-            )
-            children.extend(self._child_nodes(arguments, ","))
+            children.extend(self._child_nodes(args, ","))
             children.append(")")
         children.append(":")
         children.extend(node.body)
@@ -984,9 +984,11 @@ class _Source:
         return self._ranges
 
     def _tokenize_ranges(self):
+        reader = io.StringIO(self.source)
         line_starts = [0]
-        for line in self.source.splitlines(keepends=True):
+        for line in reader:
             line_starts.append(line_starts[-1] + len(line))
+        reader.seek(0)
 
         def offset_of(position):
             row, column = position
@@ -1006,7 +1008,7 @@ class _Source:
                 wanted.add(getattr(tokenize, name))
         ranges = []
         try:
-            tokens = tokenize.generate_tokens(io.StringIO(self.source).readline)
+            tokens = tokenize.generate_tokens(reader.readline)
             for token in tokens:
                 if token.type in wanted:
                     ranges.append(

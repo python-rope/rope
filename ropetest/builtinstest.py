@@ -164,6 +164,22 @@ class BuiltinTypesTest(unittest.TestCase):
         self.assertEqual("Module", scope.get_kind())
         self.assertIn("len", scope.get_names())
 
+    def test_python3_builtin_module_reuses_implicit_bindings(self):
+        module = self.project.get_module("builtins")
+        self.assertIs(self.project.get_module("__builtin__"), module)
+        for name in ("classmethod", "staticmethod", "object", "type", "len", "property"):
+            with self.subTest(name=name):
+                self.assertIs(builtins.builtins[name], module[name])
+
+    def test_imported_classmethod_keeps_implicit_builtin_identity(self):
+        self.project.prefs["extension_modules"] = ["builtins"]
+        self.mod.write("from builtins import classmethod as native_classmethod\n")
+        module = self.project.get_pymodule(self.mod)
+        self.assertIs(
+            builtins.builtins["classmethod"].get_object(),
+            module["native_classmethod"].get_object(),
+        )
+
     def test_simple_case(self):
         self.mod.write("l = []\n")
         pymod = self.project.get_pymodule(self.mod)

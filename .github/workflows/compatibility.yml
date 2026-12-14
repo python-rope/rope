@@ -1,0 +1,105 @@
+# Copyright (c) 2026 Datacosmos Consultoria Ltda.
+# SPDX-License-Identifier: LGPL-3.0-or-later
+name: Cross-platform compatibility
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/main.yml'
+      - '.github/workflows/compatibility.yml'
+      - '.github/codecov.yml'
+      - 'pyproject.toml'
+      - 'setup.*'
+      - 'Makefile'
+      - 'MANIFEST.in'
+      - 'gha-cache-key.txt'
+      - 'bench/**'
+      - 'rope/base/project.py'
+      - 'rope/base/libutils.py'
+      - 'rope/base/stdmods.py'
+      - 'rope/base/fscommands.py'
+      - 'rope/base/resources.py'
+      - 'rope/base/resourceobserver.py'
+      - 'rope/base/utils/**'
+      - 'rope/base/oi/doa.py'
+      - 'rope/base/oi/runmod.py'
+      - 'rope/contrib/autoimport/**'
+      - 'ropetest/conftest.py'
+      - 'ropetest/testutils.py'
+      - 'ropetest/projecttest.py'
+      - 'ropetest/pycoretest.py'
+      - 'ropetest/doatest.py'
+      - 'ropetest/runmodtest.py'
+      - 'ropetest/*resource*test.py'
+      - 'ropetest/bench_smoke_test.py'
+      - 'ropetest/package_artifact_contract.py'
+      - 'ropetest/contrib/autoimport/**'
+      - 'ropetest/contrib/autoimporttest.py'
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test - ${{ matrix.python-version }} - ${{matrix.os}}
+    runs-on: ${{matrix.os}}
+    env:
+      CODECOV_GPG_FINGERPRINT: 27034E7FDB850E0BBC2C62FF806BB28AED779869
+    timeout-minutes: 20
+
+    strategy:
+      matrix:
+        python-version: ['3.13']
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"ubuntu-latest"}]' || '[]') }}
+      fail-fast: false
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      with:
+        python-version: ${{ matrix.python-version }}
+        cache: 'pip'
+        cache-dependency-path: 'gha-cache-key.txt'
+    - name: Install dependencies
+      run: |
+        python -m pip install -e .[dev]
+    - name: Test with pytest
+      env:
+        PYTEST_ADDOPTS: ${{ github.event_name == 'workflow_dispatch' && '--cov --cov-report=term --cov-report=xml:coverage.xml' || '' }}
+      run: python -m pytest -v
+    - name: Authenticate Codecov signing key
+      if: github.event_name == 'workflow_dispatch'
+      shell: bash
+      run: |
+        set -euo pipefail
+        GNUPGHOME="$(python -c 'import os, tempfile; from pathlib import Path; print(Path(tempfile.mkdtemp(prefix="codecov-gnupg-", dir=os.environ["RUNNER_TEMP"])).as_posix())')"
+        GNUPGHOME="$(cd "$GNUPGHOME" && pwd -P)"
+        export GNUPGHOME
+        printf 'GNUPGHOME=%s\n' "$GNUPGHOME" >> "$GITHUB_ENV"
+        key="$GNUPGHOME/codecov.asc"
+        curl --fail --location --output "$key" https://keybase.io/codecovsecops/pgp_keys.asc
+        fingerprint="$(
+          gpg --batch --with-colons --show-keys "$key" |
+          awk -F: '$1=="pub"{primary=1;next} primary && $1=="fpr"{print $10;primary=0}'
+        )"
+        test "$fingerprint" = "$CODECOV_GPG_FINGERPRINT"
+        gpg --batch --no-default-keyring --keyring codecov.gpg --import "$key"
+        printf '%s:6:\n' "$fingerprint" | gpg --batch --import-ownertrust
+        printf 'no-default-keyring\nkeyring codecov.gpg\nimport-options merge-only\n' > "$GNUPGHOME/gpg.conf"
+    - name: Upload coverage reports to Codecov
+      if: github.event_name == 'workflow_dispatch'
+      uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+      with:
+        use_oidc: true
+        slug: ${{ github.repository }}
+        files: coverage.xml
+        disable_search: true
+        plugins: noop
+        fail_ci_if_error: true

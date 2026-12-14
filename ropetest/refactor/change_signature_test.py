@@ -9,17 +9,250 @@ from ropetest import testutils
 class ChangeSignatureTest(unittest.TestCase):
     def test_removing_argument_preserves_parameter_annotations(self):
         code = dedent("""\
-            def keep(value: tuple[str, int], unused: object, *, flag: bool = False) -> tuple[str, int]:
-                return value
-            result = keep(("kept", 1), object(), flag=True)
+            def keep(value: tuple[str, int], unused: object, *, required: str, flag: bool = False) -> tuple:
+                return value, required, flag
+            positional = keep(("kept", 1), object(), required="first")
+            keyword = keep(value=("kept", 2), unused=object(), required="second", flag=True)
         """)
         self.mod.write(code)
         signature = change_signature.ChangeSignature(
             self.project, self.mod, code.index("keep")
         )
-        with self.assertRaises(rope.base.exceptions.RefactoringError):
-            signature.get_changes([change_signature.ArgumentRemover(1)])
-        self.assertEqual(code, self.mod.read())
+        self.project.do(signature.get_changes([change_signature.ArgumentRemover(1)]))
+        namespace = {}
+        exec(self.mod.read(), namespace)
+        self.assertEqual((("kept", 1), "first", False), namespace["positional"])
+        self.assertEqual((("kept", 2), "second", True), namespace["keyword"])
+        self.assertEqual(
+            {"value": tuple[str, int], "required": str, "flag": bool, "return": tuple},
+            namespace["keep"].__annotations__,
+        )
+        self.assertEqual({"flag": False}, namespace["keep"].__kwdefaults__)
+
+    def test_removing_argument_preserves_keyword_evaluation_order(self):
+        code = dedent("""\
+            events = []
+            def mark(value):
+                events.append(value)
+                return value
+            def keep(unused, value, *, required):
+                return value, required
+            result = keep(unused=0, required=mark("required"), value=mark("value"))
+        """)
+        original = {}
+        exec(code, original)
+        self.assertEqual(["required", "value"], original["events"])
+        self.mod.write(code)
+        signature = change_signature.ChangeSignature(
+            self.project, self.mod, code.index("keep")
+        )
+        self.project.do(signature.get_changes([change_signature.ArgumentRemover(0)]))
+        namespace = {}
+        exec(self.mod.read(), namespace)
+        self.assertEqual(original["result"], namespace["result"])
+        self.assertEqual(original["events"], namespace["events"])
+
+    def test_removing_argument_preserves_ordinary_keyword_order(self):
+        rewritten = self._assert_removal_preserves_execution(
+            """\
+            def keep(unused, value, other):
+                return value, other
+            result = keep(unused=0, other=mark("other"), value=mark("value"))
+            """,
+            [0],
+            ["other", "value"],
+            ("value", "other"),
+        )
+        self.assertIn('keep(other=mark("other"), value=mark("value"))', rewritten)
+
+    def test_removing_keyword_only_argument_preserves_keyword_order(self):
+        rewritten = self._assert_removal_preserves_execution(
+            """\
+            def keep(prefix, value, *, unused=None, required, **options):
+                return prefix, value, required, options
+            result = keep(mark("prefix"), extra=mark("extra"), unused=0,
+                          required=mark("required"), value=mark("value"))
+            """,
+            [2],
+            ["prefix", "extra", "required", "value"],
+            ("prefix", "value", "required", {"extra": "extra"}),
+        )
+        self.assertIn(
+            'keep(mark("prefix"), extra=mark("extra"), '
+            'required=mark("required"), value=mark("value"))',
+            rewritten,
+        )
+
+    def test_removing_argument_preserves_bound_receiver_order(self):
+        rewritten = self._assert_removal_preserves_execution(
+            """\
+            class Owner:
+                def keep(self, unused, value, *, required):
+                    return value, required
+            owner = Owner()
+            def receiver():
+                events.append("receiver")
+                return owner
+            result = receiver().keep(unused=0, required=mark("required"),
+                                     value=mark("value"))
+            """,
+            [1],
+            ["receiver", "required", "value"],
+            ("value", "required"),
+        )
+        self.assertIn(
+            'receiver().keep(required=mark("required"), value=mark("value"))',
+            rewritten,
+        )
+
+    def test_removing_argument_preserves_unbound_receiver_order(self):
+        rewritten = self._assert_removal_preserves_execution(
+            """\
+            class Owner:
+                def keep(self, unused, value, *, required):
+                    return value, required
+            owner = Owner()
+            def receiver():
+                events.append("receiver")
+                return owner
+            result = Owner.keep(receiver(), unused=0, required=mark("required"),
+                                value=mark("value"))
+            """,
+            [1],
+            ["receiver", "required", "value"],
+            ("value", "required"),
+        )
+        self.assertIn(
+            'Owner.keep(receiver(), required=mark("required"), value=mark("value"))',
+            rewritten,
+        )
+
+    def test_removing_argument_preserves_constructor_keyword_order(self):
+        rewritten = self._assert_removal_preserves_execution(
+            """\
+            class Owner:
+                def __init__(self, unused, value, *, required):
+                    self.result = value, required
+            result = Owner(unused=0, required=mark("required"),
+                           value=mark("value")).result
+            """,
+            [1],
+            ["required", "value"],
+            ("value", "required"),
+            name="__init__",
+        )
+        self.assertIn(
+            'Owner(required=mark("required"), value=mark("value")).result',
+            rewritten,
+        )
+
+    def test_removing_argument_preserves_static_method_keyword_order(self):
+        rewritten = self._assert_removal_preserves_execution(
+            """\
+            class Owner:
+                @staticmethod
+                def keep(unused, value, *, required):
+                    return value, required
+            result = Owner.keep(unused=0, required=mark("required"),
+                                value=mark("value"))
+            """,
+            [0],
+            ["required", "value"],
+            ("value", "required"),
+        )
+        self.assertIn(
+            'Owner.keep(required=mark("required"), value=mark("value"))',
+            rewritten,
+        )
+
+    def test_removing_argument_preserves_class_method_keyword_order(self):
+        rewritten = self._assert_removal_preserves_execution(
+            """\
+            class Owner:
+                @classmethod
+                def keep(cls, unused, value, *, required):
+                    return cls.__name__, value, required
+            result = Owner.keep(unused=0, required=mark("required"),
+                                value=mark("value"))
+            """,
+            [1],
+            ["required", "value"],
+            ("Owner", "value", "required"),
+        )
+        self.assertIn(
+            'Owner.keep(required=mark("required"), value=mark("value"))',
+            rewritten,
+        )
+
+    def test_successive_removals_preserve_surviving_keyword_order(self):
+        rewritten = self._assert_removal_preserves_execution(
+            """\
+            def keep(first_unused, value, second_unused, *, required):
+                return value, required
+            result = keep(first_unused=0, required=mark("required"),
+                          second_unused=0, value=mark("value"))
+            """,
+            [0, 1],
+            ["required", "value"],
+            ("value", "required"),
+        )
+        self.assertIn(
+            'keep(required=mark("required"), value=mark("value"))', rewritten
+        )
+
+    def test_removing_argument_preserves_first_surviving_exception(self):
+        self._assert_removal_preserves_execution(
+            """\
+            def fail():
+                events.append("required")
+                raise ValueError("stop")
+            def keep(unused, value, *, required):
+                return value, required
+            try:
+                keep(unused=0, required=fail(), value=mark("value"))
+            except ValueError as error:
+                result = str(error)
+            """,
+            [0],
+            ["required"],
+            "stop",
+        )
+
+    def test_removing_argument_preserves_starred_evaluation_order(self):
+        rewritten = self._assert_removal_preserves_execution(
+            """\
+            def expand():
+                events.append("star")
+                return ("tail",)
+            def keep(unused, value, *rest, required, **options):
+                return value, rest, required, options
+            result = keep(0, mark("value"), required=mark("required"),
+                          extra=mark("extra"), *expand())
+            """,
+            [0],
+            ["value", "star", "required", "extra"],
+            ("value", ("tail",), "required", {"extra": "extra"}),
+        )
+        self.assertIn(
+            'keep(mark("value"), required=mark("required"), '
+            'extra=mark("extra"), *expand())',
+            rewritten,
+        )
+
+    def test_removing_keyword_only_argument_keeps_variadic_bindings(self):
+        code = dedent("""\
+            def keep(value, *rest, unused=None, required, **options):
+                return value, rest, required, options
+            result = keep(1, 2, unused=3, required=4, extra=5)
+        """)
+        self.mod.write(code)
+        signature = change_signature.ChangeSignature(
+            self.project, self.mod, code.index("keep")
+        )
+        self.project.do(signature.get_changes([change_signature.ArgumentRemover(1)]))
+        namespace = {}
+        exec(self.mod.read(), namespace)
+        self.assertEqual((1, (2,), 4, {"extra": 5}), namespace["result"])
 
     def test_removing_argument_retains_supported_parameter_annotations(self):
         code = dedent("""\
@@ -85,6 +318,34 @@ class ChangeSignatureTest(unittest.TestCase):
     def tearDown(self):
         testutils.remove_project(self.project)
         super().tearDown()
+
+    def _assert_removal_preserves_execution(
+        self, code, indexes, expected_events, expected_result, *, name="keep"
+    ):
+        code = dedent("""\
+            events = []
+            def mark(value):
+                events.append(value)
+                return value
+        """) + dedent(code)
+        original = {}
+        exec(code, original)
+        self.assertEqual(expected_events, original["events"])
+        self.assertEqual(expected_result, original["result"])
+        self.mod.write(code)
+        signature = change_signature.ChangeSignature(
+            self.project, self.mod, code.index(name)
+        )
+        self.project.do(
+            signature.get_changes(
+                [change_signature.ArgumentRemover(index) for index in indexes]
+            )
+        )
+        namespace = {}
+        exec(self.mod.read(), namespace)
+        self.assertEqual(original["result"], namespace["result"])
+        self.assertEqual(original["events"], namespace["events"])
+        return self.mod.read()
 
     def test_normalizing_parameters_for_trivial_case(self):
         code = dedent("""\
