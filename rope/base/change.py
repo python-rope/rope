@@ -53,10 +53,13 @@ class ChangeSet(Change):
 
     * `changes`: the list of changes
     * `description`: the goal of these changes
+    * `skipped_resources`: files that may contain occurrences but could not
+      be analysed because of ignored syntax errors
     """
 
     def __init__(self, description, timestamp=None):
         self.changes = []
+        self.skipped_resources = set()
         self.description = description
         self.time = timestamp
 
