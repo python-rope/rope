@@ -8,10 +8,12 @@ provided by `FileSystemCommands` class.  See `SubversionCommands` and
 """
 
 import os
-import re
 import shutil
 import subprocess
+import tokenize
 import typing
+from codecs import BOM_UTF8
+from io import BytesIO
 
 FileContent = typing.NewType("FileContent", bytes)
 
@@ -211,18 +213,19 @@ def _execute(args, cwd=None):
     return process.returncode
 
 
-def unicode_to_file_data(contents: str, encoding=None, newlines=None) -> FileContent:
+def unicode_to_file_data(
+    contents: str, encoding=None, newlines=None, *, preserve_utf8_bom=False
+) -> FileContent:
     assert isinstance(contents, str)
-    if newlines and newlines != "\n":
-        contents = contents.replace("\n", newlines)
     if encoding is None:
         encoding = read_str_coding(contents)
-    if encoding is not None:
-        return FileContent(contents.encode(encoding))
-    try:
-        return FileContent(contents.encode())
-    except UnicodeEncodeError:
-        return FileContent(contents.encode("utf-8"))
+        if preserve_utf8_bom and encoding == "utf-8":
+            encoding = "utf-8-sig"
+    if encoding == "utf-8-sig":
+        contents = contents.removeprefix("\ufeff")
+    if newlines and newlines != "\n":
+        contents = contents.replace("\n", newlines)
+    return FileContent(contents.encode(encoding))
 
 
 def file_data_to_unicode(data, encoding=None):
@@ -241,13 +244,11 @@ def _decode_data(data, encoding):
     if isinstance(data, str):
         return data
     if encoding is None:
-        encoding = read_str_coding(data)
-    if encoding is None:
-        # there is no encoding tip, we need to guess.
-        # PEP263 says that "encoding not explicitly defined" means it is ascii,
-        # but we will use utf8 instead since utf8 fully covers ascii and btw is
-        # the only non-latin sane encoding.
-        encoding = "utf-8"
+        try:
+            encoding = read_str_coding(data)
+        except SyntaxError:
+            # File.read() also handles non-Python files and malformed source.
+            encoding = "utf-8-sig" if data.startswith(BOM_UTF8) else "latin1"
     try:
         return data.decode(encoding)
     except (UnicodeError, LookupError):
@@ -256,43 +257,7 @@ def _decode_data(data, encoding):
 
 
 def read_str_coding(source):
-    # as defined by PEP-263 (https://www.python.org/dev/peps/pep-0263/)
-    CODING_LINE_PATTERN = b"^[ \t\f]*#.*?coding[:=][ \t]*([-_.a-zA-Z0-9]+)"
-
-    if type(source) == bytes:
-        newline = b"\n"
-        CODING_LINE_PATTERN = re.compile(CODING_LINE_PATTERN)
-    else:
-        newline = "\n"
-        CODING_LINE_PATTERN = re.compile(CODING_LINE_PATTERN.decode("ascii"))
-    for line in source.split(newline, 2)[:2]:
-        if re.match(CODING_LINE_PATTERN, line):
-            return _find_coding(line)
-    else:
-        return
-
-
-def _find_coding(text):
-    if isinstance(text, str):
-        text = text.encode("utf-8")
-    coding = b"coding"
-    to_chr = chr
-    try:
-        start = text.index(coding) + len(coding)
-        if text[start] not in b"=:":
-            return
-        start += 1
-        while start < len(text) and to_chr(text[start]).isspace():
-            start += 1
-        end = start
-        while end < len(text):
-            c = text[end]
-            if not to_chr(c).isalnum() and c not in b"-_":
-                break
-            end += 1
-        result = text[start:end]
-        if isinstance(result, bytes):
-            result = result.decode("utf-8")
-        return result
-    except ValueError:
-        pass
+    if isinstance(source, str):
+        source = source.encode("utf-8")
+    encoding, _ = tokenize.detect_encoding(BytesIO(source).readline)
+    return encoding
