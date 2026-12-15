@@ -891,6 +891,16 @@ class LocalToFieldTest(unittest.TestCase):
         with self.assertRaises(RefactoringError):
             LocalToField(self.project, self.mod, code.index("missing"))
 
+    def test_constructor_rejects_a_keyword(self):
+        code = dedent("""\
+            class A:
+                def method(self):
+                    return 42
+        """)
+        self.mod.write(code)
+        with self.assertRaises(RefactoringError):
+            LocalToField(self.project, self.mod, code.index("return"))
+
     def test_constructor_rejects_offsets_outside_the_source(self):
         code = "var = 10\n"
         self.mod.write(code)
