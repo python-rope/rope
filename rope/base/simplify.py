@@ -25,7 +25,9 @@ def real_code(source):
     only in offsets.
     """
     collector = codeanalyze.ChangeCollector(source)
-    for start, end, matchgroups in ignored_regions(source):
+    literal_brackets = set()
+    for start, end, matchgroups, brackets in _analysis_regions(source):
+        literal_brackets.update(brackets)
         if source[start] == "#":
             replacement = " " * (end - start)
         elif any(
@@ -41,6 +43,8 @@ def real_code(source):
     parens = 0
     for match in _parens.finditer(source):
         i = match.start()
+        if i in literal_brackets:
+            continue
         c = match.group()
         if c in "({[":
             parens += 1
@@ -50,6 +54,48 @@ def real_code(source):
             collector.add_change(i, i + 1, " ")
     source = collector.get_changed() or source
     return source.replace("\\\n", "  ").replace("\t", " ").replace(";", "\n")
+
+
+def _analysis_regions(source):
+    """Return `ignored_regions()` with literal brackets of templates
+
+    Yield `(start, end, groups, brackets)`, where `brackets` holds the
+    offsets of brackets that are literal text or format specs in an
+    f-string or t-string, e.g. `[` in `f"[{x}"` or `f"{x:>[}"`; these
+    must not be counted when deciding which newlines are inside
+    brackets.  Since Python 3.12 (PEP 701) f-strings and t-strings are
+    found with the tokenizer, which also handles replacement fields
+    spanning lines in single-quoted strings, where `_str` finds no
+    string at all.
+    """
+    if sys.version_info < (3, 12):
+        for start, end, groups in ignored_regions(source):
+            yield start, end, groups, ()
+        return
+
+    offset = 0
+    while match := _analysis_pattern.search(source, offset):
+        start = match.start()
+        prefix = match["template_prefix"]
+        if prefix is not None:
+            scanned = _scan_template_string(source, start)
+            if scanned is not None:
+                end, operators = scanned
+                brackets = [
+                    bracket.start()
+                    for bracket in _bracket.finditer(source, start, end)
+                    if bracket.start() not in operators
+                ]
+                yield start, end, {"prefix": prefix}, brackets
+                offset = end
+                continue
+            fallback = _str.match(source, start)
+            if fallback is None:
+                offset = match.end()
+                continue
+            match = fallback
+        offset = match.end()
+        yield start, offset, match.groupdict(), ()
 
 
 @utils.cached(7)
@@ -131,6 +177,20 @@ def _string_end(text, start, quote):
 def _template_string_end(source, start):
     """Return where the f-string or t-string at `start` ends
 
+    See `_scan_template_string()`.
+    """
+    scanned = _scan_template_string(source, start)
+    return scanned[0] if scanned is not None else None
+
+
+def _scan_template_string(source, start):
+    """Return the end of the f-string or t-string at `start` and its operators
+
+    Return a pair of the offset where the string ends and the set of
+    offsets of the brackets the tokenizer reports as operators inside
+    it: the replacement field delimiters and brackets in field
+    expressions.
+
     The tokenizer reads only as far as that string, starting at `start`.
     Return `None` if it cannot tokenize it, e.g. when it is not closed.
 
@@ -139,9 +199,9 @@ def _template_string_end(source, start):
     proportional to the rest of the buffer.  Many unclosed f-strings
     of this kind in a large buffer (e.g. 50 in 60 kB take about half a
     second) can therefore make `ignored_regions()` noticeably slower.
-    This should be rare while editing, but keep it in mind before
-    calling this for more strings than `_stops_inside_replacement_field`
-    lets through.
+    This should be rare while editing.  `_analysis_regions()` calls this
+    for every f-string and t-string, but the cost is the same there,
+    as `real_code()` simplifies each buffer only once.
     """
     starts = {tokenize.FSTRING_START, getattr(tokenize, "TSTRING_START", None)}
     ends = {tokenize.FSTRING_END, getattr(tokenize, "TSTRING_END", None)}
@@ -156,6 +216,7 @@ def _template_string_end(source, start):
         position = line_end
         return line
 
+    operators = set()
     depth = 0
     try:
         for token in tokenize.generate_tokens(readline):
@@ -165,9 +226,12 @@ def _template_string_end(source, start):
                 depth -= 1
             elif depth == 0:
                 return None
+            elif token.type == tokenize.OP and token.string in "()[]{}":
+                row, column = token.start
+                operators.add(line_starts[row - 1] + column)
             if depth == 0:
                 row, column = token.end
-                return line_starts[row - 1] + column
+                return line_starts[row - 1] + column, operators
     except (tokenize.TokenError, SyntaxError):
         pass
     return None
@@ -182,3 +246,9 @@ _str = re.compile(
     )
 )
 _parens = re.compile(r"[\({\[\]}\)\n]")
+
+
+_analysis_pattern = re.compile(
+    r"""\b(?P<template_prefix>[rR]?[fFtT]|[fFtT][rR])(?=['"])|""" + _str.pattern
+)
+_bracket = re.compile(r"[()\[\]{}]")
