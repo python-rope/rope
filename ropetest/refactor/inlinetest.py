@@ -71,6 +71,47 @@ class InlineTest(unittest.TestCase):
         refactored = self._inline(code, code.index("def method") + 5)
         self.assertIn("result = 1", refactored)
 
+    def test_refuses_descriptor_method_inlining(self):
+        code = dedent("""\
+            class Descriptor:
+                def __get__(self, instance, owner):
+                    return 40
+                def __set__(self, instance, value):
+                    instance.value = value
+                def __delete__(self, instance):
+                    del instance.value
+        """)
+        for name in ("__get__", "__set__", "__delete__"):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(
+                    rope.base.exceptions.RefactoringError, "descriptor method"
+                ):
+                    self._inline(code, code.index(name))
+                self.assertEqual(self.mod.read(), code)
+
+    def test_inline_module_function_with_descriptor_name(self):
+        code = dedent("""\
+            def __get__():
+                return 40
+            result = __get__()
+        """)
+        self.assertEqual("result = 40\n", self._inline(code, code.index("__get__")))
+
+    def test_inline_nested_function_with_descriptor_name(self):
+        code = dedent("""\
+            class C:
+                def method(self):
+                    def __get__():
+                        return 40
+                    return __get__()
+        """)
+        expected = dedent("""\
+            class C:
+                def method(self):
+                    return 40
+        """)
+        self.assertEqual(expected, self._inline(code, code.index("__get__")))
+
     def test_empty_case(self):
         code = "a_var = 10\n"
         refactored = self._inline(code, code.index("a_var") + 1)
