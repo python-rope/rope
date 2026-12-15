@@ -824,6 +824,29 @@ class InlineTest(unittest.TestCase):
         with self.assertRaises(rope.base.exceptions.RefactoringError):
             self._inline2(self.mod, self.mod.read().index("a_func") + 1)
 
+    def test_inline_call_with_keyword_unpacking(self):
+        code = dedent("""\
+            def target(first, second):
+                return first + second
+
+            def caller(arguments):
+                return target(1, **arguments[0])
+        """)
+        with self.assertRaisesRegex(
+            rope.base.exceptions.RefactoringError, "keyword unpacking"
+        ):
+            self._inline(code, code.index("target"))
+        self.assertEqual(self.mod.read(), code)
+
+    def test_inline_keyword_argument_with_nested_unpacking(self):
+        code = dedent("""\
+            def target(value):
+                return value
+            result = target(value={**options})
+        """)
+        refactored = self._inline(code, code.index("target"))
+        self.assertEqual("result = {**options}\n", refactored)
+
     def test_function_parameters_and_returns_in_other_functions(self):
         code = dedent("""\
             def a_func(param1, param2):
