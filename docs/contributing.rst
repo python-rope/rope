@@ -98,10 +98,33 @@ Rope uses GitHub_. The repository exists at
 Setting up for local development
 ================================
 
-#. Clone repository: ``git clone https://github.com/python-rope/rope.git``
-#. Create a virtualenv: ``python -m venv rope-venv``
-#. Activate the virtualenv
-#. Install the project into the venv: ``pip install -e '.[doc,dev]'``
+Clone the repository and enter the checkout:
+
+.. code-block:: sh
+
+    git clone https://github.com/python-rope/rope.git
+    cd rope
+
+Create a virtual environment. Use its Python to install Rope in editable mode
+with the documentation and development dependencies, then run the tests.
+On macOS and Linux:
+
+.. code-block:: sh
+
+    python3 -m venv .venv
+    .venv/bin/python -m pip install -e '.[doc,dev]'
+    .venv/bin/python -m pytest
+
+On Debian and Ubuntu, install the ``python3-venv`` package if Python reports
+that ``ensurepip`` is unavailable.
+
+On Windows PowerShell:
+
+.. code-block:: powershell
+
+    py -3 -m venv .venv
+    .\.venv\Scripts\python.exe -m pip install -e '.[doc,dev]'
+    .\.venv\Scripts\python.exe -m pytest
 
 Submitting pull requests
 ========================
