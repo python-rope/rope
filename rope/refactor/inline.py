@@ -99,6 +99,12 @@ class InlineMethod(_Inliner):
         self.pyfunction = self.pyname.get_object()
         self.pymodule = self.pyfunction.get_module()
         scope = self.pyfunction.parent.get_scope()
+        if scope.get_kind() == "Class" and self.pyfunction.get_name() in {
+            "__get__",
+            "__set__",
+            "__delete__",
+        }:
+            raise exceptions.RefactoringError("Cannot inline a descriptor method.")
         for decorator in self.pyfunction.decorators:
             pyname = evaluate.eval_node(scope, decorator)
             pyobject = pyname.get_object() if pyname is not None else None
