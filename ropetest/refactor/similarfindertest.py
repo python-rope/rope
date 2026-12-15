@@ -220,6 +220,15 @@ class SimilarFinderTest(unittest.TestCase):
                         list(finder.get_match_regions(annotation)),
                     )
 
+    def test_matching_argument_annotations(self):
+        source = "def foo(l: list):\n    pass\n"
+        start = source.index("list")
+        finder = self._create_finder(source)
+        self.assertEqual(
+            [(start, start + len("list"))],
+            list(finder.get_match_regions("list")),
+        )
+
     def test_matching_nested_try_finally(self):
         source = dedent("""\
             if 1:
