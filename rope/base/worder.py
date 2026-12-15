@@ -342,7 +342,7 @@ class _RealFinder:
         line_start = self._get_line_start(last_import)
         return (
             self._find_import_end(last_import + 7) >= offset
-            and self._find_word_start(line_start) == last_import
+            and not self.code[line_start:last_import].strip()
         )
 
     def is_from_statement(self, offset):
