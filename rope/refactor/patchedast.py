@@ -600,7 +600,10 @@ class _PatchingASTWalker:
         self._handle(node, [str(node.value)])
 
     def _arg(self, node):
-        self._handle(node, [node.arg])
+        if node.annotation:
+            self._handle(node, [node.arg, ":", node.annotation])
+        else:
+            self._handle(node, [node.arg])
 
     def _Pass(self, node):
         self._handle(node, ["pass"])
