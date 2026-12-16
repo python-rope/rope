@@ -1920,6 +1920,9 @@ class SourceBindingIndex:
                 elif isinstance(node, (ast.Tuple, ast.List, ast.Set)):
                     pending.extend(node.elts)
                 elif isinstance(node, ast.Dict):
+                    # A mapping iterated by a positional splat supplies keys.
+                    # Retain both sides for aliases and nested mapping spreads.
+                    pending.extend(key for key in node.keys if key is not None)
                     pending.extend(node.values)
                 elif isinstance(node, ast.Name) and id(node) in self.node_contexts:
                     binding = self._argument_binding(node)

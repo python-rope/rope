@@ -17,6 +17,9 @@ def test_string_argument_candidates_follow_lexical_bindings(tmp_path):
                 getattr(obj, alias)()
                 invoke_by_name(method=alias)
             receive(name)
+            keys = {"run": None}
+            getattr(obj, *keys)()
+            getattr(obj, *{"reset": None})()
             def shadow(name):
                 receive(name)
             a = b
@@ -32,6 +35,8 @@ def test_string_argument_candidates_follow_lexical_bindings(tmp_path):
             (source.index("invoke_by_name"), "first"),
             (source.index("invoke_by_name"), "second"),
             (source.index("receive"), "outer"),
+            (source.index("getattr(obj, *keys"), "run"),
+            (source.index("getattr(obj, *{"), "reset"),
         )
     finally:
         project.close()
