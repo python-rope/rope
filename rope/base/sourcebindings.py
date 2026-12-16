@@ -1890,6 +1890,49 @@ class SourceBindingIndex:
                 ),
             )
 
+    def string_argument_candidates(self):
+        """Return possible string arguments paired with the calling expression.
+
+        Follow lexical assignments, retaining alternative definitions rather
+        than choosing a runtime branch. The offset belongs to the call, not
+        the alias definition, so clients can attribute each use to its caller.
+        """
+        self._complete()
+        candidates = set()
+        for fragment in self.fragments:
+            call = fragment.context.source_node
+            if not isinstance(call, ast.Call):
+                continue
+            pending = list(call.args)
+            pending.extend(keyword.value for keyword in call.keywords)
+            seen = set()
+            while pending:
+                node = pending.pop()
+                if id(node) in seen:
+                    continue
+                seen.add(id(node))
+                if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    candidates.add((self._span(call)[0], node.value))
+                elif isinstance(node, ast.IfExp):
+                    pending.extend((node.body, node.orelse))
+                elif isinstance(node, (ast.Starred, ast.NamedExpr)):
+                    pending.append(node.value)
+                elif isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+                    pending.extend(node.elts)
+                elif isinstance(node, ast.Dict):
+                    pending.extend(node.values)
+                elif isinstance(node, ast.Name) and id(node) in self.node_contexts:
+                    binding = self._argument_binding(node)
+                    if isinstance(binding, SourceValueName):
+                        binding = binding.source_pyname
+                    if isinstance(binding, pynames.AssignedName):
+                        pending.extend(
+                            item.ast_node
+                            for item in binding.assignments
+                            if id(item.ast_node) in self.node_contexts
+                        )
+        return tuple(sorted(candidates))
+
     def string_mapping_arguments(
         self,
         callee,

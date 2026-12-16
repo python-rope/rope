@@ -6,6 +6,37 @@ from rope.base import codeanalyze, evaluate
 from rope.base.project import Project
 
 
+def test_string_argument_candidates_follow_lexical_bindings(tmp_path):
+    project = Project(str(tmp_path), save_objectdb=False, save_history=False)
+    try:
+        source = dedent("""\
+            name = "outer"
+            def invoke(obj, condition):
+                name = "first" if condition else "second"
+                alias = name
+                getattr(obj, alias)()
+                invoke_by_name(method=alias)
+            receive(name)
+            def shadow(name):
+                receive(name)
+            a = b
+            b = a
+            receive(a)
+        """)
+        resource = project.root.create_file("subject.py")
+        resource.write(source)
+        index = project.get_pymodule(resource).get_source_binding_index()
+        assert index.string_argument_candidates() == (
+            (source.index("getattr"), "first"),
+            (source.index("getattr"), "second"),
+            (source.index("invoke_by_name"), "first"),
+            (source.index("invoke_by_name"), "second"),
+            (source.index("receive"), "outer"),
+        )
+    finally:
+        project.close()
+
+
 def test_unpack_targets_resolve_to_later_references_and_preserve_keywords(tmp_path):
     project = Project(str(tmp_path), save_objectdb=False, save_history=False)
     try:
