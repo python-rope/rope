@@ -1339,6 +1339,71 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
             mod1.read(),
         )
 
+    def test_rename_updates_exports_used_by_star_import(self):
+        source = testutils.create_module(self.project, "source")
+        source.write(dedent("""\
+            __all__ = ['old_name']
+            old_name = 1
+            label = "old_name"
+        """))
+        consumer = testutils.create_module(self.project, "consumer")
+        consumer.write(dedent("""\
+            from source import *
+            print(old_name)
+        """))
+
+        self._rename(source, source.read().index("old_name ="), "new_name")
+
+        self.assertEqual(
+            dedent("""\
+                __all__ = ['new_name']
+                new_name = 1
+                label = "old_name"
+            """),
+            source.read(),
+        )
+        self.assertEqual(
+            dedent("""\
+                from source import *
+                print(new_name)
+            """),
+            consumer.read(),
+        )
+
+    def test_rename_updates_only_exports_of_the_same_binding(self):
+        source = testutils.create_module(self.project, "source")
+        source.write("def old_name(): pass\n")
+        facade = testutils.create_module(self.project, "facade")
+        facade.write(dedent("""\
+            from source import old_name
+            __all__ = ("café", "old_name")
+        """))
+        other = testutils.create_module(self.project, "other")
+        original = dedent("""\
+            old_name = 0
+            __all__ = ["old_name"]
+        """)
+        other.write(original)
+
+        self._rename(source, source.read().index("old_name"), "new_name")
+
+        self.assertEqual(
+            dedent("""\
+                from source import new_name
+                __all__ = ("café", "new_name")
+            """),
+            facade.read(),
+        )
+        self.assertEqual(original, other.read())
+
+    def test_rename_updates_exports_only_once_with_docs(self):
+        code = dedent("""\
+            old_name = 1
+            __all__ = ["old_name"]
+        """)
+        refactored = self._local_rename(code, 0, "new_name", docs=True)
+        self.assertEqual(code.replace("old_name", "new_name"), refactored)
+
     def test_renaming_in_strings_and_comments(self):
         code = dedent("""\
             a_var = 1

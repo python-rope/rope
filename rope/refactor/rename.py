@@ -2,6 +2,7 @@ import warnings
 from keyword import iskeyword
 
 from rope.base import (
+    ast,
     codeanalyze,
     evaluate,
     exceptions,
@@ -120,7 +121,12 @@ class Rename:
         job_set = task_handle.create_jobset("Collecting Changes", len(resources))
         for file_ in resources:
             job_set.started_job(file_.path)
-            new_content = rename_in_module(finder, new_name, resource=file_)
+            new_content = rename_in_module(
+                finder,
+                new_name,
+                resource=file_,
+                extra_ranges=() if docs else self._export_ranges(file_),
+            )
             if new_content is not None:
                 changes.add_change(ChangeContents(file_, new_content))
             job_set.finished_job()
@@ -129,6 +135,33 @@ class Rename:
             if self._is_allowed_to_move(resources, resource):
                 self._rename_module(resource, new_name, changes)
         return changes
+
+    def _export_ranges(self, resource):
+        """Find literal __all__ entries bound to the name being renamed."""
+        module = self.project.get_pymodule(resource)
+        source = module.source_code
+        if "__all__" not in source or self.old_name not in source:
+            return
+        names = module.get_attributes()
+        exports = names.get("__all__")
+        if not isinstance(exports, pynames.AssignedName):
+            return
+        if not occurrences.same_pyname(self.old_pyname, names.get(self.old_name)):
+            return
+
+        positions = codeanalyze.ASTLinesAdapter(source)
+        for assignment in exports.assignments:
+            value = assignment.ast_node
+            if assignment.levels or not isinstance(value, (ast.List, ast.Tuple)):
+                continue
+            for item in value.elts:
+                if not isinstance(item, ast.Constant) or item.value != self.old_name:
+                    continue
+                start, end = positions[item]
+                literal = source[start:end].rstrip("\"'")
+                if literal.endswith(self.old_name):
+                    stop = start + len(literal)
+                    yield stop - len(self.old_name), stop
 
     def validate_changes(
         self,
@@ -233,6 +266,7 @@ def rename_in_module(
     region=None,
     reads=True,
     writes=True,
+    extra_ranges=(),
 ):
     """Returns the changed source or `None` if there is no changes"""
     if resource is not None:
@@ -240,6 +274,8 @@ def rename_in_module(
     else:
         source_code = pymodule.source_code
     change_collector = codeanalyze.ChangeCollector(source_code)
+    for start, end in extra_ranges:
+        change_collector.add_change(start, end, new_name)
     for occurrence in occurrences_finder.find_occurrences(resource, pymodule):
         if replace_primary and occurrence.is_a_fixed_primary():
             continue
