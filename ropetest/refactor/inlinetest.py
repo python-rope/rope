@@ -647,6 +647,51 @@ class InlineTest(unittest.TestCase):
         self._inline2(self.mod, self.mod.read().index("a_func") + 1)
         self.assertEqual("1\n", self.mod.read())
 
+    def test_inlining_bare_return_in_generator_expression(self):
+        code = dedent("""\
+            class Tokenizer:
+                def tokens(self):
+                    return
+
+                def items(self):
+                    return (item for item in self.tokens())
+        """)
+        refactored = self._inline(code, code.index("tokens"))
+        self.assertEqual(
+            dedent("""\
+                class Tokenizer:
+                    def items(self):
+                        return (item for item in None)
+            """),
+            refactored,
+        )
+
+    def test_inlining_bare_return_preserves_list_element(self):
+        expected = dedent("""\
+            print("called")
+            results = [None]
+        """)
+        with_comment = dedent("""\
+            print("called")
+            # no match
+            results = [None]
+        """)
+        for ending, result in (
+            ("", expected),
+            (";", expected),
+            ("  # no match", with_comment),
+            (";  # no match", with_comment),
+        ):
+            with self.subTest(ending=ending):
+                code = dedent(f"""\
+                    def lookup():
+                        print("called")
+                        return{ending}
+                    results = [lookup()]
+                """)
+                refactored = self._inline(code, code.index("lookup"))
+                self.assertEqual(result, refactored)
+
     def test_empty_returns_and_inlining_lonely_functions(self):
         self.mod.write(dedent("""\
             def a_func():
