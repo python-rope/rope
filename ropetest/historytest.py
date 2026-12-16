@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 import rope.base.change  # Use fully-qualified names for clarity.
 import rope.base.history  # Use fully-qualified names for clarity.
@@ -60,6 +61,39 @@ class IsolatedHistoryTest(unittest.TestCase):
         self.assertEqual("1", self.file1.read())
         self.history.undo()
         self.assertEqual("", self.file1.read())
+
+    def test_failed_change_set_do_restores_original_contents(self):
+        changes = rope.base.change.ChangeSet("Repeated writes")
+        changes.add_change(rope.base.change.ChangeContents(self.file1, "1"))
+        changes.add_change(rope.base.change.ChangeContents(self.file1, "2"))
+        failing = rope.base.change.ChangeContents(self.file2, "other")
+        changes.add_change(failing)
+
+        with mock.patch.object(failing, "do", side_effect=OSError("write failed")):
+            with self.assertRaisesRegex(OSError, "write failed"):
+                self.history.do(changes)
+
+        self.assertEqual("", self.file1.read())
+        self.assertEqual("", self.file2.read())
+        self.assertEqual([], self.history.undo_list)
+        self.assertEqual([], self.history.redo_list)
+
+    def test_failed_change_set_undo_restores_original_contents(self):
+        changes = rope.base.change.ChangeSet("Repeated writes")
+        failing = rope.base.change.ChangeContents(self.file2, "other")
+        changes.add_change(failing)
+        changes.add_change(rope.base.change.ChangeContents(self.file1, "1"))
+        changes.add_change(rope.base.change.ChangeContents(self.file1, "2"))
+        self.history.do(changes)
+
+        with mock.patch.object(failing, "undo", side_effect=OSError("write failed")):
+            with self.assertRaisesRegex(OSError, "write failed"):
+                self.history.undo()
+
+        self.assertEqual("2", self.file1.read())
+        self.assertEqual("other", self.file2.read())
+        self.assertEqual([changes], self.history.undo_list)
+        self.assertEqual([], self.history.redo_list)
 
     def test_tobe_undone(self):
         change1 = rope.base.change.ChangeContents(self.file1, "1")
