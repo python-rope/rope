@@ -850,6 +850,26 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
             mod2.read(),
         )
 
+    def test_renaming_class_attribute_in_method_defaults(self):
+        mod = testutils.create_module(self.project, "mod")
+        mod.write(dedent("""\
+            class Example:
+                value = 1
+                def method(self, café, value=value, *, other=value):
+                    return value, other
+        """))
+
+        self._rename(mod, mod.read().index("value"), "default_value")
+        self.assertEqual(
+            dedent("""\
+                class Example:
+                    default_value = 1
+                    def method(self, café, value=default_value, *, other=default_value):
+                        return value, other
+            """),
+            mod.read(),
+        )
+
     def test_renaming_class_attributes(self):
         mod1 = testutils.create_module(self.project, "mod1")
         mod1.write(dedent("""\
