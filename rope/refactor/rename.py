@@ -14,6 +14,143 @@ from rope.base import (
 from rope.base.change import ChangeContents, ChangeSet, MoveResource
 from rope.refactor import occurrences
 
+# Names the data model gives special meaning on classes and instances.
+# Sources: Python Language Reference, "Data model", sections 3.2.10
+# (custom classes), 3.2.11 (class instances), 3.3 (special method
+# names, including ``__slots__``, ``__match_args__``, descriptors,
+# class creation, and annotations), and 3.4 (coroutines). ``__prepare__``
+# and ``__classcell__`` are named in 3.3.3; ``__weakref__`` is named
+# with ``__slots__``. Module-import attributes (``__spec__``,
+# ``__path__``, and the like) and function-object attributes
+# (``__code__``, ``__globals__``, and the like) are not in this set.
+# ``__base__`` is omitted because the reference marks it as a CPython
+# implementation detail.
+_OBJECT_DATA_MODEL_NAMES = frozenset(
+    {
+        "__abs__",
+        "__add__",
+        "__aenter__",
+        "__aexit__",
+        "__aiter__",
+        "__and__",
+        "__anext__",
+        "__annotate__",
+        "__annotations__",
+        "__await__",
+        "__bases__",
+        "__bool__",
+        "__buffer__",
+        "__bytes__",
+        "__call__",
+        "__ceil__",
+        "__class__",
+        "__class_getitem__",
+        "__classcell__",
+        "__complex__",
+        "__contains__",
+        "__del__",
+        "__delattr__",
+        "__delete__",
+        "__delitem__",
+        "__dict__",
+        "__dir__",
+        "__divmod__",
+        "__doc__",
+        "__enter__",
+        "__eq__",
+        "__exit__",
+        "__firstlineno__",
+        "__float__",
+        "__floor__",
+        "__floordiv__",
+        "__format__",
+        "__ge__",
+        "__get__",
+        "__getattr__",
+        "__getattribute__",
+        "__getitem__",
+        "__gt__",
+        "__hash__",
+        "__iadd__",
+        "__iand__",
+        "__ifloordiv__",
+        "__ilshift__",
+        "__imatmul__",
+        "__imod__",
+        "__imul__",
+        "__index__",
+        "__init__",
+        "__init_subclass__",
+        "__instancecheck__",
+        "__int__",
+        "__invert__",
+        "__ior__",
+        "__ipow__",
+        "__irshift__",
+        "__isub__",
+        "__iter__",
+        "__itruediv__",
+        "__ixor__",
+        "__le__",
+        "__len__",
+        "__length_hint__",
+        "__lshift__",
+        "__lt__",
+        "__match_args__",
+        "__matmul__",
+        "__missing__",
+        "__mod__",
+        "__module__",
+        "__mro__",
+        "__mro_entries__",
+        "__mul__",
+        "__name__",
+        "__ne__",
+        "__neg__",
+        "__new__",
+        "__objclass__",
+        "__or__",
+        "__pos__",
+        "__pow__",
+        "__prepare__",
+        "__qualname__",
+        "__radd__",
+        "__rand__",
+        "__rdivmod__",
+        "__release_buffer__",
+        "__repr__",
+        "__reversed__",
+        "__rfloordiv__",
+        "__rlshift__",
+        "__rmatmul__",
+        "__rmod__",
+        "__rmul__",
+        "__ror__",
+        "__round__",
+        "__rpow__",
+        "__rrshift__",
+        "__rshift__",
+        "__rsub__",
+        "__rtruediv__",
+        "__rxor__",
+        "__set__",
+        "__set_name__",
+        "__setattr__",
+        "__setitem__",
+        "__slots__",
+        "__static_attributes__",
+        "__str__",
+        "__sub__",
+        "__subclasscheck__",
+        "__subclasses__",
+        "__truediv__",
+        "__trunc__",
+        "__type_params__",
+        "__weakref__",
+        "__xor__",
+    }
+)
+
 
 class Rename:
     """A class for performing rename refactoring
@@ -139,6 +276,32 @@ class Rename:
             raise exceptions.RefactoringError(
                 f"Invalid refactoring target name. '{new_name}' is a Python keyword."
             )
+        if new_name in _OBJECT_DATA_MODEL_NAMES and self._is_class_field():
+            raise exceptions.RefactoringError(
+                "Invalid refactoring target name. "
+                f"'{new_name}' is an object data-model special name."
+            )
+
+    def _is_class_field(self):
+        """Return whether the target is a name assigned in a class body.
+
+        Methods (``def``) and instance attributes (``self.name = ...``)
+        are not class fields. A bare annotation has no definition line,
+        so those names are found by walking class scopes.
+        """
+        pyname = self.old_pyname
+        if not isinstance(pyname, pynames.AssignedName):
+            return False
+        module, lineno = pyname.get_definition_location()
+        if module is None:
+            return False
+        if lineno is not None:
+            scope = module.get_scope().get_inner_scope_for_line(lineno)
+            return (
+                scope.get_kind() == "Class"
+                and scope.get_defined_names().get(self.old_name) is pyname
+            )
+        return _class_scope_defines(module.get_scope(), self.old_name, pyname)
 
     def _is_allowed_to_move(self, resources, resource):
         if resource.is_folder():
@@ -254,6 +417,14 @@ def rename_in_module(
         if region is None or region[0] <= start < region[1]:
             change_collector.add_change(start, end, new_name)
     return change_collector.get_changed()
+
+
+def _class_scope_defines(scope, name, pyname):
+    if scope.get_kind() == "Class" and scope.get_defined_names().get(name) is pyname:
+        return True
+    return any(
+        _class_scope_defines(child, name, pyname) for child in scope.get_scopes()
+    )
 
 
 def _is_local(pyname):
