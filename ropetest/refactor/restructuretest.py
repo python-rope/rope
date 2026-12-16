@@ -22,6 +22,12 @@ class RestructureTest(unittest.TestCase):
         self.project.do(refactoring.get_changes())
         self.assertEqual("b = 1\n", self.mod.read())
 
+    def test_restructure_with_keyword_only_parameter_annotation(self):
+        self.mod.write("def f(a, *, b: list):\n    pass\n")
+        refactoring = restructure.Restructure(self.project, "list", "dict")
+        self.project.do(refactoring.get_changes())
+        self.assertEqual("def f(a, *, b: dict):\n    pass\n", self.mod.read())
+
     def test_replacing_simple_patterns(self):
         refactoring = restructure.Restructure(self.project, "a = 1", "a = int(1)")
         self.mod.write("a = 1\nb = 1\n")

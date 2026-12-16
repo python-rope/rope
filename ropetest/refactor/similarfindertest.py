@@ -54,6 +54,12 @@ class SimilarFinderTest(unittest.TestCase):
         finder = self._create_finder("")
         self.assertEqual([], list(finder.get_match_regions("10")))
 
+    def test_raw_similar_finder_with_keyword_only_parameter_annotation(self):
+        source = "def f(a, *, b: list):\n    pass\n"
+        self.assertTrue(
+            list(similarfinder.RawSimilarFinder(source).get_matches("list"))
+        )
+
     def test_matching_expression_in_class_header(self):
         expression = 'choose(")")'
         for arguments in (
