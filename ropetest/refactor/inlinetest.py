@@ -76,6 +76,96 @@ class InlineTest(unittest.TestCase):
         refactored = self._inline(code, code.index("a_var") + 1)
         self.assertEqual("", refactored)
 
+    def test_refuses_removing_rich_comparison_methods(self):
+        for name in ("__lt__", "__le__", "__eq__", "__ne__", "__gt__", "__ge__"):
+            code = dedent(f"""\
+                class C:
+                    def {name}(self, other):
+                        return True
+                result = C().{name}(C())
+            """)
+            for offset in (code.index(name), code.rindex(name)):
+                for only_current in (False, True):
+                    with self.subTest(
+                        name=name, offset=offset, only_current=only_current
+                    ):
+                        self.mod.write(code)
+                        inliner = inline.create_inline(self.project, self.mod, offset)
+                        with self.assertRaisesRegex(
+                            rope.base.exceptions.RefactoringError,
+                            "Cannot remove a rich comparison method",
+                        ):
+                            inliner.get_changes(only_current=only_current)
+                        self.assertEqual(self.mod.read(), code)
+
+    def test_refuses_removing_rich_comparison_method_via_direct_api(self):
+        code = dedent("""\
+            class C:
+                def __lt__(self, other):
+                    return True
+            result = C() < C()
+        """)
+        self.mod.write(code)
+        inliner = inline.InlineMethod(self.project, self.mod, code.index("__lt__"))
+        with self.assertRaisesRegex(
+            rope.base.exceptions.RefactoringError,
+            "Cannot remove a rich comparison method",
+        ):
+            inliner.get_changes()
+        self.assertEqual(self.mod.read(), code)
+
+    def test_inline_rich_comparison_without_removing_definition(self):
+        for name, operator in (
+            ("__lt__", "<"),
+            ("__le__", "<="),
+            ("__eq__", "=="),
+            ("__ne__", "!="),
+            ("__gt__", ">"),
+            ("__ge__", ">="),
+        ):
+            for only_current in (False, True):
+                with self.subTest(name=name, only_current=only_current):
+                    code = dedent(f"""\
+                        class C:
+                            def {name}(self, other):
+                                return True
+                        explicit = C().{name}(C())
+                        implicit = C() {operator} C()
+                    """)
+                    refactored = self._inline(
+                        code, code.rindex(name), remove=False, only_current=only_current
+                    )
+                    self.assertEqual(
+                        code.replace(f"C().{name}(C())", "True"), refactored
+                    )
+                    namespace = {}
+                    exec(refactored, namespace)
+                    self.assertIs(namespace["explicit"], True)
+                    self.assertIs(namespace["implicit"], True)
+
+    def test_inline_module_function_with_comparison_name(self):
+        code = dedent("""\
+            def __lt__():
+                return True
+            result = __lt__()
+        """)
+        self.assertEqual("result = True\n", self._inline(code, code.index("__lt__")))
+
+    def test_inline_nested_function_with_comparison_name(self):
+        code = dedent("""\
+            class C:
+                def method(self):
+                    def __lt__():
+                        return True
+                    return __lt__()
+        """)
+        expected = dedent("""\
+            class C:
+                def method(self):
+                    return True
+        """)
+        self.assertEqual(expected, self._inline(code, code.index("__lt__")))
+
     def test_long_definition(self):
         code = dedent("""\
             a_var = 10 + (10 + 10)

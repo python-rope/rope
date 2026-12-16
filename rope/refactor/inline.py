@@ -149,7 +149,17 @@ class InlineMethod(_Inliner):
         If `remove` is `False` the definition will not be removed.  If
         `only_current` is `True`, the the current occurrence will be
         inlined, only.
+
+        Rich comparison methods cannot be removed because operator calls
+        are not inlined.
         """
+        if (
+            remove
+            and self.pyfunction.parent.get_scope().get_kind() == "Class"
+            and self.pyfunction.get_name()
+            in {"__lt__", "__le__", "__eq__", "__ne__", "__gt__", "__ge__"}
+        ):
+            raise exceptions.RefactoringError("Cannot remove a rich comparison method.")
         changes = ChangeSet("Inline method <%s>" % self.name)
         if resources is None:
             resources = self.project.get_python_files()
