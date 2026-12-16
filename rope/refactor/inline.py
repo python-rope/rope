@@ -616,10 +616,14 @@ class _DefinitionGenerator:
                     result.append(source[last_changed : match.start("return")])
                     if returns:
                         self._check_nothing_after_return(source, match.end("return"))
-                        beg_idx = match.end("return")
-                        returned = _join_lines(
-                            source[beg_idx : len(source)].lstrip().splitlines(),
+                        expression = source[match.end("return") :].lstrip()
+                        bare = re.fullmatch(
+                            r";?\s*(?P<comment>#.*)?", expression.rstrip()
                         )
+                        if bare is None:
+                            returned = _join_lines(expression.splitlines())
+                        elif bare["comment"]:
+                            result.append(bare["comment"] + "\n")
                         last_changed = len(source)
                     else:
                         current = match.end("return")
