@@ -32,6 +32,16 @@ class RenameTestMixin:
         changes = Rename(self.project, resource, offset).get_changes(new_name, **kwds)
         self.project.do(changes)
 
+    def _assert_rename_refused(self, code, old_name, new_name):
+        testmod = testutils.create_module(self.project, "testmod")
+        testmod.write(code)
+        with self.assertRaisesRegex(
+            exceptions.RefactoringError,
+            rf"Renaming descriptor protocol method '{old_name}' is not allowed\.",
+        ):
+            Rename(self.project, testmod, code.index(old_name)).get_changes(new_name)
+        self.assertEqual(code, testmod.read())
+
 
 class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
     def test_local_variable_but_not_parameter(self):
@@ -1580,6 +1590,125 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
             msg="Invalid refactoring target name. 'class' is a Python keyword.",
         ):
             self._local_rename("a_var = 20\n", 2, "class")
+
+    def test_rename_refuses_descriptor_protocol_get(self):
+        code = dedent("""\
+            class Descriptor:
+                def __get__(self, instance, owner):
+                    return 40
+        """)
+        self._assert_rename_refused(code, "__get__", "value")
+
+    def test_rename_refuses_descriptor_protocol_set(self):
+        code = dedent("""\
+            class Descriptor:
+                def __set__(self, instance, value):
+                    self.stored = value
+        """)
+        self._assert_rename_refused(code, "__set__", "store")
+
+    def test_rename_refuses_descriptor_protocol_delete(self):
+        code = dedent("""\
+            class Descriptor:
+                def __delete__(self, instance):
+                    return None
+        """)
+        self._assert_rename_refused(code, "__delete__", "remove")
+
+    def test_rename_refuses_descriptor_protocol_method_at_call(self):
+        code = dedent("""\
+            class Descriptor:
+                def __get__(self, instance, owner):
+                    return 40
+
+            result = Descriptor().__get__(None, Descriptor)
+        """)
+        testmod = testutils.create_module(self.project, "testmod")
+        testmod.write(code)
+        with self.assertRaisesRegex(
+            exceptions.RefactoringError,
+            r"Renaming descriptor protocol method '__get__' is not allowed\.",
+        ):
+            Rename(self.project, testmod, code.rindex("__get__")).get_changes("value")
+        self.assertEqual(code, testmod.read())
+
+    def test_rename_ordinary_method_still_renames(self):
+        code = dedent("""\
+            class Descriptor:
+                def __get__(self, instance, owner):
+                    return 40
+
+                def get_value(self):
+                    return 1
+        """)
+        refactored = self._local_rename(code, code.index("get_value"), "value")
+        self.assertEqual(
+            dedent("""\
+                class Descriptor:
+                    def __get__(self, instance, owner):
+                        return 40
+
+                    def value(self):
+                        return 1
+            """),
+            refactored,
+        )
+
+    def test_rename_container_method_is_not_refused(self):
+        code = dedent("""\
+            class Stringlike:
+                def __len__(self):
+                    return 0
+        """)
+        refactored = self._local_rename(code, code.index("__len__"), "text")
+        self.assertEqual(
+            dedent("""\
+                class Stringlike:
+                    def text(self):
+                        return 0
+            """),
+            refactored,
+        )
+
+    def test_rename_field_to_datamodel_name_is_not_refused(self):
+        code = dedent("""\
+            class Exemplo:
+                texto = str
+
+                def __init__(self):
+                    print("__init__ rodou")
+
+            obj = Exemplo()
+            print(type(obj))
+        """)
+        refactored = self._local_rename(code, code.index("texto"), "__new__")
+        self.assertEqual(
+            dedent("""\
+                class Exemplo:
+                    __new__ = str
+
+                    def __init__(self):
+                        print("__init__ rodou")
+
+                obj = Exemplo()
+                print(type(obj))
+            """),
+            refactored,
+        )
+
+    def test_rename_class_attribute_named_like_descriptor_method(self):
+        code = dedent("""\
+            class Holder:
+                __get__ = 40
+        """)
+        refactored = self._local_rename(code, code.index("__get__"), "value")
+        self.assertEqual(
+            dedent("""\
+                class Holder:
+                    value = 40
+            """),
+            refactored,
+        )
 
 
 class RenameRefactoringWithSuperclassTest(RenameTestMixin, unittest.TestCase):

@@ -14,6 +14,8 @@ from rope.base import (
 from rope.base.change import ChangeContents, ChangeSet, MoveResource
 from rope.refactor import occurrences
 
+_DESCRIPTOR_PROTOCOL_METHODS = frozenset({"__get__", "__set__", "__delete__"})
+
 
 class Rename:
     """A class for performing rename refactoring
@@ -138,6 +140,14 @@ class Rename:
         if iskeyword(new_name):
             raise exceptions.RefactoringError(
                 f"Invalid refactoring target name. '{new_name}' is a Python keyword."
+            )
+        if (
+            new_name != self.old_name
+            and self.old_name in _DESCRIPTOR_PROTOCOL_METHODS
+            and self.is_method()
+        ):
+            raise exceptions.RefactoringError(
+                f"Renaming descriptor protocol method '{self.old_name}' is not allowed."
             )
 
     def _is_allowed_to_move(self, resources, resource):
