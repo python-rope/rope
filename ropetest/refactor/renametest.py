@@ -1581,6 +1581,203 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
         ):
             self._local_rename("a_var = 20\n", 2, "class")
 
+    def test_renaming_class_field_to_dunder_new_is_rejected(self):
+        # python-rope/rope#830
+        code = dedent("""\
+            class Exemplo:
+                texto = str
+
+                def __init__(self):
+                    print("__init__ rodou")
+
+            obj = Exemplo()
+            print(type(obj))
+        """)
+        testmod = testutils.create_module(self.project, "testmod")
+        offset = code.index("texto")
+        for new_name in ("__new__", "__init__", "__str__", "__get__"):
+            with self.subTest(new_name=new_name):
+                testmod.write(code)
+                with self.assertRaisesRegex(
+                    exceptions.RefactoringError,
+                    "object data-model special name",
+                ):
+                    self._rename(testmod, offset, new_name)
+                self.assertIn("texto = str", testmod.read())
+
+    def test_renaming_class_field_to_any_object_data_model_name_is_rejected(self):
+        code = dedent("""\
+            class Exemplo:
+                texto = str
+
+                def __init__(self):
+                    print("__init__ rodou")
+
+            obj = Exemplo()
+            print(type(obj))
+        """)
+        testmod = testutils.create_module(self.project, "testmod")
+        offset = code.index("texto")
+        for new_name in sorted(rename._OBJECT_DATA_MODEL_NAMES):
+            with self.subTest(new_name=new_name):
+                testmod.write(code)
+                with self.assertRaisesRegex(
+                    exceptions.RefactoringError,
+                    "object data-model special name",
+                ):
+                    self._rename(testmod, offset, new_name)
+                self.assertIn("texto = str", testmod.read())
+
+    def test_renaming_annotated_class_field_to_dunder_new_is_rejected(self):
+        code = dedent("""\
+            class Exemplo:
+                texto: str
+        """)
+        with self.assertRaisesRegex(
+            exceptions.RefactoringError,
+            "object data-model special name",
+        ):
+            self._local_rename(code, code.index("texto"), "__new__")
+
+    def test_renaming_nested_class_field_to_dunder_new_is_rejected(self):
+        code = dedent("""\
+            def outer():
+                class Exemplo:
+                    texto = str
+                return Exemplo
+        """)
+        with self.assertRaisesRegex(
+            exceptions.RefactoringError,
+            "object data-model special name",
+        ):
+            self._local_rename(code, code.index("texto"), "__new__")
+
+    def test_renaming_class_field_through_attribute_access_is_rejected(self):
+        code = dedent("""\
+            class Exemplo:
+                texto = str
+
+                def __init__(self):
+                    print(self.texto)
+        """)
+        with self.assertRaisesRegex(
+            exceptions.RefactoringError,
+            "object data-model special name",
+        ):
+            self._local_rename(code, code.index("self.texto") + len("self."), "__new__")
+
+    def test_renaming_class_field_to_ordinary_name(self):
+        code = dedent("""\
+            class Exemplo:
+                texto = str
+
+                def __init__(self):
+                    print(self.texto)
+        """)
+        refactored = self._local_rename(code, code.index("texto"), "rotulo")
+        self.assertEqual(
+            dedent("""\
+                class Exemplo:
+                    rotulo = str
+
+                    def __init__(self):
+                        print(self.rotulo)
+            """),
+            refactored,
+        )
+
+    def test_renaming_class_field_to_non_datamodel_dunder_is_allowed(self):
+        code = dedent("""\
+            class Exemplo:
+                texto = str
+        """)
+        refactored = self._local_rename(code, code.index("texto"), "__version__")
+        self.assertEqual(
+            dedent("""\
+                class Exemplo:
+                    __version__ = str
+            """),
+            refactored,
+        )
+
+    def test_renaming_class_field_away_from_dunder_new_is_allowed(self):
+        code = dedent("""\
+            class Exemplo:
+                __new__ = str
+        """)
+        refactored = self._local_rename(code, code.index("__new__"), "texto")
+        self.assertEqual(
+            dedent("""\
+                class Exemplo:
+                    texto = str
+            """),
+            refactored,
+        )
+
+    def test_renaming_module_level_name_to_dunder_new_is_allowed(self):
+        code = dedent("""\
+            texto = str
+            value = texto
+        """)
+        refactored = self._local_rename(code, code.index("texto"), "__new__")
+        self.assertEqual(
+            dedent("""\
+                __new__ = str
+                value = __new__
+            """),
+            refactored,
+        )
+
+    def test_renaming_method_to_dunder_new_is_allowed(self):
+        code = dedent("""\
+            class Exemplo:
+                def create(self):
+                    return self
+        """)
+        refactored = self._local_rename(code, code.index("create"), "__new__")
+        self.assertEqual(
+            dedent("""\
+                class Exemplo:
+                    def __new__(self):
+                        return self
+            """),
+            refactored,
+        )
+
+    def test_renaming_dunder_new_method_is_allowed(self):
+        code = dedent("""\
+            class Exemplo:
+                def __new__(cls):
+                    return super().__new__(cls)
+        """)
+        refactored = self._local_rename(
+            code, code.index("def __new__") + len("def "), "create"
+        )
+        self.assertEqual(
+            dedent("""\
+                class Exemplo:
+                    def create(cls):
+                        return super().__new__(cls)
+            """),
+            refactored,
+        )
+
+    def test_renaming_instance_attribute_to_dunder_new_is_allowed(self):
+        code = dedent("""\
+            class Exemplo:
+                def __init__(self):
+                    self.texto = str
+        """)
+        refactored = self._local_rename(code, code.index("texto"), "__new__")
+        self.assertEqual(
+            dedent("""\
+                class Exemplo:
+                    def __init__(self):
+                        self.__new__ = str
+            """),
+            refactored,
+        )
+
 
 class RenameRefactoringWithSuperclassTest(RenameTestMixin, unittest.TestCase):
     ORIGINAL_CODE = dedent("""\
