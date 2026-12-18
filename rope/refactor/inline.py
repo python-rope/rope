@@ -16,6 +16,7 @@
 # 2- If a call to foo(10+10) is inlined the result of inlined function is 110
 #  but it should be 200.
 
+import ast
 import re
 from typing import List
 
@@ -369,6 +370,56 @@ def _join_lines(lines: List[str]) -> str:
     return "\n".join(lines)
 
 
+def _assigned_names_in_body(source: str) -> set[str]:
+    """Return local names assigned or deleted in the top-level scope of `source`."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return set()
+    names: set[str] = set()
+
+    def visit(node):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+            for dec in node.decorator_list:
+                visit(dec)
+            return
+        if isinstance(node, ast.Lambda):
+            return
+        if isinstance(
+            node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+        ):
+            for child in ast.walk(node):
+                if isinstance(child, ast.NamedExpr):
+                    names.add(child.target.id)
+            return
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            names.add(node.id)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            names.add(node.name)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                names.add(alias.asname or alias.name.split(".")[0])
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            names.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            names.add(node.rest)
+        for child in ast.iter_child_nodes(node):
+            visit(child)
+
+    visit(tree)
+    return names
+
+
+def _referenced_names(expr: str) -> set[str]:
+    """Return identifier names referenced in an argument expression."""
+    try:
+        tree = ast.parse(expr)
+    except SyntaxError:
+        return set()
+    return {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+
+
 class _ComplexExpressionVisitor:
     def __init__(self):
         self.is_complex_expression = False
@@ -430,68 +481,94 @@ class _DefinitionGenerator:
             host_vars = []
         return self._calculate_definition(primary, pyname, call, host_vars, returns)
 
-    def _calculate_header(self, primary, pyname, call):
-        # A header is created which initializes parameters
-        # to the values passed to the function.
+    def _get_param_values(self, primary, pyname, call):
         call_info = functionutils.CallInfo.read(
             primary, pyname, self.definition_info, call
         )
-        paramdict = self.definition_params
+        paramdict = self.definition_params.copy()
         mapping = functionutils.ArgumentMapping(self.definition_info, call_info)
         for param_name, value in mapping.param_dict.items():
             paramdict[param_name] = value
-        assignments = []
+        return paramdict
+
+    def _calculate_header(self, primary, pyname, call):
+        # A header is created which initializes parameters
+        # to the values passed to the function.
+        paramdict = self._get_param_values(primary, pyname, call)
+        header = ""
         to_be_inlined = []
         for name, value in paramdict.items():
             if name != value and value is not None:
-                assignments.append(name + " = " + value.replace("\n", " ") + "\n")
+                header += name + " = " + value.replace("\n", " ") + "\n"
                 to_be_inlined.append(name)
-        return assignments, to_be_inlined
+        return header, to_be_inlined
 
     def _calculate_definition(self, primary, pyname, call, host_vars, returns):
-        assignments, to_be_inlined = self._calculate_header(primary, pyname, call)
-        header = "".join(assignments)
-
-        source = header + self.body
-        mod = libutils.get_string_module(self.project, source)
-        name_dict = mod.get_scope().get_names()
-        all_names = [
+        paramdict = self._get_param_values(primary, pyname, call)
+        body = self.body
+        body_mod = libutils.get_string_module(self.project, body, self.resource)
+        name_dict = body_mod.get_scope().get_names()
+        body_locals = [
             x
             for x in name_dict
             if not isinstance(name_dict[x], rope.base.builtins.BuiltinName)
         ]
+        reassigned_names = set(body_locals) | _assigned_names_in_body(body)
 
-        # If there is a name conflict, all variable names
-        # inside the inlined function are renamed
-        if set(all_names).intersection(set(host_vars)):
+        active_params = [
+            name
+            for name, value in paramdict.items()
+            if value is not None and (name != value or name in reassigned_names)
+        ]
+        all_names = list(dict.fromkeys([*active_params, *body_locals]))
+
+        arg_names = set()
+        for name in active_params:
+            arg_names |= _referenced_names(paramdict[name].replace("\n", " "))
+        conflict_vars = set(host_vars) | arg_names
+
+        # If there is a name conflict, all variable names inside the inlined
+        # body are renamed without altering caller argument expressions.
+        prefix = ""
+        if set(all_names).intersection(conflict_vars):
             prefix = next(_DefinitionGenerator.unique_prefix)
-            guest = libutils.get_string_module(self.project, source, self.resource)
-
-            to_be_inlined = [prefix + item for item in to_be_inlined]
+            dummy_header = "".join(f"{name} = None\n" for name in paramdict)
+            guest_source = dummy_header + body
+            guest = libutils.get_string_module(
+                self.project, guest_source, self.resource
+            )
+            region_start = len(dummy_header)
             for item in all_names:
-                pyname = guest[item]
+                item_pyname = guest[item]
                 # Keyword argument names in calls refer to parameters
                 # of the callee, not to the variables being renamed.
                 occurrence_finder = occurrences.create_finder(
-                    self.project, item, pyname, keywords=False
+                    self.project, item, item_pyname, keywords=False
                 )
-                renamed = rename.rename_in_module(
+                changed = rename.rename_in_module(
                     occurrence_finder,
                     prefix + item,
                     pymodule=guest,
-                    region=(len(header), len(source)),
+                    region=(region_start, len(guest_source)),
                 )
-                if renamed is not None:
-                    source = renamed
+                if changed is not None:
+                    guest_source = changed
                     guest = libutils.get_string_module(
-                        self.project, source, self.resource
+                        self.project, guest_source, self.resource
                     )
+            body = guest_source[region_start:]
 
-            # Only the assignment targets belong to the callee. The argument
-            # expressions on their right-hand sides still use the caller's names.
-            source = (
-                "".join(prefix + line for line in assignments) + source[len(header) :]
-            )
+        header = ""
+        to_be_inlined = []
+        for name in active_params:
+            target_name = prefix + name
+            value = paramdict[name].replace("\n", " ")
+            if target_name != value:
+                header += target_name + " = " + value + "\n"
+                if name not in reassigned_names:
+                    to_be_inlined.append(target_name)
+
+        source = header + body
 
         # parameters not reassigned inside the functions are now inlined.
         for name in to_be_inlined:
