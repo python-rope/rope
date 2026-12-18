@@ -313,6 +313,36 @@ class InlineTest(unittest.TestCase):
             self.mod.read(),
         )
 
+    def test_inline_method_preserves_caller_self_in_argument(self):
+        code = dedent("""\
+            class Parser:
+                def parse(self, text):
+                    return text.upper()
+
+            class Request:
+                def __init__(self):
+                    self.parser = Parser()
+                    self.text = "caller text"
+
+                def run(self):
+                    return self.parser.parse(self.text)
+        """)
+        refactored = self._inline(code, code.index("def parse") + 4)
+
+        self.assertIn("return self.text.upper()", refactored)
+
+    def test_inline_preserves_swapped_caller_arguments(self):
+        code = dedent("""\
+            def subtract(left, right):
+                return left - right
+
+            def caller(left, right):
+                return subtract(right, left)
+        """)
+        refactored = self._inline(code, code.index("def subtract") + 4)
+
+        self.assertIn("return right - left", refactored)
+
     def test_parameters_with_the_same_name_as_passed(self):
         self.mod.write(dedent("""\
             def a_func(var):
