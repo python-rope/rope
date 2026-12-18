@@ -1,5 +1,6 @@
 import unittest
 from textwrap import dedent
+from unittest.mock import patch
 
 import rope.base.exceptions
 from rope.refactor import inline
@@ -1613,4 +1614,116 @@ class InlineTest(unittest.TestCase):
             f'{''}'
         ''')
         refactored = self._inline(code, code.index("s") + 1)
+        self.assertEqual(expected, refactored)
+
+    def test_inlining_with_reassigned_parameter_and_name_conflict(self):
+        code = dedent("""\
+            def _calculate_tk(source):
+                def RL(a, b):
+                    for c in range(0, len(b) - 2, 3):
+                        xa = a & ((1 << 32) - 1)
+                        d = ord(b[c + 2]) - 87 if b[c + 2] >= 'a' else int(b[c + 2])
+                        d = xa >> d if b[c + 1] == '+' else xa << d
+                        a = a + d & 4294967295 if b[c] == '+' else a ^ d
+                    return (a & ((1 << (32 - 1)) - 1)) - (a & (1 << (32 - 1)))
+
+                b = 406398
+                d = source.encode('utf-8')
+                a = b
+
+                for di in d:
+                    a = RL(a + di, "+-a^+6")
+
+                a = RL(a, "+-3^+b+-f")
+
+                return '{0:d}.{1:d}'.format(a, a ^ b)
+        """)
+        expected = dedent("""\
+            def _calculate_tk(source):
+                b = 406398
+                d = source.encode('utf-8')
+                a = b
+
+                for di in d:
+                    __0__a = a + di
+                    for __0__c in range(0, len("+-a^+6") - 2, 3):
+                        __0__xa = __0__a & ((1 << 32) - 1)
+                        __0__d = ord("+-a^+6"[__0__c + 2]) - 87 if "+-a^+6"[__0__c + 2] >= 'a' else int("+-a^+6"[__0__c + 2])
+                        __0__d = __0__xa >> __0__d if "+-a^+6"[__0__c + 1] == '+' else __0__xa << __0__d
+                        __0__a = __0__a + __0__d & 4294967295 if "+-a^+6"[__0__c] == '+' else __0__a ^ __0__d
+                    a = (__0__a & ((1 << (32 - 1)) - 1)) - (__0__a & (1 << (32 - 1)))
+
+                __1__a = a
+                for __1__c in range(0, len("+-3^+b+-f") - 2, 3):
+                    __1__xa = __1__a & ((1 << 32) - 1)
+                    __1__d = ord("+-3^+b+-f"[__1__c + 2]) - 87 if "+-3^+b+-f"[__1__c + 2] >= 'a' else int("+-3^+b+-f"[__1__c + 2])
+                    __1__d = __1__xa >> __1__d if "+-3^+b+-f"[__1__c + 1] == '+' else __1__xa << __1__d
+                    __1__a = __1__a + __1__d & 4294967295 if "+-3^+b+-f"[__1__c] == '+' else __1__a ^ __1__d
+                a = (__1__a & ((1 << (32 - 1)) - 1)) - (__1__a & (1 << (32 - 1)))
+
+                return '{0:d}.{1:d}'.format(a, a ^ b)
+        """)
+        with patch.object(
+            inline._DefinitionGenerator, "unique_prefix", inline.unique_prefix()
+        ):
+            refactored = self._inline(code, code.index("def RL") + 4)
+        self.assertEqual(expected, refactored)
+        orig_ns, new_ns = {}, {}
+        exec(code, orig_ns)
+        exec(refactored, new_ns)
+        self.assertEqual(
+            orig_ns["_calculate_tk"]("hello"), new_ns["_calculate_tk"]("hello")
+        )
+
+    def test_inlining_with_reassigned_parameter(self):
+        code = dedent("""\
+            def inc(a):
+                a += 1
+                return a
+            x = inc(5)
+        """)
+        expected = dedent("""\
+            a = 5
+            a += 1
+            x = a
+        """)
+        refactored = self._inline(code, code.index("inc") + 1)
+        self.assertEqual(expected, refactored)
+
+    def test_inlining_preserves_argument_names_on_body_conflict(self):
+        code = dedent("""\
+            def add(x):
+                d = 10
+                return x + d
+            d = 5
+            res = add(d + 1)
+        """)
+        expected = dedent("""\
+            d = 5
+            __0__d = 10
+            res = d + 1 + __0__d
+        """)
+        with patch.object(
+            inline._DefinitionGenerator, "unique_prefix", inline.unique_prefix()
+        ):
+            refactored = self._inline(code, code.index("add") + 1)
+        self.assertEqual(expected, refactored)
+
+    def test_inlining_with_swapped_argument_names(self):
+        code = dedent("""\
+            def swap(x, y):
+                return y, x
+            x = 1
+            y = 2
+            a, b = swap(y, x)
+        """)
+        expected = dedent("""\
+            x = 1
+            y = 2
+            a, b = x, y
+        """)
+        with patch.object(
+            inline._DefinitionGenerator, "unique_prefix", inline.unique_prefix()
+        ):
+            refactored = self._inline(code, code.index("swap") + 1)
         self.assertEqual(expected, refactored)
