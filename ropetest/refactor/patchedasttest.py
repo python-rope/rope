@@ -965,6 +965,14 @@ class PatchedASTTest(unittest.TestCase):
             ["if", " ", NameConstant, "", ":", "\n    ", "Pass", "\n", "else", "", ":", "\n    ", "If"],
         )
 
+    @testutils.only_for("3.15")
+    def test_lazy_import_node_includes_its_modifier(self):
+        for source in ("lazy import pkg as alias", "lazy from .pkg import name"):
+            with self.subTest(source=source):
+                node = patchedast.get_patched_ast(source, True).body[0]
+                self.assertEqual((0, len(source)), patchedast.node_region(node))
+                self.assertEqual(source, patchedast.write_ast(node))
+
     def test_import_node(self):
         source = "import a, b as c\n"
         ast_frag = patchedast.get_patched_ast(source, True)
