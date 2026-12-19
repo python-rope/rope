@@ -7,10 +7,12 @@ based on inputs.
 
 from __future__ import annotations
 
+import re
 import typing
 from typing import List, Optional, Union
 
 from rope.base import (
+    ast,
     codeanalyze,
     evaluate,
     exceptions,
@@ -392,6 +394,9 @@ class MoveGlobal:
         renamer = ModuleSkipRenamer(occurrence_finder, self.source, handle, start, end)
         source = renamer.get_changed_module()
         pymodule = libutils.get_string_module(self.project, source, self.source)
+        source = _remove_moved_export(pymodule, self.old_name)
+        if source is not None:
+            pymodule = libutils.get_string_module(self.project, source, self.source)
         source = self.import_tools.organize_imports(pymodule, sort=False)
         if handle.occurred:
             pymodule = libutils.get_string_module(self.project, source, self.source)
@@ -777,6 +782,68 @@ def _add_imports_to_module(import_tools, pymodule, new_imports):
     return module_with_imports.get_changed_source()
 
 
+def _remove_moved_export(pymodule, name):
+    """Remove a moved name from literal module-level __all__ declarations."""
+    source = pymodule.source_code
+    if "__all__" not in source:
+        return None
+    changes = codeanalyze.ChangeCollector(source)
+    lines = codeanalyze.ASTLinesAdapter(source)
+    for statement in pymodule.get_ast().body:
+        if isinstance(statement, ast.Assign) and len(statement.targets) == 1:
+            target = statement.targets[0]
+        elif isinstance(statement, (ast.AnnAssign, ast.AugAssign)):
+            target = statement.target
+        else:
+            continue
+        if not isinstance(target, ast.Name) or target.id != "__all__":
+            continue
+        if not isinstance(statement.value, (ast.List, ast.Tuple)):
+            continue
+        value = statement.value
+        removed = [
+            item
+            for item in value.elts
+            if isinstance(item, ast.Constant) and item.value == name
+        ]
+        if not removed:
+            continue
+        left, right = lines[value]
+        if isinstance(value, ast.Tuple) and len(removed) == len(value.elts):
+            # A bare tuple like __all__ = "a", needs explicit empty parentheses.
+            changes.add_change(left, right, "()")
+            continue
+        # Removing the first items can leave the last item without a comma.
+        if isinstance(value, ast.Tuple) and len(removed) == len(value.elts) - 1:
+            last = value.elts[-1]
+            if last not in removed:
+                end = lines[last][1]
+                if "," not in source[end:right]:
+                    changes.add_change(end, end, ",")
+        for item in removed:
+            start, end = lines[item]
+            # Include parentheses around the string, but not the tuple itself.
+            while start > left and end < right:
+                before = left + len(source[left:start].rstrip())
+                after = right - len(source[end:right].lstrip())
+                if (
+                    before <= left
+                    or after >= right
+                    or source[before - 1] != "("
+                    or source[after] != ")"
+                ):
+                    break
+                start, end = before - 1, after + 1
+            # Keep the preceding comma so a one-element tuple stays a tuple.
+            comma = re.match(r"[ \t]*,[ \t]*", source[end:right])
+            if comma:
+                end += comma.end()
+            elif item is not value.elts[0]:
+                start = len(source[:start].rstrip(" \t"))
+            changes.add_change(start, end, "")
+    return changes.get_changed()
+
+
 def moving_code_with_imports(project, resource, source):
     import_tools = importutils.ImportTools(project)
     pymodule = libutils.get_string_module(project, source, resource)
@@ -804,7 +871,10 @@ def moving_code_with_imports(project, resource, source):
 
     source = import_tools.relatives_to_absolutes(pymodule)
     pymodule = libutils.get_string_module(project, source, resource)
-    source = import_tools.organize_imports(pymodule, selfs=False)
+    # This fragment needs its own dependencies, not the original module's exports.
+    source = import_tools.organize_imports(
+        pymodule, selfs=False, preserve_exports=False
+    )
     pymodule = libutils.get_string_module(project, source, resource)
 
     # extracting imports after changes
