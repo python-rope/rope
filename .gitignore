@@ -150,3 +150,12 @@ bench/corpus/
 autoresearch.jsonl
 autoresearch.md
 run.log
+
+# Agent session plugins' local state (same set flext-infra projects)
+.crewmarshal/
+.forge/
+.githubclip/
+.harnesskit/
+.hordev/
+.solofounder/
+.trigger-tree/
