@@ -200,9 +200,25 @@ class _ASTMatcher:
                     self.matches.append(StatementMatch(current_stmts, mapping))
 
     def _match_nodes(self, expected, node, mapping):
+        wildcards = []
+        return self._match_structure(
+            expected, node, wildcards
+        ) and self._match_wildcards(wildcards, mapping)
+
+    def _match_wildcards(self, wildcards, mapping):
+        # A wildcard check may infer types.  It runs only once the whole
+        # shape has matched, in source order, so a later structural mismatch
+        # never pays for an earlier wildcard.
+        return all(
+            self._match_wildcard(expected, node, mapping)
+            for expected, node in wildcards
+        )
+
+    def _match_structure(self, expected, node, wildcards):
         if isinstance(expected, ast.Name):
             if self.ropevar.is_var(expected.id):
-                return self._match_wildcard(expected, node, mapping)
+                wildcards.append((expected, node))
+                return True
         if not isinstance(expected, ast.AST):
             return expected == node
         if expected.__class__ != node.__class__:
@@ -214,13 +230,13 @@ class _ASTMatcher:
             return False
         for child1, child2 in zip(children1, children2):
             if isinstance(child1, ast.AST):
-                if not self._match_nodes(child1, child2, mapping):
+                if not self._match_structure(child1, child2, wildcards):
                     return False
             elif isinstance(child1, (list, tuple)):
                 if not isinstance(child2, (list, tuple)) or len(child1) != len(child2):
                     return False
                 for c1, c2 in zip(child1, child2):
-                    if not self._match_nodes(c1, c2, mapping):
+                    if not self._match_structure(c1, c2, wildcards):
                         return False
             else:
                 if type(child1) is not type(child2) or child1 != child2:
@@ -238,10 +254,11 @@ class _ASTMatcher:
     def _match_stmts(self, current_stmts, mapping):
         if len(current_stmts) != len(self.pattern):
             return False
+        wildcards = []
         for stmt, expected in zip(current_stmts, self.pattern):
-            if not self._match_nodes(expected, stmt, mapping):
+            if not self._match_structure(expected, stmt, wildcards):
                 return False
-        return True
+        return self._match_wildcards(wildcards, mapping)
 
     def _match_wildcard(self, node1, node2, mapping):
         name = self.ropevar.get_base(node1.id)

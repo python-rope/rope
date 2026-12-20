@@ -438,6 +438,36 @@ class SimilarFinderTest(unittest.TestCase):
                     )
 
 
+class RawSimilarFinderTest(unittest.TestCase):
+    def test_wildcards_are_checked_only_once_the_shape_matches(self):
+        source = "if cond():\n    work()\nif other:\n    pass\n"
+        checked = []
+
+        def does_match(node, name):
+            checked.append(source[slice(*node.region)])
+            return True
+
+        finder = similarfinder.RawSimilarFinder(source, does_match=does_match)
+        matches = list(finder.get_matches("if ${guard}:\n    pass"))
+
+        self.assertEqual(["other"], checked)
+        self.assertEqual(1, len(matches))
+
+    def test_statement_wildcards_wait_for_every_statement_shape(self):
+        source = "first = load()\nother()\nsecond = load()\nreturn_value = 1\n"
+        checked = []
+
+        def does_match(node, name):
+            checked.append(source[slice(*node.region)])
+            return True
+
+        finder = similarfinder.RawSimilarFinder(source, does_match=does_match)
+        matches = list(finder.get_matches("${target} = load()\n${name} = 1"))
+
+        self.assertEqual(["second", "return_value"], checked)
+        self.assertEqual(1, len(matches))
+
+
 class CheckingFinderTest(unittest.TestCase):
     def setUp(self):
         super().setUp()
