@@ -109,9 +109,6 @@ class InlineMethod(_Inliner):
             ):
                 raise exceptions.RefactoringError("Cannot inline an abstract method.")
         self.resource = self.pyfunction.get_module().get_resource()
-        self.occurrence_finder = occurrences.create_finder(
-            self.project, self.name, self.pyname
-        )
         self.normal_generator = _DefinitionGenerator(self.project, self.pyfunction)
         self._init_imports()
 
@@ -151,6 +148,12 @@ class InlineMethod(_Inliner):
         inlined, only.
         """
         changes = ChangeSet("Inline method <%s>" % self.name)
+        finder = occurrences.create_finder(
+            self.project,
+            self.name,
+            self.pyname,
+            skipped_resources=changes.skipped_resources,
+        )
         if resources is None:
             resources = self.project.get_python_files()
         if only_current:
@@ -163,7 +166,7 @@ class InlineMethod(_Inliner):
             if file == self.resource:
                 changes.add_change(
                     self._defining_file_changes(
-                        changes, remove=remove, only_current=only_current
+                        finder, remove=remove, only_current=only_current
                     )
                 )
             else:
@@ -174,7 +177,7 @@ class InlineMethod(_Inliner):
                     self.project, file, self.others_generator, aim
                 )
                 result = move.ModuleSkipRenamer(
-                    self.occurrence_finder, file, handle
+                    finder, file, handle
                 ).get_changed_module()
                 if result is not None:
                     result = _add_imports(self.project, result, file, self.imports)
@@ -197,7 +200,7 @@ class InlineMethod(_Inliner):
         end = min(lines.get_line_end(end_line) + 1, len(self.pymodule.source_code))
         return (start, end)
 
-    def _defining_file_changes(self, changes, remove, only_current):
+    def _defining_file_changes(self, finder, remove, only_current):
         start_offset, end_offset = self._get_removed_range()
         aim = None
         if only_current:
@@ -213,7 +216,7 @@ class InlineMethod(_Inliner):
         if remove:
             replacement = self._get_method_replacement()
         result = move.ModuleSkipRenamer(
-            self.occurrence_finder,
+            finder,
             self.resource,
             handle,
             start_offset,
@@ -286,7 +289,9 @@ class InlineVariable(_Inliner):
                 source = self._change_main_module(remove, only_current, docs)
                 changes.add_change(ChangeContents(self.resource, source))
             else:
-                result = self._change_module(resource, remove, only_current)
+                result = self._change_module(
+                    resource, remove, only_current, changes.skipped_resources
+                )
                 if result is not None:
                     result = _add_imports(self.project, result, resource, self.imports)
                     changes.add_change(ChangeContents(resource, result))
@@ -313,7 +318,7 @@ class InlineVariable(_Inliner):
             self.project, self.resource, vardef
         )
 
-    def _change_module(self, resource, remove, only_current):
+    def _change_module(self, resource, remove, only_current, skipped_resources):
         filters = [occurrences.NoImportsFilter(), occurrences.PyNameFilter(self.pyname)]
         if only_current and resource == self.original:
 
@@ -323,7 +328,12 @@ class InlineVariable(_Inliner):
                     return False
 
             filters.insert(0, check_aim)
-        finder = occurrences.Finder(self.project, self.name, filters=filters)
+        finder = occurrences.Finder(
+            self.project,
+            self.name,
+            filters=filters,
+            skipped_resources=skipped_resources,
+        )
         changed = rename.rename_in_module(
             finder, self.imported, resource=resource, replace_primary=True
         )
