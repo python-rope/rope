@@ -1,8 +1,10 @@
 import unittest
+from pathlib import Path
 from textwrap import dedent
 
 import rope.base.codeanalyze
 import rope.base.exceptions
+from rope.base.libutils import path_to_resource
 from rope.refactor import extract
 from ropetest import testutils
 
@@ -281,6 +283,29 @@ class ExtractMethodTest(unittest.TestCase):
                     print(1)
         """)
         self.assertEqual(expected, refactored)
+
+    def test_extract_method_with_self_outside_project(self):
+        code = dedent("""\
+            class Example:
+                def run(self):
+                    self.value = 1
+        """)
+        path = Path(self.project.address).parent / "outside.py"
+        path.write_text(code)
+        self.addCleanup(path.unlink)
+        resource = path_to_resource(self.project, str(path))
+        start, end = self._convert_line_range_to_offset(code, 3, 3)
+        extractor = extract.ExtractMethod(self.project, resource, start, end)
+        self.project.do(extractor.get_changes("set_value"))
+        expected = dedent("""\
+            class Example:
+                def run(self):
+                    self.set_value()
+
+                def set_value(self):
+                    self.value = 1
+        """)
+        self.assertEqual(expected, resource.read())
 
     def test_extract_method_with_args_and_returns(self):
         code = dedent("""\
