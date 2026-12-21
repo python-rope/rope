@@ -31,6 +31,18 @@ class ChangeStackTest(unittest.TestCase):
         self.assertIs(previous, self.project.history.tobe_undone)
         self.assertEqual([edit], stack.merged().changes)
 
+    def test_empty_change_set_preserves_earlier_history(self):
+        myfile = self.project.root.create_file("myfile.txt")
+        myfile.write("original")
+        previous = self.project.history.tobe_undone
+        stack = rope.contrib.changestack.ChangeStack(self.project)
+        stack.push(rope.base.change.ChangeContents(myfile, "preview"))
+        stack.push(rope.base.change.ChangeSet("no edits"))
+
+        stack.pop_all()
+        self.assertEqual("original", myfile.read())
+        self.assertIs(previous, self.project.history.tobe_undone)
+
     def test_change_stack(self):
         myfile = self.project.root.create_file("myfile.txt")
         myfile.write("1")

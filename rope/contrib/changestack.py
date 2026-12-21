@@ -29,7 +29,9 @@ class ChangeStack:
 
     def push(self, changes):
         self.project.do(changes)
-        self.stack.append(changes)
+        # Empty change sets can succeed without adding an undo entry.
+        if self.project.history.tobe_undone is changes:
+            self.stack.append(changes)
 
     def pop_all(self):
         for i in range(len(self.stack)):
