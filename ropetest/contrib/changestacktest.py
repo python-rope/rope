@@ -43,6 +43,44 @@ class ChangeStackTest(unittest.TestCase):
         self.assertEqual("original", myfile.read())
         self.assertIs(previous, self.project.history.tobe_undone)
 
+    def test_ignored_file_is_restored_and_included_in_merged_changes(self):
+        self.project.set("ignored_resources", ["ignored.txt"])
+        myfile = self.project.root.create_file("ignored.txt")
+        myfile.write("original")
+        stack = rope.contrib.changestack.ChangeStack(self.project)
+        stack.push(rope.base.change.ChangeContents(myfile, "preview"))
+
+        stack.pop_all()
+        self.assertEqual("original", myfile.read())
+        self.project.do(stack.merged())
+        self.assertEqual("preview", myfile.read())
+
+    def test_preview_longer_than_history_preserves_the_previous_edit(self):
+        self.project.set("max_history_items", 1)
+        myfile = self.project.root.create_file("myfile.txt")
+        myfile.write("original")
+        previous = self.project.history.tobe_undone
+        stack = rope.contrib.changestack.ChangeStack(self.project)
+        stack.push(rope.base.change.ChangeContents(myfile, "first"))
+        stack.push(rope.base.change.ChangeContents(myfile, "second"))
+
+        stack.pop_all()
+        self.assertEqual("original", myfile.read())
+        self.assertIs(previous, self.project.history.tobe_undone)
+
+    def test_popping_again_does_not_revert_a_redone_edit(self):
+        myfile = self.project.root.create_file("myfile.txt")
+        myfile.write("original")
+        myfile.write("later")
+        self.project.history.undo()
+        stack = rope.contrib.changestack.ChangeStack(self.project)
+        stack.push(rope.base.change.ChangeContents(myfile, "preview"))
+        stack.pop_all()
+
+        self.project.history.redo()
+        stack.pop_all()
+        self.assertEqual("later", myfile.read())
+
     def test_change_stack(self):
         myfile = self.project.root.create_file("myfile.txt")
         myfile.write("1")
