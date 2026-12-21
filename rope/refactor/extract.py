@@ -602,7 +602,21 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
         body = self.info.source[self.info.scope_region[0] : self.info.scope_region[1]]
         node = _parse_text(body)
         info_collector.visit(node)
+        if not self.info.global_:
+            self._check_for_unbound_augmented_assignments(node, start_line, end_line)
         return info_collector
+
+    @staticmethod
+    def _check_for_unbound_augmented_assignments(node, start_line, end_line):
+        names = _find_unbound_augmented_assignments(node, start_line, end_line)
+        if names:
+            raise RefactoringError(
+                "Cannot extract: {} {} augmented but never assigned in the "
+                "enclosing function".format(
+                    ", ".join(f"'{name}'" for name in names),
+                    "is" if len(names) == 1 else "are",
+                )
+            )
 
     def _get_function_definition(self):
         args = self._find_function_arguments()
@@ -983,6 +997,59 @@ class _FunctionInformationCollector(ast.RopeNodeVisitor):
             yield
         finally:
             self.loop_depth -= 1
+
+
+def _find_unbound_augmented_assignments(node, start, end):
+    """Find names that the region only ever augments, never binds
+
+    Return the names that are the target of an augmented assignment
+    (``name += 1``) inside the lines `start` to `end` of `node`, and that
+    have no other binding anywhere in `node`: no parameter, assignment,
+    import, ``global`` or ``nonlocal`` declaration and so on.  Such a name
+    is always unbound when the augmented assignment runs, so the scope of
+    the variable cannot be determined and the selected code cannot be
+    extracted correctly.  Any other binding, wherever it is, makes this
+    return nothing for that name.
+    """
+    augmented = {}
+    augmented_targets = set()
+    bound = set()
+    for child in ast.walk(node):
+        if isinstance(child, ast.AugAssign) and isinstance(child.target, ast.Name):
+            augmented.setdefault(child.target.id, []).append(child.target.lineno)
+            augmented_targets.add(id(child.target))
+        elif isinstance(child, ast.Name):
+            if id(child) not in augmented_targets and not isinstance(
+                child.ctx, ast.Load
+            ):
+                bound.add(child.id)
+        elif isinstance(child, ast.arg):
+            bound.add(child.arg)
+        elif isinstance(child, (ast.Import, ast.ImportFrom)):
+            for alias in child.names:
+                if alias.name == "*":
+                    return []
+                bound.add(alias.asname or alias.name.split(".")[0])
+        elif isinstance(child, (ast.Global, ast.Nonlocal)):
+            bound.update(child.names)
+        elif isinstance(
+            child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+        ) or isinstance(child, ast.ExceptHandler):
+            if child.name:
+                bound.add(child.name)
+        elif hasattr(ast, "MatchAs") and isinstance(
+            child, (ast.MatchAs, ast.MatchStar)
+        ):
+            if child.name:
+                bound.add(child.name)
+        elif hasattr(ast, "MatchMapping") and isinstance(child, ast.MatchMapping):
+            if child.rest:
+                bound.add(child.rest)
+    return [
+        name
+        for name, linenos in augmented.items()
+        if name not in bound and any(start <= lineno <= end for lineno in linenos)
+    ]
 
 
 def _get_argnames(arguments):
