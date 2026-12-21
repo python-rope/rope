@@ -2201,6 +2201,86 @@ class ExtractMethodTest(unittest.TestCase):
         refactored = self._extract_lines(code, 4, 4)
         self.assertIn("def new_f", refactored)
 
+    def test_extract_augmented_assignment_after_eager_nested_annotations(self):
+        for signature in (
+            "helper(x: (i := 0))",
+            "helper(x: (i := 0), /)",
+            "helper(*, x: (i := 0))",
+            "helper(*x: (i := 0))",
+            "helper(**x: (i := 0))",
+            "helper() -> (i := 0)",
+        ):
+            with self.subTest(signature=signature):
+                code = dedent(f"""\
+                    def f():
+                        def {signature}:
+                            pass
+                        i += 1
+                        return i
+                """)
+                try:
+                    compiled = compile(code, "<annotation>", "exec", dont_inherit=True)
+                except SyntaxError:
+                    self.skipTest("Assignment expressions in annotations unsupported")
+                original = {}
+                exec(compiled, original)
+                self.assertEqual(1, original["f"]())
+                testmod = self.project.get_file("testmod.py")
+                if testmod.exists():
+                    testmod.remove()
+                refactored = self._extract_lines(code, 4, 4)
+                result = {}
+                exec(compile(refactored, "<extracted>", "exec", dont_inherit=True), result)
+                self.assertEqual(1, result["f"]())
+
+    def test_extract_augmented_assignment_keeps_runtime_behaviour(self):
+        for name, code in (
+            (
+                "walrus in a lambda default inside a comprehension",
+                dedent("""\
+                    def f():
+                        [(lambda a=(i := 1): a) for dummy in range(3)]
+                        i += 1
+                        return i
+                """),
+            ),
+            (
+                "annotation walrus rebinding an earlier assignment",
+                dedent("""\
+                    def f():
+                        i = 5
+                        def helper(x: (i := 0)):
+                            pass
+                        i += 1
+                        return i
+                """),
+            ),
+        ):
+            with self.subTest(name=name):
+                original = {}
+                exec(compile(code, "<original>", "exec", dont_inherit=True), original)
+                expected = original["f"]()
+                line = code.splitlines().index("    i += 1") + 1
+                testmod = self.project.get_file("testmod.py")
+                if testmod.exists():
+                    testmod.remove()
+                refactored = self._extract_lines(code, line, line)
+                self.assertIn("def new_f", refactored)
+                result = {}
+                exec(compile(refactored, "<extracted>", "exec", dont_inherit=True), result)
+                self.assertEqual(expected, result["f"]())
+
+    def test_extract_refuses_walrus_only_in_lambda_body_in_comprehension(self):
+        code = dedent("""\
+            def f():
+                functions = [lambda: (i := n) for n in range(3)]
+                i += 1
+        """)
+        with self.assertRaisesRegex(
+            rope.base.exceptions.RefactoringError, "'i' is augmented but never"
+        ):
+            self._extract_lines(code, 3, 3)
+
     def test_extract_augmented_assignment_of_an_attribute(self):
         code = dedent("""\
             def my_func(obj):

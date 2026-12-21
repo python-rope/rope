@@ -875,6 +875,14 @@ class _FunctionInformationCollector(ast.RopeNodeVisitor):
                 self.visit(child)
         else:
             self._written_variable(node.name, node.lineno)
+            for annotation in _iter_function_annotations(node):
+                if annotation.lineno < self.start:
+                    # Eager annotations can establish inputs to the region.
+                    # Do not descend into nested lexical scopes.
+                    bindings = _OwnScopeBindingFinder()
+                    bindings.visit(annotation)
+                    for name in sorted(bindings.bound):
+                        self._written_variable(name, annotation.lineno)
             visitor = _VariableReadsAndWritesFinder()
             for child in node.body:
                 visitor.visit(child)
@@ -1066,6 +1074,10 @@ class _OwnScopeBindingFinder(ast.NodeVisitor):
             for default in node.args.defaults + node.args.kw_defaults:
                 if default is not None:
                     self.visit(default)
+            # An eager annotation can bind a name in the enclosing scope.
+            # This is a possible binding, not a runtime guarantee.
+            for annotation in _iter_function_annotations(node):
+                self.visit(annotation)
 
     def visit_Name(self, node):
         if not isinstance(node.ctx, ast.Load):
@@ -1100,9 +1112,15 @@ class _OwnScopeBindingFinder(ast.NodeVisitor):
     def _visit_comprehension(self, node):
         # Targets are local to the comprehension, but an assignment
         # expression binds its target in the enclosing function.
-        for child in ast.walk(node):
-            if isinstance(child, ast.NamedExpr) and isinstance(child.target, ast.Name):
-                self.bound.add(child.target.id)
+        for generator in node.generators:
+            self.visit(generator.iter)
+            for condition in generator.ifs:
+                self.visit(condition)
+        if isinstance(node, ast.DictComp):
+            self.visit(node.key)
+            self.visit(node.value)
+        else:
+            self.visit(node.elt)
 
     visit_ListComp = _visit_comprehension
     visit_SetComp = _visit_comprehension
@@ -1141,6 +1159,20 @@ class _OwnScopeBindingFinder(ast.NodeVisitor):
         if node.rest:
             self.bound.add(node.rest)
         self.generic_visit(node)
+
+
+def _iter_function_annotations(node):
+    arguments = node.args
+    for arg in (
+        list(getattr(arguments, "posonlyargs", []))
+        + arguments.args
+        + arguments.kwonlyargs
+        + [arguments.vararg, arguments.kwarg]
+    ):
+        if arg is not None and arg.annotation is not None:
+            yield arg.annotation
+    if node.returns is not None:
+        yield node.returns
 
 
 def _get_argnames(arguments):
