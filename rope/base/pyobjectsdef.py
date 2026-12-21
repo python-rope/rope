@@ -199,9 +199,14 @@ class PyModule(pyobjects.PyModule):
                     source_bytes = source_code
             ast_node = ast.parse(source_bytes, filename=filename)
         except SyntaxError as e:
-            raise exceptions.ModuleSyntaxError(filename, e.lineno, e.msg)
+            # tokenize.detect_encoding() raises SyntaxError without a
+            # line number, and ast.parse() reports encoding errors on
+            # line 0; the coding declaration is at the top of the file.
+            raise exceptions.ModuleSyntaxError(filename, e.lineno or 1, e.msg)
         except UnicodeDecodeError as e:
             raise exceptions.ModuleSyntaxError(filename, 1, "%s" % (e.reason))
+        except LookupError as e:
+            raise exceptions.ModuleSyntaxError(filename, 1, str(e)) from e
         return source_code, ast_node
 
     @utils.prevent_recursion(lambda: {})
@@ -567,6 +572,22 @@ class _ScopeVisitor(_ExpressionVisitor):
                 except exceptions.AttributeNotFoundError:
                     pyname = pynamesdef.AssignedName(node.lineno)
             self.names[name] = pyname
+
+    def _Nonlocal(self, node):
+        for name in node.names:
+            pyname = self._lookup_enclosing_function(name)
+            if pyname is not None:
+                self.names[name] = pyname
+
+    def _lookup_enclosing_function(self, name):
+        enclosing = self.owner_object.parent
+        while isinstance(enclosing, (PyFunction, PyClass)):
+            if isinstance(enclosing, PyFunction):
+                names = enclosing.get_scope().get_names()
+                if name in names:
+                    return names[name]
+            enclosing = enclosing.parent
+        return None
 
 
 class _ComprehensionVisitor(_ScopeVisitor):

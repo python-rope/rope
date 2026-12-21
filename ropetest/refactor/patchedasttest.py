@@ -1065,6 +1065,20 @@ class PatchedASTTest(unittest.TestCase):
             ["for", " ", "Name", " ", "in", " ", "Call", " ", "if", " ", NameConstant],
         )
 
+    @testutils.only_for_versions_higher("3.15")
+    def test_unpacked_dict_comprehension_preserves_source(self):
+        source = dedent("""\
+            {
+                **(part | defaults)
+                for part in parts if part
+            }
+        """)
+        tree = patchedast.get_patched_ast(source, True)
+        comp = tree.body[0].value
+        self.assertEqual(patchedast.write_ast(comp), source.rstrip())
+        start, end = patchedast.node_region(comp.key)
+        self.assertEqual(source[start:end], "part | defaults")
+
     def test_ext_slice_node(self):
         source = "x = xs[0,:]\n"
         ast_frag = patchedast.get_patched_ast(source, True)

@@ -428,15 +428,21 @@ class AutoImport:
         if not packages:
             return
         self._add_packages(packages)
-        job_set = task_handle.create_jobset("Generating autoimport cache", 0)
         if single_thread:
-            for package in packages:
-                for module in get_files(package, underlined):
-                    job_set.started_job(module.modname)
-                    for name in get_names(module, package):
-                        self._add_name(name)
-                        job_set.finished_job()
+            files = [
+                (module, package)
+                for package in packages
+                for module in get_files(package, underlined)
+            ]
+            job_set = task_handle.create_jobset(
+                "Generating autoimport cache", len(files)
+            )
+            for module, package in files:
+                job_set.started_job(module.modname)
+                self._add_names(get_names(module, package))
+                job_set.finished_job()
         else:
+            job_set = task_handle.create_jobset("Generating autoimport cache", 0)
             for future_name in as_completed(
                 get_future_names(packages, underlined, job_set)
             ):
