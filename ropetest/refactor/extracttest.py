@@ -2542,7 +2542,6 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
-    @testutils.only_for_versions_higher("3.8")
     def test_extract_refactor_containing_async_for_loop_is_supported_after_py38(self):
         code = dedent("""\
             async def my_func(my_list):
