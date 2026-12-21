@@ -284,9 +284,27 @@ class StatementEvaluator(ast.RopeNodeVisitor):
             pyobject=rope.base.builtins.get_iterator(pyobject)
         )
 
+    def _SetComp(self, node):
+        pyobject = self._what_does_comprehension_hold(node)
+        self.result = rope.base.pynames.UnboundName(
+            pyobject=rope.base.builtins.get_set(pyobject)
+        )
+
+    def _DictComp(self, node):
+        scope = self._make_comprehension_scope(node)
+        key = self._get_object_in_scope(scope, node.key)
+        value = self._get_object_in_scope(scope, node.value)
+        self.result = rope.base.pynames.UnboundName(
+            pyobject=rope.base.builtins.get_dict(key, value)
+        )
+
     def _what_does_comprehension_hold(self, node):
         scope = self._make_comprehension_scope(node)
-        pyname = eval_node(scope, node.elt)
+        return self._get_object_in_scope(scope, node.elt)
+
+    @staticmethod
+    def _get_object_in_scope(scope, node):
+        pyname = eval_node(scope, node)
         return pyname.get_object() if pyname is not None else None
 
     def _make_comprehension_scope(self, node):

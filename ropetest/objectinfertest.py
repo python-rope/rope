@@ -348,6 +348,138 @@ class ObjectInferTest(unittest.TestCase):
         a_var = mod["a_var"].get_object()
         self.assertEqual(c_class, a_var.get_type())
 
+    def test_set_comprehension_is_a_set(self):
+        code = dedent("""\
+            a_var = {i for i in range(1)}
+        """)
+        mod = libutils.get_string_module(self.project, code)
+        a_var = mod["a_var"].get_object()
+        self.assertIsInstance(a_var.get_type(), rope.base.builtins.Set)
+
+    def test_set_comprehension_holding_type(self):
+        code = dedent("""\
+            class C(object):
+                pass
+            s = {C() for i in range(1)}
+            a_var = s.pop()
+        """)
+        mod = libutils.get_string_module(self.project, code)
+        c_class = mod["C"].get_object()
+        a_var = mod["a_var"].get_object()
+        self.assertEqual(c_class, a_var.get_type())
+
+    def test_set_comprehension_and_loop_var(self):
+        code = dedent("""\
+            class C(object):
+                pass
+            s = {c for c in [C()]}
+            a_var = s.pop()
+        """)
+        mod = libutils.get_string_module(self.project, code)
+        c_class = mod["C"].get_object()
+        a_var = mod["a_var"].get_object()
+        self.assertEqual(c_class, a_var.get_type())
+
+    def test_dict_comprehension_is_a_dict(self):
+        code = dedent("""\
+            a_var = {i: i for i in range(1)}
+        """)
+        mod = libutils.get_string_module(self.project, code)
+        a_var = mod["a_var"].get_object()
+        self.assertIsInstance(a_var.get_type(), rope.base.builtins.Dict)
+
+    def test_dict_comprehension_key_and_value_types(self):
+        code = dedent("""\
+            class K(object):
+                pass
+            class V(object):
+                pass
+            d = {K(): V() for i in range(1)}
+            a_key = list(d.keys())[0]
+            a_value = list(d.values())[0]
+        """)
+        mod = libutils.get_string_module(self.project, code)
+        self.assertEqual(mod["K"].get_object(), mod["a_key"].get_object().get_type())
+        self.assertEqual(mod["V"].get_object(), mod["a_value"].get_object().get_type())
+
+    def test_dict_comprehension_and_loop_vars(self):
+        code = dedent("""\
+            class K(object):
+                pass
+            class V(object):
+                pass
+            d = {k: v for k, v in [(K(), V())]}
+            a_key = list(d.keys())[0]
+            a_value = list(d.values())[0]
+        """)
+        mod = libutils.get_string_module(self.project, code)
+        self.assertEqual(mod["K"].get_object(), mod["a_key"].get_object().get_type())
+        self.assertEqual(mod["V"].get_object(), mod["a_value"].get_object().get_type())
+
+    def test_set_and_dict_comprehensions_and_multiple_iters(self):
+        code = dedent("""\
+            class C(object):
+                pass
+            s = {c for i in range(1) for c in [C()]}
+            d = {c: c for i in range(1) for c in [C()]}
+            a_elem = s.pop()
+            a_key = list(d.keys())[0]
+        """)
+        mod = libutils.get_string_module(self.project, code)
+        c_class = mod["C"].get_object()
+        self.assertEqual(c_class, mod["a_elem"].get_object().get_type())
+        self.assertEqual(c_class, mod["a_key"].get_object().get_type())
+
+    def test_nested_comprehensions(self):
+        code = dedent("""\
+            class C(object):
+                pass
+            outer = [{C() for i in range(1)} for j in range(1)]
+            inner = outer[0]
+            a_var = inner.pop()
+            nested = {j: [C() for i in range(1)] for j in range(1)}
+            a_list = list(nested.values())[0]
+        """)
+        mod = libutils.get_string_module(self.project, code)
+        c_class = mod["C"].get_object()
+        self.assertIsInstance(
+            mod["inner"].get_object().get_type(), rope.base.builtins.Set
+        )
+        self.assertEqual(c_class, mod["a_var"].get_object().get_type())
+        self.assertIsInstance(
+            mod["a_list"].get_object().get_type(), rope.base.builtins.List
+        )
+
+    def test_set_and_dict_comprehensions_with_unknown_input(self):
+        code = dedent("""\
+            s = {x for x in undefined_name}
+            d = {x: x for x in undefined_name}
+            e = {x for x in []}
+            f = {x: x for x in []}
+        """)
+        mod = libutils.get_string_module(self.project, code)
+        for name, expected in [
+            ("s", rope.base.builtins.Set),
+            ("d", rope.base.builtins.Dict),
+            ("e", rope.base.builtins.Set),
+            ("f", rope.base.builtins.Dict),
+        ]:
+            self.assertIsInstance(mod[name].get_object().get_type(), expected)
+
+    def test_comprehension_variables_do_not_leak_into_enclosing_scope(self):
+        code = dedent("""\
+            class C(object):
+                pass
+            x = 1
+            s = {x for x in [C()]}
+            d = {x: x for x in [C()]}
+        """)
+        mod = libutils.get_string_module(self.project, code)
+        self.assertEqual(
+            mod["x"].get_object().get_type(),
+            rope.base.builtins.builtins["int"].get_object(),
+        )
+
     def test_list_comprehensions_and_loop_var(self):
         code = dedent("""\
             class C(object):
