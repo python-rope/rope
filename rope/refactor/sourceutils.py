@@ -4,8 +4,18 @@ import io
 import re
 import tokenize
 
-from rope.base import builtins, codeanalyze, exceptions
+from rope.base import builtins, codeanalyze, exceptions, pyobjects
 from rope.refactor import occurrences
+
+
+def is_special_method(pyobject):
+    """Whether this is a class-scope function with a special method name."""
+    return (
+        isinstance(pyobject, pyobjects.PyFunction)
+        and isinstance(pyobject.parent, pyobjects.PyClass)
+        and pyobject.get_name().startswith("__")
+        and pyobject.get_name().endswith("__")
+    )
 
 
 def get_indents(lines, lineno):
