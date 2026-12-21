@@ -355,6 +355,28 @@ class SavingHistoryTest(unittest.TestCase):
         self.assertTrue(myfolder.exists())
         self.assertFalse(newfolder.exists())
 
+    def test_saved_folder_move_preserves_undo_dependencies(self):
+        folder = self.project.root.create_folder("before")
+        original = folder.create_file("child.txt")
+        self.project.set("save_history", True)
+        history = rope.base.history.History(self.project)
+        history.do(rope.base.change.MoveResource(folder, "after"))
+        moved = self.project.get_file("after/child.txt")
+        history.do(rope.base.change.ChangeContents(moved, "edited"))
+        history.write()
+
+        restored = rope.base.history.History(self.project)
+        restored.undo(restored.undo_list[0])
+        self.assertEqual("", original.read())
+        self.assertFalse(moved.exists())
+        restored.redo(restored.redo_list[0])
+        self.assertEqual("edited", moved.read())
+
+    def test_saved_folder_move_legacy_file_record(self):
+        change = self.to_change(("MoveResource", ("old.txt", "new.txt")))
+        self.assertEqual(self.project.get_file("old.txt"), change.resource)
+        self.assertEqual(self.project.get_file("new.txt"), change.new_resource)
+
     def test_create_file_saving(self):
         myfile = self.project.get_file("myfile.txt")
         data = self.to_data(
