@@ -881,6 +881,17 @@ class LocalToFieldTest(unittest.TestCase):
         with self.assertRaises(RefactoringError):
             LocalToField(self.project, self.mod, 1)
 
+    def test_constructor_rejects_a_global_assignment_in_a_method(self):
+        code = dedent("""\
+            class A:
+                def method(self):
+                    global g
+                    g = 1
+        """)
+        self.mod.write(code)
+        with self.assertRaises(RefactoringError):
+            LocalToField(self.project, self.mod, code.index("g ="))
+
     def test_constructor_rejects_an_unresolved_name(self):
         code = dedent("""\
             class A:
@@ -907,6 +918,17 @@ class LocalToFieldTest(unittest.TestCase):
         for offset in (-1, len(code) + 1):
             with self.subTest(offset=offset), self.assertRaises(RefactoringError):
                 LocalToField(self.project, self.mod, offset)
+
+    def test_constructor_rejects_a_static_method_with_a_parameter(self):
+        code = dedent("""\
+            class A:
+                @staticmethod
+                def method(value):
+                    local = value
+        """)
+        self.mod.write(code)
+        with self.assertRaises(RefactoringError):
+            LocalToField(self.project, self.mod, code.index("local"))
 
     def test_constructor_rejects_a_method_without_a_receiver(self):
         code = dedent("""\

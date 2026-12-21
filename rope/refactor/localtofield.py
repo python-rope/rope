@@ -24,6 +24,8 @@ class LocalToField:
             )
 
         name = worder.Worder(source).get_word_at(offset)
+        # The field name and offset assume the source stays unchanged
+        # until get_changes() is called.
         self._new_name = self._get_field_name(function_scope.pyobject, name)
 
     def get_changes(self):
@@ -46,6 +48,8 @@ class LocalToField:
         if not isinstance(pyname, pynames.AssignedName):
             return None
         pymodule, lineno = pyname.get_definition_location()
+        if pymodule is None:
+            return None
         holding_scope = pymodule.get_scope().get_inner_scope_for_line(lineno)
         parent = holding_scope.parent
         if (
@@ -54,6 +58,7 @@ class LocalToField:
             and parent.get_kind() == "Class"
             and pyname in holding_scope.get_names().values()
             and holding_scope.pyobject.get_param_names()
+            and holding_scope.pyobject.get_kind() != "staticmethod"
         ):
             return holding_scope
         return None
