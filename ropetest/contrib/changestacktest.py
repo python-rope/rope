@@ -3,6 +3,7 @@ import unittest
 import rope.base.change
 import rope.base.history
 import rope.contrib.changestack
+from rope.base import exceptions
 from ropetest import testutils
 
 
@@ -14,6 +15,21 @@ class ChangeStackTest(unittest.TestCase):
     def tearDown(self):
         testutils.remove_project(self.project)
         super().tearDown()
+
+    def test_failed_push_preserves_earlier_history(self):
+        myfile = self.project.root.create_file("myfile.txt")
+        myfile.write("original")
+        previous = self.project.history.tobe_undone
+        stack = rope.contrib.changestack.ChangeStack(self.project)
+        edit = rope.base.change.ChangeContents(myfile, "preview")
+        stack.push(edit)
+        with self.assertRaises(exceptions.RopeError):
+            stack.push(rope.base.change.CreateResource(myfile))
+
+        stack.pop_all()
+        self.assertEqual("original", myfile.read())
+        self.assertIs(previous, self.project.history.tobe_undone)
+        self.assertEqual([edit], stack.merged().changes)
 
     def test_change_stack(self):
         myfile = self.project.root.create_file("myfile.txt")
