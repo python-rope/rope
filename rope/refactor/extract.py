@@ -588,10 +588,8 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
     def get_checks(self):
         if self.info.method and not self.info.make_global:
             if _get_function_kind(self.info.scope) == "method":
-                class_name = similarfinder._pydefined_to_str(
-                    self.info.scope.parent.pyobject
-                )
-                return {self._get_self_name(): "type=" + class_name}
+                enclosing_class = self.info.scope.parent.pyobject
+                return {self._get_self_name(): {"type": enclosing_class}}
         return {}
 
     def _create_info_collector(self):
