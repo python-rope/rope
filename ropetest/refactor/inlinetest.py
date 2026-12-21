@@ -857,6 +857,31 @@ class InlineTest(unittest.TestCase):
         self._inline2(self.mod, self.mod.read().index("a_func") + 1)
         self.assertEqual("range(20 + abs(10))\n", self.mod.read())
 
+    def test_inline_call_with_positional_unpacking(self):
+        for args in ["*args", "1, *args", "*args, 2", "*args, second=2"]:
+            with self.subTest(args=args):
+                code = dedent(f"""\
+                    def target(first, second):
+                        return first + second
+
+                    def caller(args):
+                        return target({args})
+                """)
+                with self.assertRaisesRegex(
+                    rope.base.exceptions.RefactoringError, "argument unpacking"
+                ):
+                    self._inline(code, code.index("target"))
+                self.assertEqual(self.mod.read(), code)
+
+    def test_inline_argument_with_nested_unpacking(self):
+        code = dedent("""\
+            def target(value):
+                return value
+            result = target([*options])
+        """)
+        refactored = self._inline(code, code.index("target"))
+        self.assertEqual("result = [*options]\n", refactored)
+
     def test_function_references_other_than_call(self):
         self.mod.write(dedent("""\
             def a_func(param):
