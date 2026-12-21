@@ -28,8 +28,8 @@ class ChangeStack:
         self.stack = []
 
     def push(self, changes):
-        self.stack.append(changes)
         self.project.do(changes)
+        self.stack.append(changes)
 
     def pop_all(self):
         for i in range(len(self.stack)):
