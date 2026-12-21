@@ -1856,7 +1856,6 @@ class ImportUtilsTest(unittest.TestCase):
         pymod = self.project.get_pymodule(self.mod)
         self.assertEqual(expected, self.import_tools.organize_imports(pymod))
 
-    @testutils.only_for_versions_higher("3")
     def test_organizing_imports_all_star_tolerates_non_list_of_str_1(self):
         code = expected = dedent("""\
             from package import name_one, name_two
