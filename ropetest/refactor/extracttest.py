@@ -2129,6 +2129,78 @@ class ExtractMethodTest(unittest.TestCase):
         refactored = self._extract_lines(code, 2, 3)
         self.assertIn("def new_f():", refactored)
 
+    def test_extract_refuses_when_the_name_is_bound_only_in_a_nested_function(self):
+        code = dedent("""\
+            def my_func():
+                def helper():
+                    i = 0
+                    return i
+                for dummy in range(10):
+                    i += 1
+        """)
+        with self.assertRaisesRegex(
+            rope.base.exceptions.RefactoringError, "'i' is augmented but never"
+        ):
+            self._extract_lines(code, 5, 6)
+
+    def test_extract_refuses_when_the_name_is_only_a_nested_parameter_or_class(self):
+        code = dedent("""\
+            def my_func():
+                def helper(i):
+                    return i
+                class Box:
+                    j = 0
+                i += 1
+                j += 1
+        """)
+        with self.assertRaisesRegex(
+            rope.base.exceptions.RefactoringError, "'i', 'j' are augmented"
+        ):
+            self._extract_lines(code, 6, 7)
+
+    def test_extract_refuses_when_the_name_is_only_a_comprehension_target(self):
+        code = dedent("""\
+            def my_func():
+                squares = [i * i for i in range(3)]
+                i += 1
+        """)
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self._extract_lines(code, 3, 3)
+
+    def test_extract_augmented_assignment_in_a_nested_function_is_not_refused(self):
+        code = dedent("""\
+            def my_func():
+                counter = 0
+                def bump():
+                    nonlocal counter
+                    counter += 1
+                bump()
+                return counter
+        """)
+        refactored = self._extract_lines(code, 2, 6)
+        self.assertIn("def new_f", refactored)
+
+    def test_extract_augmented_assignment_of_name_bound_by_walrus_in_a_comprehension(
+        self,
+    ):
+        code = dedent("""\
+            def my_func():
+                [(i := n) for n in range(3)]
+                i += 1
+        """)
+        refactored = self._extract_lines(code, 3, 3)
+        self.assertIn("def new_f", refactored)
+
+    def test_extract_augmented_assignment_of_a_deleted_then_rebound_name(self):
+        code = dedent("""\
+            def my_func(i):
+                del i
+                i = 0
+                i += 1
+        """)
+        refactored = self._extract_lines(code, 4, 4)
+        self.assertIn("def new_f", refactored)
+
     def test_extract_augmented_assignment_of_an_attribute(self):
         code = dedent("""\
             def my_func(obj):

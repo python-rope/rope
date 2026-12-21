@@ -1003,53 +1003,144 @@ def _find_unbound_augmented_assignments(node, start, end):
     """Find names that the region only ever augments, never binds
 
     Return the names that are the target of an augmented assignment
-    (``name += 1``) inside the lines `start` to `end` of `node`, and that
-    have no other binding anywhere in `node`: no parameter, assignment,
-    import, ``global`` or ``nonlocal`` declaration and so on.  Such a name
-    is always unbound when the augmented assignment runs, so the scope of
-    the variable cannot be determined and the selected code cannot be
-    extracted correctly.  Any other binding, wherever it is, makes this
-    return nothing for that name.
+    (``name += 1``) inside the lines `start` to `end` of the function in
+    `node`, and that have no other binding in that function: no parameter,
+    assignment, import, ``global`` or ``nonlocal`` declaration and so on.
+    Such a name is always unbound when the augmented assignment runs, so
+    the scope of the variable cannot be determined and the selected code
+    cannot be extracted correctly.  Only the scope of the function itself
+    is considered: a binding made inside a nested function, class or
+    lambda does not bind the name in the function.
     """
-    augmented = {}
-    augmented_targets = set()
-    bound = set()
-    for child in ast.walk(node):
-        if isinstance(child, ast.AugAssign) and isinstance(child.target, ast.Name):
-            augmented.setdefault(child.target.id, []).append(child.target.lineno)
-            augmented_targets.add(id(child.target))
-        elif isinstance(child, ast.Name):
-            if id(child) not in augmented_targets and not isinstance(
-                child.ctx, ast.Load
-            ):
-                bound.add(child.id)
-        elif isinstance(child, ast.arg):
-            bound.add(child.arg)
-        elif isinstance(child, (ast.Import, ast.ImportFrom)):
-            for alias in child.names:
-                if alias.name == "*":
-                    return []
-                bound.add(alias.asname or alias.name.split(".")[0])
-        elif isinstance(child, (ast.Global, ast.Nonlocal)):
-            bound.update(child.names)
-        elif isinstance(
-            child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-        ) or isinstance(child, ast.ExceptHandler):
-            if child.name:
-                bound.add(child.name)
-        elif hasattr(ast, "MatchAs") and isinstance(
-            child, (ast.MatchAs, ast.MatchStar)
+    function = node
+    if len(node.body) == 1 and isinstance(
+        node.body[0], (ast.FunctionDef, ast.AsyncFunctionDef)
+    ):
+        function = node.body[0]
+    finder = _OwnScopeBindingFinder()
+    finder.visit_scope(function)
+    if finder.star_import:
+        return []
+    names = []
+    for name, lineno in finder.augmented:
+        if name in finder.bound or name in names:
+            continue
+        if start <= lineno <= end:
+            names.append(name)
+    return names
+
+
+class _OwnScopeBindingFinder(ast.NodeVisitor):
+    """Collect the names bound and augmented in a scope, not its children"""
+
+    def __init__(self):
+        self.bound = set()
+        self.augmented = []
+        self.star_import = False
+
+    def visit_scope(self, node):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            self._bind_arguments(node.args)
+            statements = node.body
+        else:
+            statements = getattr(node, "body", [])
+        for statement in statements:
+            self.visit(statement)
+
+    def _bind_arguments(self, arguments):
+        for arg in (
+            list(getattr(arguments, "posonlyargs", []))
+            + arguments.args
+            + arguments.kwonlyargs
         ):
-            if child.name:
-                bound.add(child.name)
-        elif hasattr(ast, "MatchMapping") and isinstance(child, ast.MatchMapping):
-            if child.rest:
-                bound.add(child.rest)
-    return [
-        name
-        for name, linenos in augmented.items()
-        if name not in bound and any(start <= lineno <= end for lineno in linenos)
-    ]
+            self.bound.add(arg.arg)
+        for arg in (arguments.vararg, arguments.kwarg):
+            if arg:
+                self.bound.add(arg.arg)
+
+    def _visit_outer_parts(self, node, *, with_arguments):
+        # Decorators, defaults and bases are evaluated in the enclosing scope
+        for decorator in node.decorator_list:
+            self.visit(decorator)
+        if with_arguments:
+            for default in node.args.defaults + node.args.kw_defaults:
+                if default is not None:
+                    self.visit(default)
+
+    def visit_Name(self, node):
+        if not isinstance(node.ctx, ast.Load):
+            self.bound.add(node.id)
+
+    def visit_AugAssign(self, node):
+        if isinstance(node.target, ast.Name):
+            self.augmented.append((node.target.id, node.target.lineno))
+        else:
+            self.visit(node.target)
+        self.visit(node.value)
+
+    def visit_FunctionDef(self, node):
+        self.bound.add(node.name)
+        self._visit_outer_parts(node, with_arguments=True)
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+
+    def visit_ClassDef(self, node):
+        self.bound.add(node.name)
+        self._visit_outer_parts(node, with_arguments=False)
+        for base in node.bases:
+            self.visit(base)
+        for keyword in node.keywords:
+            self.visit(keyword.value)
+
+    def visit_Lambda(self, node):
+        for default in node.args.defaults + node.args.kw_defaults:
+            if default is not None:
+                self.visit(default)
+
+    def _visit_comprehension(self, node):
+        # Targets are local to the comprehension, but an assignment
+        # expression binds its target in the enclosing function.
+        for child in ast.walk(node):
+            if isinstance(child, ast.NamedExpr) and isinstance(child.target, ast.Name):
+                self.bound.add(child.target.id)
+
+    visit_ListComp = _visit_comprehension
+    visit_SetComp = _visit_comprehension
+    visit_DictComp = _visit_comprehension
+    visit_GeneratorExp = _visit_comprehension
+
+    def visit_Import(self, node):
+        for alias in node.names:
+            self.bound.add(alias.asname or alias.name.split(".")[0])
+
+    def visit_ImportFrom(self, node):
+        for alias in node.names:
+            if alias.name == "*":
+                self.star_import = True
+            else:
+                self.bound.add(alias.asname or alias.name)
+
+    def visit_Global(self, node):
+        self.bound.update(node.names)
+
+    visit_Nonlocal = visit_Global
+
+    def visit_ExceptHandler(self, node):
+        if node.name:
+            self.bound.add(node.name)
+        self.generic_visit(node)
+
+    def visit_MatchAs(self, node):
+        if node.name:
+            self.bound.add(node.name)
+        self.generic_visit(node)
+
+    visit_MatchStar = visit_MatchAs
+
+    def visit_MatchMapping(self, node):
+        if node.rest:
+            self.bound.add(node.rest)
+        self.generic_visit(node)
 
 
 def _get_argnames(arguments):
