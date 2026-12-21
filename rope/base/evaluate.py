@@ -311,12 +311,24 @@ class StatementEvaluator(ast.RopeNodeVisitor):
         scope = self.scope
         module = scope.pyobject.get_module()
         names = {}
-        for comp in node.generators:
+        comprehension_scope = rope.base.pyscopes.TemporaryScope(
+            scope.pycore, scope, names
+        )
+        for index, comp in enumerate(node.generators):
+            # As in Python, the first iterable is evaluated in the enclosing
+            # scope (which may belong to an outer comprehension) and the
+            # others see the targets of the comprehension itself.
+            iterable_scope = scope if index == 0 else comprehension_scope
             new_names = _get_evaluated_names(
-                comp.target, comp.iter, module, ".__iter__().next()", node.lineno
+                comp.target,
+                comp.iter,
+                module,
+                ".__iter__().next()",
+                node.lineno,
+                iterable_scope,
             )
             names.update(new_names)
-        return rope.base.pyscopes.TemporaryScope(scope.pycore, scope, names)
+        return comprehension_scope
 
     def _Tuple(self, node):
         objects = []
@@ -377,10 +389,12 @@ class StatementEvaluator(ast.RopeNodeVisitor):
         )
 
 
-def _get_evaluated_names(targets, assigned, module, evaluation, lineno):
+def _get_evaluated_names(targets, assigned, module, evaluation, lineno, scope=None):
     result = {}
     for name, levels in nameanalyze.get_name_levels(targets):
-        assignment = rope.base.pynames.AssignmentValue(assigned, levels, evaluation)
+        assignment = rope.base.pynames.AssignmentValue(
+            assigned, levels, evaluation, scope=scope
+        )
         # XXX: this module should not access `rope.base.pynamesdef`!
         pyname = rope.base.pynamesdef.AssignedName(lineno, module)
         pyname.assignments.append(assignment)

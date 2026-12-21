@@ -480,6 +480,96 @@ class ObjectInferTest(unittest.TestCase):
             rope.base.builtins.builtins["int"].get_object(),
         )
 
+    def _nested_comprehension_types(self, comprehension, access):
+        code = dedent("""\
+            class C(object):
+                pass
+            class Other(object):
+                pass
+            batches = [[C()]]
+            groups = %s
+            inner = groups[0]
+            a_var = %s
+        """) % (comprehension, access)
+        mod = libutils.get_string_module(self.project, code)
+        return mod, mod["inner"].get_object().get_type(), mod["a_var"].get_object()
+
+    def test_nested_comprehensions_with_an_iterable_bound_by_the_outer_one(self):
+        cases = [
+            ("[{v for v in b} for b in batches]", "inner.pop()", rope.base.builtins.Set),
+            ("[[v for v in b] for b in batches]", "inner[0]", rope.base.builtins.List),
+            (
+                "[(v for v in b) for b in batches]",
+                "list(inner)[0]",
+                rope.base.builtins.Iterator,
+            ),
+            (
+                "[{v: 1 for v in b} for b in batches]",
+                "list(inner.keys())[0]",
+                rope.base.builtins.Dict,
+            ),
+            ("{b[0] for b in batches}", "list(groups)[0]", None),
+        ]
+        for comprehension, access, container in cases:
+            with self.subTest(comprehension=comprehension):
+                mod, inner, a_var = self._nested_comprehension_types(
+                    comprehension, access
+                )
+                if container is not None:
+                    self.assertIsInstance(inner, container)
+                self.assertEqual(mod["C"].get_object(), a_var.get_type())
+
+    def test_nested_comprehension_with_the_outer_value_in_a_dict_value(self):
+        code = dedent("""\
+            class C(object):
+                pass
+            batches = [[C()]]
+            groups = [{1: v for v in batch} for batch in batches]
+            a_var = list(groups[0].values())[0]
+        """)
+        mod = libutils.get_string_module(self.project, code)
+        self.assertEqual(mod["C"].get_object(), mod["a_var"].get_object().get_type())
+
+    def test_comprehension_iterable_uses_the_binding_of_the_outer_comprehension(self):
+        code = dedent("""\
+            class C(object):
+                pass
+            class Other(object):
+                pass
+            batch = [Other()]
+            batches = [[C()]]
+            groups = [{v for v in batch} for batch in batches]
+            a_var = groups[0].pop()
+        """)
+        mod = libutils.get_string_module(self.project, code)
+        self.assertEqual(mod["C"].get_object(), mod["a_var"].get_object().get_type())
+
+    def test_later_generator_iterable_uses_an_earlier_target(self):
+        code = dedent("""\
+            class C(object):
+                pass
+            batches = [[C()]]
+            s = {v for batch in batches for v in batch}
+            d = {v: v for batch in batches for v in batch}
+            a_elem = s.pop()
+            a_key = list(d.keys())[0]
+        """)
+        mod = libutils.get_string_module(self.project, code)
+        c_class = mod["C"].get_object()
+        self.assertEqual(c_class, mod["a_elem"].get_object().get_type())
+        self.assertEqual(c_class, mod["a_key"].get_object().get_type())
+
+    def test_nested_comprehension_variables_do_not_leak(self):
+        code = dedent("""\
+            class C(object):
+                pass
+            batches = [[C()]]
+            groups = [{v for v in batch} for batch in batches]
+        """)
+        mod = libutils.get_string_module(self.project, code)
+        self.assertNotIn("batch", mod.get_attributes())
+        self.assertNotIn("v", mod.get_attributes())
+
     def test_list_comprehensions_and_loop_var(self):
         code = dedent("""\
             class C(object):
