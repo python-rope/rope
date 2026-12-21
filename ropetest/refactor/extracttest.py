@@ -2007,6 +2007,147 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
+    def _extract_lines(self, code, first, last, name="new_f"):
+        start, end = self._convert_line_range_to_offset(code, first, last)
+        return self.do_extract_method(code, start, end, name)
+
+    def test_extract_refuses_augmented_assignment_of_a_never_assigned_variable(self):
+        code = dedent("""\
+            def my_func():
+                for dummy in range(10):
+                    i += 1
+        """)
+        with self.assertRaisesRegex(
+            rope.base.exceptions.RefactoringError,
+            "'i' is augmented but never assigned",
+        ):
+            self._extract_lines(code, 3, 3)
+        self.assertEqual(code, self.project.get_file("testmod.py").read())
+
+    def test_extract_refuses_conditional_augmented_assignment_of_unbound_variable(
+        self,
+    ):
+        code = dedent("""\
+            def my_func(flag):
+                if flag:
+                    count += 1
+        """)
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self._extract_lines(code, 2, 3)
+
+    def test_extract_refusal_names_every_unbound_variable(self):
+        code = dedent("""\
+            def my_func():
+                a += 1
+                b += 1
+        """)
+        with self.assertRaisesRegex(
+            rope.base.exceptions.RefactoringError, "'a', 'b' are augmented"
+        ):
+            self._extract_lines(code, 2, 3)
+
+    def test_extract_augmented_assignment_of_initialized_variable(self):
+        code = dedent("""\
+            def my_func():
+                i = 0
+                for dummy in range(10):
+                    i += 1
+        """)
+        expected = dedent("""\
+            def my_func():
+                i = 0
+                for dummy in range(10):
+                    i = new_f(i)
+
+            def new_f(i):
+                i += 1
+                return i
+        """)
+        self.assertEqual(expected, self._extract_lines(code, 4, 4))
+
+    def test_extract_augmented_assignment_of_a_parameter(self):
+        code = dedent("""\
+            def my_func(i):
+                i += 1
+                return i
+        """)
+        refactored = self._extract_lines(code, 2, 2)
+        self.assertIn("def new_f(i):", refactored)
+
+    def test_extract_augmented_assignment_of_a_global_variable(self):
+        code = dedent("""\
+            counter = 0
+            def my_func():
+                global counter
+                counter += 1
+        """)
+        refactored = self._extract_lines(code, 4, 4)
+        self.assertIn("global counter", refactored)
+        self.assertIn("def new_f():", refactored)
+
+    def test_extract_augmented_assignment_of_a_nonlocal_variable(self):
+        code = dedent("""\
+            def outer():
+                counter = 0
+                def inner():
+                    nonlocal counter
+                    counter += 1
+                return inner
+        """)
+        refactored = self._extract_lines(code, 5, 5)
+        self.assertIn("nonlocal counter", refactored)
+
+    def test_extract_augmented_assignment_of_an_imported_variable(self):
+        code = dedent("""\
+            def my_func():
+                from os import sep as total
+                total += "/"
+                return total
+        """)
+        # not refused: the name is bound by the import
+        refactored = self._extract_lines(code, 3, 3)
+        self.assertIn("def new_f(", refactored)
+
+    def test_extract_augmented_assignment_of_variable_assigned_later_in_loop(self):
+        code = dedent("""\
+            def my_func(items):
+                for item in items:
+                    if item:
+                        i += 1
+                    i = 0
+        """)
+        refactored = self._extract_lines(code, 3, 4)
+        self.assertIn("def new_f", refactored)
+
+    def test_extract_augmented_assignment_of_variable_bound_in_the_region(self):
+        code = dedent("""\
+            def my_func():
+                i = 0
+                i += 1
+                return i
+        """)
+        refactored = self._extract_lines(code, 2, 3)
+        self.assertIn("def new_f():", refactored)
+
+    def test_extract_augmented_assignment_of_an_attribute(self):
+        code = dedent("""\
+            def my_func(obj):
+                obj.count += 1
+        """)
+        refactored = self._extract_lines(code, 2, 2)
+        self.assertIn("def new_f(obj):", refactored)
+
+    def test_extract_augmented_assignment_of_an_unbound_variable_at_module_level(
+        self,
+    ):
+        code = dedent("""\
+            for dummy in range(10):
+                i += 1
+        """)
+        start, end = self._convert_line_range_to_offset(code, 2, 2)
+        refactored = self.do_extract_method(code, start, end, "new_f", global_=True)
+        self.assertIn("def new_f", refactored)
+
     def test_extract_method_and_augmented_assignment_in_try_block(self):
         code = dedent("""\
             def f():
