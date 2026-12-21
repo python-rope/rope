@@ -370,31 +370,42 @@ def _join_lines(lines: List[str]) -> str:
     return "\n".join(lines)
 
 
-def _assigned_names_in_body(source: str) -> set[str]:
-    """Return local names assigned or deleted in the top-level scope of `source`."""
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
-        return set()
-    names: set[str] = set()
+_COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 
-    def visit(node):
+
+def _assigned_names_in_body(tree: ast.AST) -> tuple[set[str], set[str]]:
+    """Find ordinary assignments and walrus targets in the enclosing scope.
+
+    Rope's scope analysis alone misses augmented assignments and deletes.
+    Defaults, decorators and class bases run here, unlike nested bodies.
+    """
+    names: set[str] = set()
+    walrus_names: set[str] = set()
+
+    def visit(node, in_comprehension=False):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             names.add(node.name)
             for dec in node.decorator_list:
                 visit(dec)
+            if isinstance(node, ast.ClassDef):
+                for expr in node.bases + node.keywords:
+                    visit(expr)
+                return
+        if isinstance(node, (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef)):
+            for default in node.args.defaults + node.args.kw_defaults:
+                if default is not None:
+                    visit(default, in_comprehension)
             return
-        if isinstance(node, ast.Lambda):
-            return
-        if isinstance(
-            node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
-        ):
-            for child in ast.walk(node):
-                if isinstance(child, ast.NamedExpr):
-                    names.add(child.target.id)
+        if isinstance(node, _COMPREHENSIONS):
+            in_comprehension = True
+        if isinstance(node, ast.NamedExpr):
+            # Walrus targets belong to the enclosing function, unlike loop variables.
+            walrus_names.add(node.target.id)
+            visit(node.value, in_comprehension)
             return
         if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
-            names.add(node.id)
+            if not in_comprehension:
+                names.add(node.id)
         elif isinstance(node, ast.ExceptHandler) and node.name:
             names.add(node.name)
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -405,10 +416,22 @@ def _assigned_names_in_body(source: str) -> set[str]:
         elif isinstance(node, ast.MatchMapping) and node.rest:
             names.add(node.rest)
         for child in ast.iter_child_nodes(node):
-            visit(child)
+            visit(child, in_comprehension)
 
     visit(tree)
-    return names
+    return names, walrus_names
+
+
+def _comprehension_bindings(scope, name):
+    """Include Rope's separate binding for a walrus, never a loop target."""
+    for child in scope.get_scopes():
+        node = child.pyobject.get_ast()
+        if not isinstance(node, _COMPREHENSIONS):
+            continue
+        _, targets = _assigned_names_in_body(node)
+        if name in targets:
+            yield child[name]
+            yield from _comprehension_bindings(child, name)
 
 
 def _referenced_names(expr: str) -> set[str]:
@@ -491,18 +514,6 @@ class _DefinitionGenerator:
             paramdict[param_name] = value
         return paramdict
 
-    def _calculate_header(self, primary, pyname, call):
-        # A header is created which initializes parameters
-        # to the values passed to the function.
-        paramdict = self._get_param_values(primary, pyname, call)
-        header = ""
-        to_be_inlined = []
-        for name, value in paramdict.items():
-            if name != value and value is not None:
-                header += name + " = " + value.replace("\n", " ") + "\n"
-                to_be_inlined.append(name)
-        return header, to_be_inlined
-
     def _calculate_definition(self, primary, pyname, call, host_vars, returns):
         paramdict = self._get_param_values(primary, pyname, call)
         body = self.body
@@ -513,14 +524,17 @@ class _DefinitionGenerator:
             for x in name_dict
             if not isinstance(name_dict[x], rope.base.builtins.BuiltinName)
         ]
-        reassigned_names = set(body_locals) | _assigned_names_in_body(body)
+        assigned_names, walrus_names = _assigned_names_in_body(body_mod.get_ast())
+        reassigned_names = set(body_locals) | assigned_names | walrus_names
 
         active_params = [
             name
             for name, value in paramdict.items()
             if value is not None and (name != value or name in reassigned_names)
         ]
-        all_names = list(dict.fromkeys([*active_params, *body_locals]))
+        # A comprehension can introduce a local without a separate assignment.
+        extra_locals = sorted(walrus_names - paramdict.keys())
+        all_names = list(dict.fromkeys([*active_params, *body_locals, *extra_locals]))
 
         arg_names = set()
         for name in active_params:
@@ -532,7 +546,9 @@ class _DefinitionGenerator:
         prefix = ""
         if set(all_names).intersection(conflict_vars):
             prefix = next(_DefinitionGenerator.unique_prefix)
-            dummy_header = "".join(f"{name} = None\n" for name in paramdict)
+            dummy_header = "".join(
+                f"{name} = None\n" for name in [*paramdict, *extra_locals]
+            )
             guest_source = dummy_header + body
             guest = libutils.get_string_module(
                 self.project, guest_source, self.resource
@@ -545,6 +561,11 @@ class _DefinitionGenerator:
                 occurrence_finder = occurrences.create_finder(
                     self.project, item, item_pyname, keywords=False
                 )
+                if item in walrus_names:
+                    for binding in _comprehension_bindings(guest.get_scope(), item):
+                        occurrence_finder.filters.append(
+                            occurrences.PyNameFilter(binding)
+                        )
                 changed = rename.rename_in_module(
                     occurrence_finder,
                     prefix + item,
@@ -555,6 +576,13 @@ class _DefinitionGenerator:
                     guest_source = changed
                     guest = libutils.get_string_module(
                         self.project, guest_source, self.resource
+                    )
+            if walrus_names:
+                # Never leave a write to the caller behind if a nested scope hid it.
+                _, remaining = _assigned_names_in_body(guest.get_ast())
+                if walrus_names & remaining:
+                    raise exceptions.RefactoringError(
+                        "Cannot safely rename an assignment expression when inlining."
                     )
             body = guest_source[region_start:]
 

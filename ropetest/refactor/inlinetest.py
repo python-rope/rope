@@ -1,3 +1,4 @@
+import ast
 import unittest
 from textwrap import dedent
 from unittest.mock import patch
@@ -5,6 +6,43 @@ from unittest.mock import patch
 import rope.base.exceptions
 from rope.refactor import inline
 from ropetest import testutils
+
+
+class AssignmentAnalysisTest(unittest.TestCase):
+    def test_outer_scope_includes_defaults_decorators_and_class_bases(self):
+        code = dedent("""\
+            @(decorator := decorate)
+            def inner(arg=(default := 1), *, other):
+                not_local = 1
+            fn = lambda a=(initial := 2): (hidden := a)
+            class Child((base := Parent), metaclass=(meta := Meta)):
+                member = 3
+        """)
+        names, walruses = inline._assigned_names_in_body(ast.parse(code))
+        self.assertEqual({"inner", "fn", "Child"}, names)
+        self.assertEqual({"decorator", "default", "initial", "base", "meta"}, walruses)
+
+    def test_incomplete_argument_does_not_abort_name_collection(self):
+        self.assertEqual(set(), inline._referenced_names("call("))
+
+    def test_local_bindings_and_comprehension_scope(self):
+        code = dedent("""\
+            import os.path
+            from sys import path as paths
+            try:
+                [last := i for i in values]
+                [(lambda: (hidden := i))() for i in values]
+            except ValueError as error:
+                del old
+            match data:
+                case {"key": item, **rest}:
+                    count += 1
+        """)
+        names, walruses = inline._assigned_names_in_body(ast.parse(code))
+        self.assertEqual(
+            {"os", "paths", "error", "old", "item", "rest", "count"}, names
+        )
+        self.assertEqual({"last"}, walruses)
 
 
 class InlineTest(unittest.TestCase):
@@ -1767,6 +1805,86 @@ class InlineTest(unittest.TestCase):
         """)
         refactored = self._inline(code, code.index("inc") + 1)
         self.assertEqual(expected, refactored)
+
+    def test_inlining_walrus_in_comprehension_preserves_caller(self):
+        code = dedent("""\
+            def f(x):
+                [x := i for i in range(3)]
+                return x
+
+            def g(x, y):
+                return f(y) + x
+        """)
+        expected = dedent("""\
+            def g(x, y):
+                __0__x = y
+                [__0__x := i for i in range(3)]
+                return __0__x + x
+        """)
+        with patch.object(
+            inline._DefinitionGenerator, "unique_prefix", inline.unique_prefix()
+        ):
+            refactored = self._inline(code, code.index("f("))
+        self.assertEqual(expected, refactored)
+
+    def test_inlining_walrus_does_not_rename_comprehension_loop_variables(self):
+        code = dedent("""\
+            def f(x):
+                [x := x + i for i in range(3)]
+                [x for x in range(3)]
+                return x
+
+            def g(x, y):
+                return f(y) + x
+        """)
+        expected = dedent("""\
+            def g(x, y):
+                __0__x = y
+                [__0__x := __0__x + i for i in range(3)]
+                [x for x in range(3)]
+                return __0__x + x
+        """)
+        with patch.object(
+            inline._DefinitionGenerator, "unique_prefix", inline.unique_prefix()
+        ):
+            refactored = self._inline(code, code.index("f("))
+        self.assertEqual(expected, refactored)
+
+    def test_inlining_comprehension_assigning_a_local(self):
+        code = dedent("""\
+            def f():
+                [x := i for i in range(3)]
+                return x
+
+            def g(x):
+                return f() + x
+        """)
+        expected = dedent("""\
+            def g(x):
+                [__0__x := i for i in range(3)]
+                return __0__x + x
+        """)
+        with patch.object(
+            inline._DefinitionGenerator, "unique_prefix", inline.unique_prefix()
+        ):
+            refactored = self._inline(code, code.index("f("))
+        self.assertEqual(expected, refactored)
+
+    def test_inlining_rejects_unrenamed_walrus_in_class_base(self):
+        code = dedent("""\
+            def f(x):
+                class Child((x := object)):
+                    pass
+                return int(x is object)
+
+            def g(x, y):
+                return f(y) + x
+        """)
+        with self.assertRaisesRegex(
+            rope.base.exceptions.RefactoringError, "assignment expression"
+        ):
+            self._inline(code, code.index("f("))
+        self.assertEqual(code, self.mod.read())
 
     def test_inlining_preserves_argument_names_on_body_conflict(self):
         code = dedent("""\
