@@ -328,7 +328,8 @@ def rename_in_module(
 
 
 def _string_tokens(source):
-    line_starts = [0, *accumulate(map(len, source.splitlines(keepends=True)))]
+    # Split on "\n" only, as tokenize does; str.splitlines() also splits on "\x0c"
+    line_starts = [0, *accumulate(map(len, io.StringIO(source).readlines()))]
     for token in tokenize.generate_tokens(io.StringIO(source).readline):
         start = line_starts[token.start[0] - 1] + token.start[1]
         end = line_starts[token.end[0] - 1] + token.end[1]
@@ -362,6 +363,7 @@ def _requote(code, quote):
     collector = codeanalyze.ChangeCollector(code)
     for kind, start, end, prefix, token_quote in _string_tokens(code):
         body = code[start + len(prefix) + 1 : end - 1]
+        # Literals containing both quotes and nested f-strings are left as they are
         if (
             kind == tokenize.STRING
             and token_quote == quote
