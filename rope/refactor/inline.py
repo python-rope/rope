@@ -150,7 +150,14 @@ class InlineMethod(_Inliner):
         If `remove` is `False` the definition will not be removed.  If
         `only_current` is `True`, the the current occurrence will be
         inlined, only.
+
+        Special methods cannot be removed because Python calls them implicitly.
         """
+        if remove and sourceutils.is_special_method(self.pyfunction):
+            raise exceptions.RefactoringError(
+                f"Cannot inline special method `{self.pyfunction.get_name()}`; "
+                "Python calls it implicitly"
+            )
         changes = ChangeSet("Inline method <%s>" % self.name)
         if resources is None:
             resources = self.project.get_python_files()

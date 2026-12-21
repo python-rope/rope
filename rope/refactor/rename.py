@@ -13,7 +13,7 @@ from rope.base import (
     worder,
 )
 from rope.base.change import ChangeContents, ChangeSet, MoveResource
-from rope.refactor import occurrences
+from rope.refactor import occurrences, sourceutils
 
 
 class Rename:
@@ -171,6 +171,12 @@ class Rename:
         new_name: str,
         **_unused,
     ):
+        pyobject = self.old_pyname.get_object()
+        if sourceutils.is_special_method(pyobject):
+            raise exceptions.RefactoringError(
+                f"Cannot rename special method `{pyobject.get_name()}`; "
+                "Python calls it implicitly"
+            )
         if iskeyword(new_name):
             raise exceptions.RefactoringError(
                 f"Invalid refactoring target name. '{new_name}' is a Python keyword."
