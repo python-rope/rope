@@ -8,6 +8,7 @@ import pytest
 
 from rope.base.project import Project
 from rope.base.resources import File, Folder
+from rope.base.taskhandle import TaskHandle
 from rope.contrib.autoimport import models
 from rope.contrib.autoimport.sqlite import AutoImport
 
@@ -99,6 +100,27 @@ def test_init_py(
     autoimport.generate_cache([mod1_init])
     results = autoimport.search("foo", True)
     assert [("from pkg1 import foo", "foo")] == results
+
+
+def test_single_thread_progress_counts_modules(autoimport, project, tmp_path):
+    project.prefs.python_path = [str(tmp_path)]
+    (tmp_path / "many_names.py").write_text("first = second = third = 1")
+    (tmp_path / "no_names.py").write_text("")
+    handle = TaskHandle()
+    progress = []
+    handle.add_observer(
+        lambda: progress.append(handle.current_jobset().get_percent_done())
+    )
+
+    autoimport.generate_modules_cache(
+        ["many_names", "no_names"], task_handle=handle, single_thread=True
+    )
+
+    assert handle.current_jobset().done == 2
+    assert 50 in progress
+    assert progress[-1] == 100
+    assert handle.current_jobset().job_name is None
+    assert ("from many_names import third", "third") in autoimport.search("third")
 
 
 def test_multithreading(
