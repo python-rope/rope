@@ -1020,7 +1020,7 @@ class ImportUtilsTest(unittest.TestCase):
                 pass
         """))
         self.mod3.write(dedent("""\
-            from mod2 import *
+            from .mod2 import *
             a_func()
         """))
         pymod = self.project.get_pymodule(self.mod3)
@@ -1054,25 +1054,6 @@ class ImportUtilsTest(unittest.TestCase):
             self.import_tools.relatives_to_absolutes(pymod),
         )
 
-    def test_transform_relatives_to_absolute_imports_for_normal_imports(self):
-        self.mod2.write("import mod3\n")
-        pymod = self.project.get_pymodule(self.mod2)
-        self.assertEqual(
-            "import pkg2.mod3\n", self.import_tools.relatives_to_absolutes(pymod)
-        )
-
-    def test_transform_relatives_imports_to_absolute_imports_for_froms(self):
-        self.mod3.write(dedent("""\
-            def a_func():
-                pass
-        """))
-        self.mod2.write("from mod3 import a_func\n")
-        pymod = self.project.get_pymodule(self.mod2)
-        self.assertEqual(
-            "from pkg2.mod3 import a_func\n",
-            self.import_tools.relatives_to_absolutes(pymod),
-        )
-
     def test_transform_rel_imports_to_abs_imports_for_new_relatives(self):
         self.mod3.write(dedent("""\
             def a_func():
@@ -1082,22 +1063,6 @@ class ImportUtilsTest(unittest.TestCase):
         pymod = self.project.get_pymodule(self.mod2)
         self.assertEqual(
             "from pkg2.mod3 import a_func\n",
-            self.import_tools.relatives_to_absolutes(pymod),
-        )
-
-    def test_transform_relatives_to_absolute_imports_for_normal_imports2(self):
-        self.mod2.write("import mod3\nprint(mod3)")
-        pymod = self.project.get_pymodule(self.mod2)
-        self.assertEqual(
-            "import pkg2.mod3\nprint(pkg2.mod3)",
-            self.import_tools.relatives_to_absolutes(pymod),
-        )
-
-    def test_transform_relatives_to_absolute_imports_for_aliases(self):
-        self.mod2.write("import mod3 as mod3\nprint(mod3)")
-        pymod = self.project.get_pymodule(self.mod2)
-        self.assertEqual(
-            "import pkg2.mod3 as mod3\nprint(mod3)",
             self.import_tools.relatives_to_absolutes(pymod),
         )
 
@@ -1934,7 +1899,7 @@ class ImportUtilsTest(unittest.TestCase):
         code = expected = dedent("""\
             from mod1 import some_name
 
-            from mod2 import __all__
+            from .mod2 import __all__
         """)
         self.mod3.write(code)
 
@@ -2020,11 +1985,11 @@ class ImportUtilsTest(unittest.TestCase):
 
     def test_filtered_relative_to_absolute(self):
         self.mod3.write("var = 1")
-        self.mod2.write("import mod3\n\nprint(mod3.var)\n")
+        self.mod2.write("from . import mod3\n\nprint(mod3.var)\n")
         pymod = self.project.get_pymodule(self.mod2)
         self.assertEqual(
             dedent("""\
-                import mod3
+                from . import mod3
 
                 print(mod3.var)
             """),
@@ -2032,9 +1997,9 @@ class ImportUtilsTest(unittest.TestCase):
         )
         self.assertEqual(
             dedent("""\
-                import pkg2.mod3
+                from pkg2 import mod3
 
-                print(pkg2.mod3.var)
+                print(mod3.var)
             """),
             self.import_tools.relatives_to_absolutes(pymod, self._line_filter(1)),
         )

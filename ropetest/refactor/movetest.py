@@ -509,18 +509,18 @@ class MoveRefactoringTest(unittest.TestCase):
     def test_moving_and_used_relative_imports(self) -> None:
         """Move global function where the source module is in a package"""
         code = dedent("""\
-            import mod5
+            from . import mod5
             def a_func():
                 print(mod5)
         """)
         self.origin_module_in_pkg.write(code)
         self._move(self.origin_module_in_pkg, code.index("a_func") + 1, self.destination_module)
         expected = dedent("""\
-            import pkg.mod5
+            from pkg import mod5
 
 
             def a_func():
-                print(pkg.mod5)
+                print(mod5)
         """)
         self.assertEqual(expected, self.destination_module.read())
         self.assertEqual("", self.origin_module_in_pkg.read())
@@ -584,7 +584,7 @@ class MoveRefactoringTest(unittest.TestCase):
 
     def test_moving_modules_and_relative_import(self) -> None:
         self.mod4.write(dedent("""\
-            import mod5
+            from . import mod5
             print(mod5)
         """))
         code = dedent("""\
@@ -595,8 +595,8 @@ class MoveRefactoringTest(unittest.TestCase):
         moved = self.project.find_module("mod4")
         self.assertIsNotNone(moved)
         expected = dedent("""\
-            import pkg.mod5
-            print(pkg.mod5)
+            from pkg import mod5
+            print(mod5)
         """)
         self.assertEqual(expected, moved.read())
 

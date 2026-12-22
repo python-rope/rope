@@ -46,11 +46,11 @@ class ModuleToPackageTest(unittest.TestCase):
     def test_transform_module_to_package_with_relative_imports(self):
         pkg = testutils.create_package(self.project, "pkg")
         mod1 = testutils.create_module(self.project, "mod1", pkg)
-        mod1.write("import mod2\nfrom mod2 import AClass\n")
+        mod1.write("from . import mod2\nfrom .mod2 import AClass\n")
         mod2 = testutils.create_module(self.project, "mod2", pkg)
         mod2.write("class AClass(object):\n    pass\n")
         self._transform_module_to_package(mod1)
         new_init = self.project.get_resource("pkg/mod1/__init__.py")
         self.assertEqual(
-            "import pkg.mod2\nfrom pkg.mod2 import AClass\n", new_init.read()
+            "from pkg import mod2\nfrom pkg.mod2 import AClass\n", new_init.read()
         )
