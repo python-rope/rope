@@ -934,6 +934,117 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
         self.assertEqual("new_value = 1\n", init.read())
         self.assertEqual("from . import new_value\nresult = new_value\n", mod.read())
 
+    def test_renaming_from_import_alias_to_imported_name(self):
+        code = "from os import path as p\nresult = p.sep\n"
+        refactored = self._local_rename(code, code.rindex("p.sep"), "path")
+        self.assertEqual("from os import path\nresult = path.sep\n", refactored)
+
+    def test_renaming_import_alias_to_imported_name(self):
+        code = "import os as o, sys as s\nresult = o.sep\n"
+        refactored = self._local_rename(code, code.rindex("o.sep"), "os")
+        self.assertEqual("import os, sys as s\nresult = os.sep\n", refactored)
+
+    def test_renaming_dotted_import_alias_to_last_component(self):
+        code = "import os.path as p\nresult = p.sep\n"
+        refactored = self._local_rename(code, code.rindex("p.sep"), "path")
+        self.assertEqual(
+            "import os.path as path\nresult = path.sep\n",
+            refactored,
+        )
+
+    def test_renaming_alias_to_imported_name_in_multiline_import(self):
+        code = dedent("""\
+            café = 1; from os import (
+                sep,
+                path
+                    as p,
+            )
+            result = p.sep
+        """)
+        refactored = self._local_rename(code, code.rindex("p.sep"), "path")
+        self.assertEqual(
+            dedent("""\
+                café = 1; from os import (
+                    sep,
+                    path,
+                )
+                result = path.sep
+            """),
+            refactored,
+        )
+
+    def test_renaming_indented_import_alias_to_imported_name(self):
+        code = dedent("""\
+            try:
+                import json as j
+            except ImportError:
+                x = 1; import os as j
+            result = j
+        """)
+        refactored = self._local_rename(code, code.rindex("j"), "json")
+        self.assertEqual(
+            dedent("""\
+                try:
+                    import json
+                except ImportError:
+                    x = 1; import os as json
+                result = json
+            """),
+            refactored,
+        )
+
+    def test_renaming_alias_to_imported_name_after_bom(self):
+        code = "\ufefffrom os import (sep, path\n    as p)\nresult = p.sep\n"
+        refactored = self._local_rename(code, code.rindex("p.sep"), "path")
+        self.assertEqual(
+            "\ufefffrom os import (sep, path\n    as path)\nresult = path.sep\n",
+            refactored,
+        )
+
+    def test_renaming_alias_to_imported_name_keeps_comment(self):
+        code = dedent("""\
+            from os import (
+                path as  # Keep this comment.
+                p,
+            )
+            result = p.sep
+        """)
+        refactored = self._local_rename(code, code.rindex("p.sep"), "path")
+        self.assertEqual(
+            dedent("""\
+                from os import (
+                    path as  # Keep this comment.
+                    path,
+                )
+                result = path.sep
+            """),
+            refactored,
+        )
+
+    def test_renaming_function_to_its_import_alias(self):
+        mod1 = testutils.create_module(self.project, "mod1")
+        mod1.write("def a_func():\n    pass\n")
+        mod2 = testutils.create_module(self.project, "mod2")
+        mod2.write("from mod1 import a_func as new_func\nnew_func()\n")
+        self._rename(mod1, mod1.read().index("a_func"), "new_func")
+        self.assertEqual("def new_func():\n    pass\n", mod1.read())
+        self.assertEqual("from mod1 import new_func\nnew_func()\n", mod2.read())
+
+    def test_renaming_module_to_its_import_alias(self):
+        mod1 = testutils.create_module(self.project, "mod1")
+        mod2 = testutils.create_module(self.project, "mod2")
+        mod2.write("import mod1 as newmod\nprint(newmod)\n")
+        self._rename(mod1, None, "newmod")
+        self.assertEqual("import newmod\nprint(newmod)\n", mod2.read())
+
+    def test_renaming_keeps_existing_redundant_import_alias(self):
+        mod1 = testutils.create_module(self.project, "mod1")
+        mod1.write("def a_func():\n    pass\n")
+        mod2 = testutils.create_module(self.project, "mod2")
+        mod2.write("from mod1 import a_func as a_func\n")
+        self._rename(mod1, mod1.read().index("a_func"), "new_func")
+        self.assertEqual("from mod1 import new_func as new_func\n", mod2.read())
+
     def test_applying_all_changes_together(self):
         mod1 = testutils.create_module(self.project, "mod1")
         mod1.write(dedent("""\
