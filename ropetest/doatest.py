@@ -2,12 +2,7 @@ import base64
 import hashlib
 import hmac
 import multiprocessing
-
-try:
-    import cPickle as pickle
-except ImportError:
-    import pickle
-
+import pickle
 import socket
 import unittest
 
@@ -32,8 +27,12 @@ class DOATest(unittest.TestCase):
         )
 
         attacker_proc.start()
+        # Do not hang forever if the attacker process never connects.
+        receiver.server_socket.settimeout(10)
         received_objs = list(receiver.receive_data())
-        attacker_proc.join()
+        attacker_proc.join(10)
+        if attacker_proc.is_alive():
+            attacker_proc.kill()
         return received_objs
 
     def test_CVE_2014_3539_no_encoding(self):
@@ -73,11 +72,5 @@ class DOATest(unittest.TestCase):
         payload = base64.b64encode(digest) + b":" + pickled_data + b"\n"
         received_objs = self.try_CVE_2014_3539_exploit(receiver, payload)
 
-        # Make sure the exploit did not run
-        self.assertEqual(1, len(received_objs))
-
-    def test_compare_digest_compat(self):
-        self.assertTrue(doa._compat_compare_digest("", ""))
-        self.assertTrue(doa._compat_compare_digest("abc", "abc"))
-        self.assertFalse(doa._compat_compare_digest("abc", "abd"))
-        self.assertFalse(doa._compat_compare_digest("abc", "abcd"))
+        # Make sure the correctly signed object was received intact
+        self.assertEqual(["def foo():\n    return 123\n"], received_objs)

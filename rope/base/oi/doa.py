@@ -3,38 +3,12 @@ import contextlib
 import hashlib
 import hmac
 import os
+import pickle
 import socket
 import subprocess
 import sys
 import threading
-
-try:
-    import cPickle as pickle  # type: ignore
-except ImportError:
-    import pickle  # type: ignore
-
-
-def _compat_compare_digest(a, b):
-    """Implementation of hmac.compare_digest for python < 2.7.7.
-
-    This function uses an approach designed to prevent timing analysis by
-    avoiding content-based short circuiting behaviour, making it appropriate
-    for cryptography.
-    """
-    if len(a) != len(b):
-        return False
-    # Computes the bitwise difference of all characters in the two strings
-    # before returning whether or not they are equal.
-    difference = 0
-    for a_char, b_char in zip(a, b):
-        difference |= ord(a_char) ^ ord(b_char)
-    return difference == 0
-
-
-try:
-    from hmac import compare_digest
-except ImportError:
-    compare_digest = _compat_compare_digest
+from hmac import compare_digest
 
 
 class PythonFileRunner:
