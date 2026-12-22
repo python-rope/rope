@@ -34,6 +34,43 @@ class RenameTestMixin:
 
 
 class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
+    def test_refuses_renaming_special_method(self):
+        code = dedent("""\
+            class C:
+                def __len__(self):
+                    return 1
+            result = C().__len__()
+        """)
+        mod = testutils.create_module(self.project, "mod")
+        mod.write(code)
+        for offset in (code.index("__len__"), code.rindex("__len__")):
+            with self.subTest(offset=offset):
+                with self.assertRaisesRegex(
+                    exceptions.RefactoringError,
+                    "Cannot rename special method `__len__`; Python calls it implicitly",
+                ):
+                    Rename(self.project, mod, offset).get_changes("length")
+                self.assertEqual(code, mod.read())
+
+    def test_rename_normal_method(self):
+        code = dedent("""\
+            class C:
+                def length(self):
+                    return 1
+            result = C().length()
+        """)
+        self.assertEqual(
+            code.replace("length", "size"),
+            self._local_rename(code, code.rindex("length"), "size"),
+        )
+
+    def test_rename_module_function_with_special_name(self):
+        code = "def __len__():\n    return 1\nresult = __len__()\n"
+        self.assertEqual(
+            code.replace("__len__", "length"),
+            self._local_rename(code, code.rindex("__len__"), "length"),
+        )
+
     def test_local_variable_but_not_parameter(self):
         code = dedent("""\
             a = 10

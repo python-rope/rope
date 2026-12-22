@@ -115,6 +115,46 @@ class InlineTest(unittest.TestCase):
         refactored = self._inline(code, code.index("a_var") + 1)
         self.assertEqual("", refactored)
 
+    def test_refuses_removing_special_methods(self):
+        for name, parameters, implicit_call in (
+            ("__eq__", "self, other", "C() == C()"),
+            ("__len__", "self", "len(C())"),
+        ):
+            with self.subTest(name=name):
+                code = (
+                    f"class C:\n    def {name}({parameters}):\n"
+                    f"        return 1\nresult = {implicit_call}\n"
+                )
+                with self.assertRaisesRegex(
+                    rope.base.exceptions.RefactoringError,
+                    f"Cannot inline special method `{name}`; Python calls it implicitly",
+                ):
+                    self._inline(code, code.index(name))
+                self.assertEqual(code, self.mod.read())
+
+    def test_inline_special_method_without_removing_definition(self):
+        code = dedent("""\
+            class C:
+                def __eq__(self, other):
+                    return True
+            explicit = C().__eq__(C())
+            implicit = C() == C()
+        """)
+        refactored = self._inline(code, code.rindex("__eq__"), remove=False)
+        self.assertEqual(code.replace("C().__eq__(C())", "True"), refactored)
+        namespace = {}
+        exec(refactored, namespace)
+        self.assertIs(namespace["explicit"], True)
+        self.assertIs(namespace["implicit"], True)
+
+    def test_inline_module_function_with_special_name(self):
+        code = dedent("""\
+            def __eq__():
+                return True
+            result = __eq__()
+        """)
+        self.assertEqual("result = True\n", self._inline(code, code.index("__eq__")))
+
     def test_long_definition(self):
         code = dedent("""\
             a_var = 10 + (10 + 10)

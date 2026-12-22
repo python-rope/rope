@@ -1,4 +1,14 @@
-from rope.base import codeanalyze
+from rope.base import codeanalyze, pyobjects
+
+
+def is_special_method(pyobject):
+    """Whether this is a class-scope function with a special method name."""
+    return (
+        isinstance(pyobject, pyobjects.PyFunction)
+        and isinstance(pyobject.parent, pyobjects.PyClass)
+        and pyobject.get_name().startswith("__")
+        and pyobject.get_name().endswith("__")
+    )
 
 
 def get_indents(lines, lineno):
