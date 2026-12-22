@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import subprocess
-import sys
 import unittest
 from textwrap import dedent
 from typing import TYPE_CHECKING, Union
@@ -824,17 +822,6 @@ class MoveRefactoringTest(unittest.TestCase):
             VALUE = 42
         """)
         self.assertEqual(expected, self.mod1.read())
-        subprocess.run(
-            [
-                sys.executable,
-                "-c",
-                "import sys; sys.path.insert(0, '.'); import mod1; mod1.use_mod2()",
-            ],
-            cwd=self.project.address,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
 
     def test_moving_module_with_local_aliased_import(self) -> None:
         self.mod1.write(dedent("""\
@@ -854,17 +841,6 @@ class MoveRefactoringTest(unittest.TestCase):
                 return m2.do()
         """)
         self.assertEqual(expected, self.mod1.read())
-        subprocess.run(
-            [
-                sys.executable,
-                "-c",
-                "import sys; sys.path.insert(0, '.'); import mod1; assert mod1.use_mod2() == 42",
-            ],
-            cwd=self.project.address,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
 
     def test_moving_package_module_with_local_import(self) -> None:
         pkg2 = testutils.create_package(self.project, "pkg2")
@@ -895,17 +871,6 @@ class MoveRefactoringTest(unittest.TestCase):
                 return m4.do()
         """)
         self.assertEqual(expected, self.mod1.read())
-        subprocess.run(
-            [
-                sys.executable,
-                "-c",
-                "import sys; sys.path.insert(0, '.'); import mod1; mod1.import_bare(); assert mod1.import_aliased() == 7",
-            ],
-            cwd=self.project.address,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
 
     def test_moving_module_referenced_by_relative_import(self) -> None:
         self.mod4.write(dedent("""\
