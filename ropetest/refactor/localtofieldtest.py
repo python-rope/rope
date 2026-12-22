@@ -68,7 +68,6 @@ class LocalToFieldTest(unittest.TestCase):
             )
 
     # NOTE: This situation happens a lot and is normally not an error
-    # @testutils.assert_raises(RefactoringError)
     def test_not_raise_exception_when_there_is_a_field_with_the_same_name(self):
         code = dedent("""\
             class A(object):
@@ -81,6 +80,14 @@ class LocalToFieldTest(unittest.TestCase):
         self._perform_convert_local_variable_to_field(
             self.mod, self.mod.read().rindex("var") + 1
         )
+        expected = dedent("""\
+            class A(object):
+                def __init__(self):
+                    self.var = 1
+                def a_func(self):
+                    self.var = 10
+        """)
+        self.assertEqual(expected, self.mod.read())
 
     def test_local_to_field_with_self_renamed(self):
         code = dedent("""\

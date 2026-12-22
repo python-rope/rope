@@ -25,13 +25,13 @@ class ModuleToPackageTest(unittest.TestCase):
         mod2 = testutils.create_module(self.project, "mod2")
         mod2.write("class AClass(object):\n    pass\n")
         self._transform_module_to_package(mod2)
-        mod2 = self.project.get_resource("mod2")
         root_folder = self.project.root
         self.assertFalse(root_folder.has_child("mod2.py"))
         self.assertEqual(
             "class AClass(object):\n    pass\n",
             root_folder.get_child("mod2").get_child("__init__.py").read(),
         )
+        self.assertEqual("import mod2\nfrom mod2 import AClass\n", mod1.read())
 
     def test_transform_module_to_package_undoing(self):
         pkg = testutils.create_package(self.project, "pkg")
