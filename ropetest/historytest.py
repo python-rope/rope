@@ -130,12 +130,6 @@ class IsolatedHistoryTest(unittest.TestCase):
         self.history.undo()
         self.history.redo()
         self.assertEqual("1", self.file1.read())
-
-    def test_simple_re_undo(self):
-        change = rope.base.change.ChangeContents(self.file1, "1")
-        self.history.do(change)
-        self.history.undo()
-        self.history.redo()
         self.history.undo()
         self.assertEqual("", self.file1.read())
 
@@ -162,9 +156,11 @@ class IsolatedHistoryTest(unittest.TestCase):
             self.history.redo()
 
     def test_dropping_undone_changes(self):
-        self.file1.write("1")
+        self.history.do(rope.base.change.ChangeContents(self.file1, "1"))
+        self.history.undo(drop=True)
+        self.assertEqual("", self.file1.read())
+        self.assertEqual([], self.history.redo_list)
         with self.assertRaises(exceptions.HistoryError):
-            self.history.undo(drop=True)
             self.history.redo()
 
     def test_undoing_chosen_changes(self):
@@ -260,7 +256,8 @@ class IsolatedHistoryTest(unittest.TestCase):
         self.assertEqual({change}, set(self.history.get_file_undo_list(self.file1)))
 
     # XXX: What happens for moves before the file is created?
-    def xxx_test_get_file_undo_list_and_moving_its_containing_folder(self):
+    @unittest.expectedFailure  # moves of a parent folder are not in the file's undo list
+    def test_get_file_undo_list_and_moving_its_containing_folder(self):
         folder = self.project.root.create_folder("folder")
         old_file = folder.create_file("file3.txt")
         change1 = rope.base.change.MoveResource(folder, "new_folder")
@@ -276,7 +273,6 @@ class IsolatedHistoryTest(unittest.TestCase):
 
     def test_undoing_a_not_yet_performed_change(self):
         change = rope.base.change.ChangeContents(self.file1, "1")
-        str(change)
         with self.assertRaises(exceptions.HistoryError):
             change.undo()
 
