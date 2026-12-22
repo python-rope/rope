@@ -137,13 +137,33 @@ Programming Style
 Testing
 -------
 
-Rope uses `pytest`_. To run the test::
+Rope's test suite uses only the standard library's ``unittest``, so it
+runs with nothing but Python and rope installed::
+
+    pip install -e .
+    python3 -m unittest -v ropetest
+
+or simply ``python3 -m unittest`` from the top of the source tree.  A
+single module, class or test can be selected in the usual way, e.g.
+``python3 -m unittest -v ropetest.contrib.autoimporttest``.
+
+`pytest`_ is optional; it runs the same tests (and is what the CI uses
+for the coverage report)::
 
     pytest -v
 
-Many of rope's tests are still written using
-``unittest.TestCase`` style, but running the test suite using
-vanilla ``unittest`` is no longer supported.
+New tests must keep working with plain ``unittest`` and without pytest
+installed, so write them as ``unittest.TestCase`` methods and do not
+use pytest-only features: no fixtures (including ``tmp_path``,
+``caplog``, ``capsys`` and ``monkeypatch``), no
+``pytest.mark.parametrize`` or other markers, no ``pytest.raises``, no
+module-level ``test_*`` functions and no test classes that do not
+inherit from ``unittest.TestCase``.  Use ``setUp``/``addCleanup``,
+``self.subTest()``, ``assertRaises``/``assertRaisesRegex``,
+``assertLogs``, ``unittest.mock`` and ``unittest.skipIf`` instead.
+``ropetest/testutils.py`` provides helpers for the common cases
+(``ProjectTestCase`` for a fresh sample project, ``make_tmp_dir()``
+for a temporary directory, ...).
 
 Make sure to have complete test suite passing and
 add new tests for the changes you are providing with each new
