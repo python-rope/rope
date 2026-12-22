@@ -162,9 +162,8 @@ class ObjectInferTest(unittest.TestCase):
             a_var = [Sample()]
         """)
         scope = libutils.get_string_scope(self.project, src)
-        sample_class = scope["Sample"].get_object()
         a_var = scope["a_var"].get_object()
-        self.assertNotEqual(sample_class, a_var.get_type())
+        self.assertIsInstance(a_var.get_type(), rope.base.builtins.List)
 
     def test_attributed_object_inference(self):
         src = dedent("""\
@@ -348,7 +347,7 @@ class ObjectInferTest(unittest.TestCase):
         a_var = mod["a_var"].get_object()
         self.assertEqual(c_class, a_var.get_type())
 
-    @testutils.only_for_versions_higher("3.15")
+    @testutils.only_for("3.15")
     def test_unpacked_list_comprehension(self):
         code = dedent("""\
             class Item:
@@ -360,7 +359,7 @@ class ObjectInferTest(unittest.TestCase):
         mod = libutils.get_string_module(self.project, code)
         self.assertEqual(mod["Item"].get_object(), mod["item"].get_object().get_type())
 
-    @testutils.only_for_versions_higher("3.15")
+    @testutils.only_for("3.15")
     def test_unpacked_generator_expression(self):
         code = dedent("""\
             class Item:
