@@ -508,6 +508,12 @@ class _DefinitionGenerator:
         call_info = functionutils.CallInfo.read(
             primary, pyname, self.definition_info, call
         )
+        if call_info.args_arg is not None or any(
+            arg.startswith("*") for arg in call_info.args
+        ):
+            raise exceptions.RefactoringError(
+                "Cannot inline calls with positional argument unpacking."
+            )
         paramdict = self.definition_params.copy()
         mapping = functionutils.ArgumentMapping(self.definition_info, call_info)
         for param_name, value in mapping.param_dict.items():
