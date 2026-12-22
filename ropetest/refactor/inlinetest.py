@@ -115,7 +115,7 @@ class InlineTest(unittest.TestCase):
         refactored = self._inline(code, code.index("a_var") + 1)
         self.assertEqual("", refactored)
 
-    @testutils.only_for_versions_higher("3.12")
+    @testutils.only_for("3.12")
     def test_inlining_type_alias_is_refused(self):
         code = dedent("""\
             type an_alias = int
@@ -124,7 +124,7 @@ class InlineTest(unittest.TestCase):
         with self.assertRaises(rope.base.exceptions.RefactoringError):
             self._inline(code, code.index("an_alias") + 1)
 
-    @testutils.only_for_versions_higher("3.12")
+    @testutils.only_for("3.12")
     def test_inlining_lazily_evaluated_type_alias_is_refused(self):
         code = dedent("""\
             type an_alias = Later
@@ -136,7 +136,7 @@ class InlineTest(unittest.TestCase):
         with self.assertRaises(rope.base.exceptions.RefactoringError):
             self._inline(code, code.index("an_alias") + 1)
 
-    @testutils.only_for_versions_higher("3.12")
+    @testutils.only_for("3.12")
     def test_inlining_generic_type_alias(self):
         code = dedent("""\
             type an_alias[T] = list[T]
@@ -414,79 +414,89 @@ class InlineTest(unittest.TestCase):
         self.assertIn("return right - left", refactored)
 
     def test_parameters_with_the_same_name_as_passed(self):
-        self.mod.write(dedent("""\
-            def a_func(var):
-                print(var)
-            var = 1
-            a_func(var)
-        """))
-        self._inline2(self.mod, self.mod.read().index("a_func") + 1)
-        self.assertEqual(
-            dedent("""\
-                var = 1
-                print(var)
-            """),
-            self.mod.read(),
-        )
+        for signature in ("var", "var: int"):
+            with self.subTest(signature=signature):
+                self.mod.write(dedent(f"""\
+                    def a_func({signature}):
+                        print(var)
+                    var = 1
+                    a_func(var)
+                """))
+                self._inline2(self.mod, self.mod.read().index("a_func") + 1)
+                self.assertEqual(
+                    dedent("""\
+                        var = 1
+                        print(var)
+                    """),
+                    self.mod.read(),
+                )
 
     def test_parameters_with_the_same_name_as_passed2(self):
-        self.mod.write(dedent("""\
-            def a_func(var):
-                print(var)
-            var = 1
-            a_func(var=var)
-        """))
-        self._inline2(self.mod, self.mod.read().index("a_func") + 1)
-        self.assertEqual(
-            dedent("""\
-                var = 1
-                print(var)
-            """),
-            self.mod.read(),
-        )
+        for signature in ("var", "var: int"):
+            with self.subTest(signature=signature):
+                self.mod.write(dedent(f"""\
+                    def a_func({signature}):
+                        print(var)
+                    var = 1
+                    a_func(var=var)
+                """))
+                self._inline2(self.mod, self.mod.read().index("a_func") + 1)
+                self.assertEqual(
+                    dedent("""\
+                        var = 1
+                        print(var)
+                    """),
+                    self.mod.read(),
+                )
 
     def test_simple_parameters_renaming(self):
-        self.mod.write(dedent("""\
-            def a_func(param):
-                print(param)
-            var = 1
-            a_func(var)
-        """))
-        self._inline2(self.mod, self.mod.read().index("a_func") + 1)
-        self.assertEqual(
-            dedent("""\
-                var = 1
-                print(var)
-            """),
-            self.mod.read(),
-        )
+        for signature in ("param", "param: int"):
+            with self.subTest(signature=signature):
+                self.mod.write(dedent(f"""\
+                    def a_func({signature}):
+                        print(param)
+                    var = 1
+                    a_func(var)
+                """))
+                self._inline2(self.mod, self.mod.read().index("a_func") + 1)
+                self.assertEqual(
+                    dedent("""\
+                        var = 1
+                        print(var)
+                    """),
+                    self.mod.read(),
+                )
 
     def test_simple_parameters_renaming_for_multiple_params(self):
-        self.mod.write(dedent("""\
-            def a_func(param1, param2):
-                p = param1 + param2
-            var1 = 1
-            var2 = 1
-            a_func(var1, var2)
-        """))
-        self._inline2(self.mod, self.mod.read().index("a_func") + 1)
-        self.assertEqual(
-            dedent("""\
-                var1 = 1
-                var2 = 1
-                p = var1 + var2
-            """),
-            self.mod.read(),
-        )
+        for signature in ("param1, param2", "param1, param2: int"):
+            with self.subTest(signature=signature):
+                self.mod.write(dedent(f"""\
+                    def a_func({signature}):
+                        p = param1 + param2
+                    var1 = 1
+                    var2 = 1
+                    a_func(var1, var2)
+                """))
+                self._inline2(self.mod, self.mod.read().index("a_func") + 1)
+                self.assertEqual(
+                    dedent("""\
+                        var1 = 1
+                        var2 = 1
+                        p = var1 + var2
+                    """),
+                    self.mod.read(),
+                )
 
     def test_parameters_renaming_for_passed_constants(self):
-        self.mod.write(dedent("""\
-            def a_func(param):
-                print(param)
-            a_func(1)
-        """))
-        self._inline2(self.mod, self.mod.read().index("a_func") + 1)
-        self.assertEqual("print(1)\n", self.mod.read())
+        for signature in ("param", "param: int"):
+            with self.subTest(signature=signature):
+                self.mod.write(dedent(f"""\
+                    def a_func({signature}):
+                        print(param)
+                    a_func(1)
+                """))
+                self._inline2(self.mod, self.mod.read().index("a_func") + 1)
+                self.assertEqual("print(1)\n", self.mod.read())
 
     def test_parameters_used_as_subscript_assignment_indices(self):
         code = dedent("""\
@@ -509,72 +519,82 @@ class InlineTest(unittest.TestCase):
         )
 
     def test_parameters_renaming_for_passed_statements(self):
-        self.mod.write(dedent("""\
-            def a_func(param):
-                print(param)
-            a_func((1 + 2) / 3)
-        """))
-        self._inline2(self.mod, self.mod.read().index("a_func") + 1)
-        self.assertEqual(
-            dedent("""\
-                print((1 + 2) / 3)
-            """),
-            self.mod.read(),
-        )
+        for signature in ("param", "param: int"):
+            with self.subTest(signature=signature):
+                self.mod.write(dedent(f"""\
+                    def a_func({signature}):
+                        print(param)
+                    a_func((1 + 2) / 3)
+                """))
+                self._inline2(self.mod, self.mod.read().index("a_func") + 1)
+                self.assertEqual(
+                    dedent("""\
+                        print((1 + 2) / 3)
+                    """),
+                    self.mod.read(),
+                )
 
     def test_simple_parameters_renam_for_multiple_params_using_keywords(self):
-        self.mod.write(dedent("""\
-            def a_func(param1, param2):
-                p = param1 + param2
-            var1 = 1
-            var2 = 1
-            a_func(param2=var1, param1=var2)
-        """))
-        self._inline2(self.mod, self.mod.read().index("a_func") + 1)
-        self.assertEqual(
-            dedent("""\
-                var1 = 1
-                var2 = 1
-                p = var2 + var1
-            """),
-            self.mod.read(),
-        )
+        for signature in ("param1, param2", "param1, param2: int"):
+            with self.subTest(signature=signature):
+                self.mod.write(dedent(f"""\
+                    def a_func({signature}):
+                        p = param1 + param2
+                    var1 = 1
+                    var2 = 1
+                    a_func(param2=var1, param1=var2)
+                """))
+                self._inline2(self.mod, self.mod.read().index("a_func") + 1)
+                self.assertEqual(
+                    dedent("""\
+                        var1 = 1
+                        var2 = 1
+                        p = var2 + var1
+                    """),
+                    self.mod.read(),
+                )
 
     def test_simple_params_renam_for_multi_params_using_mixed_keywords(self):
-        self.mod.write(dedent("""\
-            def a_func(param1, param2):
-                p = param1 + param2
-            var1 = 1
-            var2 = 1
-            a_func(var2, param2=var1)
-        """))
-        self._inline2(self.mod, self.mod.read().index("a_func") + 1)
-        self.assertEqual(
-            dedent("""\
-                var1 = 1
-                var2 = 1
-                p = var2 + var1
-            """),
-            self.mod.read(),
-        )
+        for signature in ("param1, param2", "param1, param2: int"):
+            with self.subTest(signature=signature):
+                self.mod.write(dedent(f"""\
+                    def a_func({signature}):
+                        p = param1 + param2
+                    var1 = 1
+                    var2 = 1
+                    a_func(var2, param2=var1)
+                """))
+                self._inline2(self.mod, self.mod.read().index("a_func") + 1)
+                self.assertEqual(
+                    dedent("""\
+                        var1 = 1
+                        var2 = 1
+                        p = var2 + var1
+                    """),
+                    self.mod.read(),
+                )
 
     def test_simple_putting_in_default_arguments(self):
-        self.mod.write(dedent("""\
-            def a_func(param=None):
-                print(param)
-            a_func()
-        """))
-        self._inline2(self.mod, self.mod.read().index("a_func") + 1)
-        self.assertEqual("print(None)\n", self.mod.read())
+        for signature in ("param=None", "param: Optional[int] = None"):
+            with self.subTest(signature=signature):
+                self.mod.write(dedent(f"""\
+                    def a_func({signature}):
+                        print(param)
+                    a_func()
+                """))
+                self._inline2(self.mod, self.mod.read().index("a_func") + 1)
+                self.assertEqual("print(None)\n", self.mod.read())
 
     def test_overriding_default_arguments(self):
-        self.mod.write(dedent("""\
-            def a_func(param1=1, param2=2):
-                print(param1, param2)
-            a_func(param2=3)
-        """))
-        self._inline2(self.mod, self.mod.read().index("a_func") + 1)
-        self.assertEqual("print(1, 3)\n", self.mod.read())
+        for signature in ("param1=1, param2=2", "param1=1, param2: int = 2"):
+            with self.subTest(signature=signature):
+                self.mod.write(dedent(f"""\
+                    def a_func({signature}):
+                        print(param1, param2)
+                    a_func(param2=3)
+                """))
+                self._inline2(self.mod, self.mod.read().index("a_func") + 1)
+                self.assertEqual("print(1, 3)\n", self.mod.read())
 
     def test_arguments_containing_comparisons(self):
         self.mod.write(dedent("""\
@@ -938,23 +958,6 @@ class InlineTest(unittest.TestCase):
         with self.assertRaises(rope.base.exceptions.RefactoringError):
             self._inline2(self.mod, self.mod.read().index("a_func") + 1)
 
-    # TODO: inlining on function parameters
-    def xxx_test_inlining_function_default_parameters(self):
-        self.mod.write(dedent("""\
-            def a_func(p1=1):
-                pass
-            a_func()
-        """))
-        self._inline2(self.mod, self.mod.read().index("p1") + 1)
-        self.assertEqual(
-            dedent("""\
-                def a_func(p1=1):
-                    pass
-                a_func()
-            """),
-            self.mod.read(),
-        )
-
     def test_simple_inlining_after_extra_indented_lines(self):
         self.mod.write(dedent("""\
             def a_func():
@@ -1061,7 +1064,6 @@ class InlineTest(unittest.TestCase):
         """))
         self._inline2(self.mod, self.mod.read().index("a_func") + 1)
         self.assertEqual(
-            "a = 1\\\n    + 2\n",
             dedent("""\
                 a = 1\\
                     + 2
@@ -1069,7 +1071,7 @@ class InlineTest(unittest.TestCase):
             self.mod.read(),
         )
 
-    def test_a_function_with_pass_body(self):
+    def test_inlining_function_without_return_into_assignment(self):
         self.mod.write(dedent("""\
             def a_func():
                 print(1)
@@ -1185,8 +1187,15 @@ class InlineTest(unittest.TestCase):
             pkg.mod3.f()
         """))
         self._inline2(self.mod, self.mod.read().index("f(") + 1)
-        # Cannot determine the exact import
-        self.assertTrue("\n\nprint(mod4.var)\n" in self.mod.read())
+        self.assertEqual(
+            dedent("""\
+                import pkg.mod3
+                from pkg import mod4
+
+                print(mod4.var)
+            """),
+            self.mod.read(),
+        )
 
     def test_adding_needed_imports_for_elements_in_source(self):
         self.mod.write(dedent("""\
@@ -1550,7 +1559,6 @@ class InlineTest(unittest.TestCase):
         )
         self.assertEqual(expected, refactored)
 
-    @testutils.only_for_versions_higher("3.6")
     def test_inlining_into_format_string(self):
         code = dedent("""\
             var = 123
@@ -1564,7 +1572,6 @@ class InlineTest(unittest.TestCase):
 
         self.assertEqual(expected, refactored)
 
-    @testutils.only_for_versions_higher("3.6")
     def test_inlining_into_format_string_containing_quotes(self):
         code = dedent('''\
             var = 123
@@ -1582,153 +1589,6 @@ class InlineTest(unittest.TestCase):
 
         self.assertEqual(expected, refactored)
 
-    def test_parameters_with_the_same_name_as_passed_with_type_hints(self):
-        self.mod.write(dedent("""\
-            def a_func(var: int):
-                print(var)
-            var = 1
-            a_func(var)
-        """))
-        self._inline2(self.mod, self.mod.read().index("a_func") + 1)
-        self.assertEqual(
-            dedent("""\
-                var = 1
-                print(var)
-            """),
-            self.mod.read(),
-        )
-
-    def test_parameters_with_the_same_name_as_passed_as_kwargs_with_type_hints(self):
-        self.mod.write(dedent("""\
-            def a_func(var: int):
-                print(var)
-            var = 1
-            a_func(var=var)
-        """))
-        self._inline2(self.mod, self.mod.read().index("a_func") + 1)
-        self.assertEqual(
-            dedent("""\
-                var = 1
-                print(var)
-            """),
-            self.mod.read(),
-        )
-
-    def test_simple_parameters_renaming_with_type_hints(self):
-        self.mod.write(dedent("""\
-            def a_func(param: int):
-                print(param)
-            var = 1
-            a_func(var)
-        """))
-        self._inline2(self.mod, self.mod.read().index("a_func") + 1)
-        self.assertEqual(
-            dedent("""\
-                var = 1
-                print(var)
-            """),
-            self.mod.read(),
-        )
-
-    def test_simple_parameters_renaming_for_multiple_params_with_type_hints(self):
-        self.mod.write(dedent("""\
-            def a_func(param1, param2: int):
-                p = param1 + param2
-            var1 = 1
-            var2 = 1
-            a_func(var1, var2)
-        """))
-        self._inline2(self.mod, self.mod.read().index("a_func") + 1)
-        self.assertEqual(
-            dedent("""\
-                var1 = 1
-                var2 = 1
-                p = var1 + var2
-            """),
-            self.mod.read(),
-        )
-
-    def test_parameters_renaming_for_passed_constants_with_type_hints(self):
-        self.mod.write(dedent("""\
-            def a_func(param: int):
-                print(param)
-            a_func(1)
-        """))
-        self._inline2(self.mod, self.mod.read().index("a_func") + 1)
-        self.assertEqual("print(1)\n", self.mod.read())
-
-    def test_parameters_renaming_for_passed_statements_with_type_hints(self):
-        self.mod.write(dedent("""\
-            def a_func(param: int):
-                print(param)
-            a_func((1 + 2) / 3)
-        """))
-        self._inline2(self.mod, self.mod.read().index("a_func") + 1)
-        self.assertEqual(
-            dedent("""\
-                print((1 + 2) / 3)
-            """),
-            self.mod.read(),
-        )
-
-    def test_simple_parameters_renaming_for_multiple_params_using_keywords_with_type_hints(
-        self,
-    ):
-        self.mod.write(dedent("""\
-            def a_func(param1, param2: int):
-                p = param1 + param2
-            var1 = 1
-            var2 = 1
-            a_func(param2=var1, param1=var2)
-        """))
-        self._inline2(self.mod, self.mod.read().index("a_func") + 1)
-        self.assertEqual(
-            dedent("""\
-                var1 = 1
-                var2 = 1
-                p = var2 + var1
-            """),
-            self.mod.read(),
-        )
-
-    def test_simple_params_renaming_for_multi_params_using_mixed_keywords_with_type_hints(
-        self,
-    ):
-        self.mod.write(dedent("""\
-            def a_func(param1, param2: int):
-                p = param1 + param2
-            var1 = 1
-            var2 = 1
-            a_func(var2, param2=var1)
-        """))
-        self._inline2(self.mod, self.mod.read().index("a_func") + 1)
-        self.assertEqual(
-            dedent("""\
-                var1 = 1
-                var2 = 1
-                p = var2 + var1
-            """),
-            self.mod.read(),
-        )
-
-    def test_simple_putting_in_default_arguments_with_type_hints(self):
-        self.mod.write(dedent("""\
-            def a_func(param: Optional[int] = None):
-                print(param)
-            a_func()
-        """))
-        self._inline2(self.mod, self.mod.read().index("a_func") + 1)
-        self.assertEqual("print(None)\n", self.mod.read())
-
-    def test_overriding_default_arguments_with_type_hints(self):
-        self.mod.write(dedent("""\
-            def a_func(param1=1, param2: int = 2):
-                print(param1, param2)
-            a_func(param2=3)
-        """))
-        self._inline2(self.mod, self.mod.read().index("a_func") + 1)
-        self.assertEqual("print(1, 3)\n", self.mod.read())
-
     def test_dictionary_with_inline_comment(self):
         code = dedent("""\
             myvar = {
@@ -1744,71 +1604,54 @@ class InlineTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
-    def test_function_call_with_callsite_inline_comment(self):
-        code = dedent("""\
-            def a_func(arg1, arg2):
-                return arg1 + arg2 + 1
-            myvar = a_func(
-                1,  # some comment
-                2,  # another comment
-            )
-        """)
-        refactored = self._inline(code, code.index("a_func") + 1)
+    def test_function_call_with_comments(self):
+        cases = {
+            "callsite_inline": dedent("""\
+                def a_func(arg1, arg2):
+                    return arg1 + arg2 + 1
+                myvar = a_func(
+                    1,  # some comment
+                    2,  # another comment
+                )
+            """),
+            "callsite_interline": dedent("""\
+                def a_func(arg1, arg2):
+                    return arg1 + arg2 + 1
+                myvar = a_func(
+                    # some comment
+                    1,
+                    # another comment
+                    2,
+                    # another comment
+                )
+            """),
+            "defsite_inline": dedent("""\
+                def a_func(
+                    arg1,   # noqa
+                    arg2,
+                ):
+                    return arg1 + arg2 + 1
+                myvar = a_func(1, 2)
+            """),
+            "defsite_interline": dedent("""\
+                def a_func(
+                    # blah
+                    arg1,
+                    # blah blah
+                    arg2,
+                    # blah blah
+                ):
+                    return arg1 + arg2 + 1
+                myvar = a_func(1, 2)
+            """),
+        }
         expected = dedent("""\
             myvar = 1 + 2 + 1
         """)
-        self.assertEqual(expected, refactored)
-
-    def test_function_call_with_callsite_interline_comment(self):
-        code = dedent("""\
-            def a_func(arg1, arg2):
-                return arg1 + arg2 + 1
-            myvar = a_func(
-                # some comment
-                1,
-                # another comment
-                2,
-                # another comment
-            )
-        """)
-        refactored = self._inline(code, code.index("a_func") + 1)
-        expected = dedent("""\
-            myvar = 1 + 2 + 1
-        """)
-        self.assertEqual(expected, refactored)
-
-    def test_function_call_with_defsite_inline_comment(self):
-        code = dedent("""\
-            def a_func(
-                arg1,   # noqa
-                arg2,
-            ):
-                return arg1 + arg2 + 1
-            myvar = a_func(1, 2)
-        """)
-        refactored = self._inline(code, code.index("a_func") + 1)
-        expected = dedent("""\
-            myvar = 1 + 2 + 1
-        """)
-        self.assertEqual(expected, refactored)
-
-    def test_function_call_with_defsite_interline_comment(self):
-        code = dedent("""\
-            def a_func(
-                # blah
-                arg1,
-                # blah blah
-                arg2,
-                # blah blah
-            ):
-                return arg1 + arg2 + 1
-            myvar = a_func(1, 2)
-        """)
-        refactored = self._inline(code, code.index("a_func") + 1)
-        expected = dedent("""\
-            myvar = 1 + 2 + 1
-        """)
-        self.assertEqual(expected, refactored)
+        for comment_placement, code in cases.items():
+            with self.subTest(comment_placement=comment_placement):
+                refactored = self._inline(code, code.index("a_func") + 1)
+                self.assertEqual(expected, refactored)
 
     def test_function_call_with_posonlyargs(self):
         code = dedent("""\
@@ -1823,24 +1666,24 @@ class InlineTest(unittest.TestCase):
         self.assertEqual(expected, refactored)
 
     def test_function_call_with_kwonlyargs(self):
-        code = dedent("""\
-            def a_func(arg1, *, arg2):
-                return arg1 + arg2 + 1
-            myvar = a_func(1, arg2=2)
-        """)
-        with self.assertRaises(rope.base.exceptions.RefactoringError):
-            refactored = self._inline(code, code.index("a_func") + 1)
+        cases = {
+            "required": dedent("""\
+                def a_func(arg1, *, arg2):
+                    return arg1 + arg2 + 1
+                myvar = a_func(1, arg2=2)
+            """),
+            "with_default": dedent("""\
+                def a_func(arg1, *, arg2=2):
+                    return arg1 + arg2 + 1
+                myvar = a_func(1)
+            """),
+        }
+        for kwonlyarg, code in cases.items():
+            with self.subTest(kwonlyarg=kwonlyarg):
+                with self.assertRaises(rope.base.exceptions.RefactoringError):
+                    self._inline(code, code.index("a_func") + 1)
 
-    def test_function_call_with_kwonlyargs2(self):
-        code = dedent("""\
-            def a_func(arg1, *, arg2=2):
-                return arg1 + arg2 + 1
-            myvar = a_func(1)
-        """)
-        with self.assertRaises(rope.base.exceptions.RefactoringError):
-            refactored = self._inline(code, code.index("a_func") + 1)
-
-    @testutils.only_for_versions_higher("3.12")
+    @testutils.only_for("3.12")
     def test_inlining_with_fstring_nested_quotes(self):
         code = dedent('''\
             s = "hello"
