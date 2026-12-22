@@ -5,7 +5,7 @@ from rope.base import exceptions, libutils
 from rope.base.builtins import BuiltinClass, File
 from rope.base.pycore import _TextChangeDetector
 from rope.base.pynamesdef import AssignedName
-from rope.base.pyobjects import AbstractFunction, get_base_type
+from rope.base.pyobjects import AbstractFunction, get_base_type, get_unknown
 from ropetest import testutils
 
 
@@ -1067,15 +1067,32 @@ class PyCoreInProjectsTest(unittest.TestCase):
         pkg_object = self.project.get_module("pkg")
         self.assertTrue("a_var" in pkg_object)
 
-    # Python 2 implicit relative import semantics (`import mod1` from pkg/mod2.py)
-    def test_relative_imports(self):
+    def test_no_implicit_relative_imports_in_packages(self):
+        # Python 3: "import mod1" in pkg/mod2.py is an absolute import
         pkg = testutils.create_package(self.project, "pkg")
-        mod1 = testutils.create_module(self.project, "mod1", pkg)
+        testutils.create_module(self.project, "mod1", pkg)
         mod2 = testutils.create_module(self.project, "mod2", pkg)
         mod2.write("import mod1\n")
-        mod1_object = self.pycore.resource_to_pyobject(mod1)
         mod2_object = self.pycore.resource_to_pyobject(mod2)
-        self.assertEqual(mod1_object, mod2_object.get_attributes()["mod1"].get_object())
+        self.assertEqual(get_unknown(), mod2_object["mod1"].get_object())
+        top_level_mod1 = testutils.create_module(self.project, "mod1")
+        mod2_object = self.pycore.resource_to_pyobject(mod2)
+        self.assertEqual(
+            self.pycore.resource_to_pyobject(top_level_mod1),
+            mod2_object["mod1"].get_object(),
+        )
+
+    def test_importing_siblings_outside_packages(self):
+        # Python puts the directory of a script first on sys.path, so
+        # modules in a plain directory can import their siblings.
+        scripts = self.project.root.create_folder("scripts")
+        helper = testutils.create_module(self.project, "helper", scripts)
+        main = testutils.create_module(self.project, "main", scripts)
+        main.write("import helper\n")
+        main_object = self.pycore.resource_to_pyobject(main)
+        self.assertEqual(
+            self.pycore.resource_to_pyobject(helper), main_object["helper"].get_object()
+        )
 
     def test_relative_froms(self):
         pkg = testutils.create_package(self.project, "pkg")
@@ -1085,7 +1102,7 @@ class PyCoreInProjectsTest(unittest.TestCase):
             def a_func():
                 pass
         """))
-        mod2.write("from mod1 import a_func\n")
+        mod2.write("from .mod1 import a_func\n")
         mod1_object = self.pycore.resource_to_pyobject(mod1)
         mod2_object = self.pycore.resource_to_pyobject(mod2)
         self.assertEqual(
@@ -1096,7 +1113,7 @@ class PyCoreInProjectsTest(unittest.TestCase):
         pkg = testutils.create_package(self.project, "pkg")
         mod1 = testutils.create_module(self.project, "mod1", pkg)
         mod2 = testutils.create_module(self.project, "mod2", pkg)
-        mod2.write("import mod1\n")
+        mod2.write("from . import mod1\n")
         mod1_object = self.pycore.resource_to_pyobject(mod1)
         mod2_object = libutils.get_string_module(self.project, mod2.read(), mod2)
         self.assertEqual(mod1_object, mod2_object["mod1"].get_object())
@@ -1105,7 +1122,7 @@ class PyCoreInProjectsTest(unittest.TestCase):
         pkg = testutils.create_package(self.project, "pkg")
         mod1 = testutils.create_module(self.project, "mod1", pkg)
         mod2 = testutils.create_module(self.project, "mod2", pkg)
-        mod2.write("import mod1\n")
+        mod2.write("from . import mod1\n")
         mod1_object = self.pycore.resource_to_pyobject(mod1)
         mod2_scope = libutils.get_string_scope(self.project, mod2.read(), mod2)
         self.assertEqual(mod1_object, mod2_scope["mod1"].get_object())
