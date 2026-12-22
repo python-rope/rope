@@ -485,17 +485,18 @@ class ProjectTest(unittest.TestCase):
         sample_file.write(b"1\nx\r")
         self.assertEqual((b"1\nx\r"), sample_file.read_bytes())
 
-    # Python itself ignores a UTF-8 BOM at the start of a source file, but
-    # File.read() keeps it.  (Should rope strip it, write() would also
-    # have to restore it, not to change the user's file.)
-    @unittest.expectedFailure
-    def test_file_encoding_reading_for_notepad_styles(self):
-        sample_file = self.project.root.create_file("my_file.txt")
-        contents = "#\N{LATIN SMALL LETTER I WITH DIAERESIS}\n"
-        file = open(sample_file.real_path, "wb")
-        file.write(contents.encode("utf-8-sig"))
-        file.close()
-        self.assertEqual(contents, sample_file.read())
+    def test_writing_keeps_the_utf8_bom(self):
+        # Files saved by some Windows tools start with a UTF-8 BOM.
+        # File.read() keeps it, so that writing a changed text back (as
+        # every refactoring does) does not silently remove it.
+        sample_file = self.project.root.create_file("my_file.py")
+        with open(sample_file.real_path, "wb") as file:
+            file.write("a = '\N{LATIN SMALL LETTER I WITH DIAERESIS}'\n".encode("utf-8-sig"))
+        sample_file.write(sample_file.read().replace("a = ", "b = "))
+        self.assertEqual(
+            "b = '\N{LATIN SMALL LETTER I WITH DIAERESIS}'\n".encode("utf-8-sig"),
+            sample_file.read_bytes(),
+        )
 
     def test_using_project_get_file(self):
         myfile = self.project.get_file(self.sample_file)

@@ -493,6 +493,13 @@ class PyCoreTest(unittest.TestCase):
         mod.write(contents)
         self.project.get_module("mod")
 
+    def test_module_starting_with_utf8_bom(self):
+        mod = testutils.create_module(self.project, "mod")
+        with open(mod.real_path, "wb") as file:
+            file.write("def a_func():\n    pass\n".encode("utf-8-sig"))
+        pymod = self.project.get_module("mod")
+        self.assertIsInstance(pymod["a_func"].get_object(), AbstractFunction)
+
     def test_global_keyword(self):
         code = dedent("""\
             a_var = 1
