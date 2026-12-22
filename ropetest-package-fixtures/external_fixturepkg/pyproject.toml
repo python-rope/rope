@@ -11,8 +11,5 @@ requires-python = ">= 3.7"
 
 dependencies = [ ]
 
-[project.scripts]
-pyproject-build = "build.__main__:entrypoint"
-
 [tool.flit.sdist]
 exclude = ["**/__pycache__", "**/*.egg-info"]
