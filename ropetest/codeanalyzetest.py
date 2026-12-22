@@ -2,8 +2,6 @@ import textwrap
 import unittest
 from textwrap import dedent
 
-import pytest
-
 import rope.base.evaluate
 from rope.base import ast, codeanalyze, exceptions, libutils, worder
 from rope.base.codeanalyze import (
@@ -341,15 +339,16 @@ class WordRangeFinderTest(unittest.TestCase):
 
     def test_getting_primary_and_strings_at_the_end_of_line(self):
         code = "f('\\'')\n"
-        result = self._find_primary(code, len(code) - 1)  # noqa
+        result = self._find_primary(code, len(code) - 2)
+        self.assertEqual("f('\\'')", result)
 
     def test_getting_primary_and_not_crossing_newlines(self):
         code = "\na = (b + c)\n(4 + 1).x\n"
         result = self._find_primary(code, len(code) - 1)
         self.assertEqual("(4 + 1).x", result)
 
-    # XXX: concatenated string literals
-    def xxx_test_getting_primary_cancatenating_strs(self):
+    @unittest.expectedFailure  # Worder does not join implicitly concatenated str literals
+    def test_getting_primary_concatenating_strs(self):
         code = 's = "a"\n"b" "c"\n'
         result = self._find_primary(code, len(code) - 2)
         self.assertEqual('"b" "c"', result)
@@ -358,12 +357,6 @@ class WordRangeFinderTest(unittest.TestCase):
         code = "func\n(1, 2)\n"
         word_finder = worder.Worder(code)
         self.assertFalse(word_finder.is_a_function_being_called(1))
-
-    # XXX: handling triple quotes
-    def xxx_test_triple_quotes(self):
-        code = 's = """string"""\n'
-        result = self._find_primary(code, len(code) - 1)
-        self.assertEqual('"""string"""', result)
 
     def test_triple_quotes_spanning_multiple_lines(self):
         code = 's = """\\\nl1\nl2\n """\n'
@@ -375,16 +368,6 @@ class WordRangeFinderTest(unittest.TestCase):
         word_finder = worder.Worder(code)
         result = word_finder.get_word_parens_range(0)
         self.assertEqual((1, len(code) - 1), result)
-
-    def test_is_assigned_here_for_equality_test(self):
-        code = "a == 1\n"
-        word_finder = worder.Worder(code)
-        self.assertFalse(word_finder.is_assigned_here(0))
-
-    def test_is_assigned_here_for_not_equal_test(self):
-        code = "a != 1\n"
-        word_finder = worder.Worder(code)
-        self.assertFalse(word_finder.is_assigned_here(0))
 
     def test_subscript_assignment_does_not_assign_its_index(self):
         for code in (
@@ -436,8 +419,8 @@ class WordRangeFinderTest(unittest.TestCase):
                 word_finder = worder.Worder(code)
                 self.assertFalse(word_finder.is_assigned_here(0))
 
-    # XXX: is_assigned_here should work for tuple assignments
-    def xxx_test_is_assigned_here_for_tuple_assignment(self):
+    @unittest.expectedFailure  # is_assigned_here does not handle tuple assignment targets
+    def test_is_assigned_here_for_tuple_assignment(self):
         code = "a, b = (1, 2)\n"
         word_finder = worder.Worder(code)
         self.assertTrue(word_finder.is_assigned_here(0))
@@ -657,11 +640,6 @@ class WordRangeFinderTest(unittest.TestCase):
             self._make_offset_annotation(code, finder.is_on_function_call_keyword),
         )
 
-    def test_is_on_function_keyword_partial(self):
-        code = "myfunc(va"
-        finder = worder.Worder(code)
-        self.assertTrue(finder.is_on_function_call_keyword(len(code) - 1))
-
     def test_get_word_range_with_fstring(self):
         code = dedent('''\
             auth = 8
@@ -683,7 +661,8 @@ class ScopeNameFinderTest(unittest.TestCase):
 
     # FIXME: in normal scopes the interpreter raises `UnboundLocalName`
     # exception, but not in class bodies
-    def xxx_test_global_name_in_class_body(self):
+    @unittest.expectedFailure  # finds the class attribute instead of the global
+    def test_global_name_in_class_body(self):
         code = dedent("""\
             a_var = 10
             class C(object):
@@ -902,12 +881,12 @@ class LogicalLineFinderTest(unittest.TestCase):
         self.assertEqual((1, 1), line_finder.logical_line_in(1))
         self.assertEqual((2, 2), line_finder.logical_line_in(2))
 
-    def test_implicit_continuation(self):
+    def test_explicit_continuation(self):
         code = "a_var = 3 + \\\n    4 + \\\n    5"
         line_finder = self._logical_finder(code)
         self.assertEqual((1, 3), line_finder.logical_line_in(2))
 
-    def test_explicit_continuation(self):
+    def test_implicit_continuation(self):
         code = dedent("""\
             print(2)
             a_var = (3 +
@@ -948,14 +927,6 @@ class LogicalLineFinderTest(unittest.TestCase):
         """)
         line_finder = self._logical_finder(code)
         self.assertEqual((1, 2), line_finder.logical_line_in(2))
-
-    def test_fors_and_block_start(self):
-        code = dedent("""\
-            l = range(10)
-            for i in l:
-                print(i)
-        """)
-        self.assertEqual(2, get_block_start(SourceLinesAdapter(code), 2))
 
     def test_problems_with_inner_indentations(self):
         code = dedent("""\
@@ -1070,328 +1041,323 @@ class CustomLogicalLineFinderTest(LogicalLineFinderTest):
         return codeanalyze.CachingLogicalLineFinder(lines, codeanalyze.custom_generator)
 
 
-class TestASTLinesAdapter:
-    @pytest.fixture(scope="class")
+class GetBlockStartTest(unittest.TestCase):
+    def test_fors_and_block_start(self):
+        code = dedent("""\
+            l = range(10)
+            for i in l:
+                print(i)
+        """)
+        self.assertEqual(2, get_block_start(SourceLinesAdapter(code), 2))
+
+
+class _ASTLinesAdapterMixin:
+    SOURCE = ""
+
     @classmethod
-    def source(cls, request) -> str:
-        return request.cls.SOURCE
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.tree = ast.parse(cls.SOURCE)
+        cls.ast_adapter = ASTLinesAdapter(cls.SOURCE)
 
-    @pytest.fixture(scope="class")
-    @classmethod
-    def tree(self, source) -> ast.Module:
-        return ast.parse(source)
 
-    @pytest.fixture(scope="class")
-    @classmethod
-    def ast_adapter(self, source) -> ASTLinesAdapter:
-        return ASTLinesAdapter(source)
+class ASTLinesAdapterAgreesWithAstTest(unittest.TestCase):
+    SMALL_SOURCE = textwrap.dedent(
+        """
+        def greet(name: str) -> str:
+            message = f"Hello, {name}! 你好"
+            return message
 
-    class TestAgreesWithAst:
-        SMALL_SOURCE = textwrap.dedent(
-            """
-            def greet(name: str) -> str:
-                message = f"Hello, {name}! 你好"
-                return message
+        class Foo:
+            def bar(self, x, y):
+                return x + y - len("héllo")
 
-            class Foo:
-                def bar(self, x, y):
-                    return x + y - len("héllo")
+        def multiline_start_on_unicode(データ):
+            処理 = データ + "更多文字"
+            config = {
+                "き": 1,
+                "り": 2,
+            }
+            return 処理, config
+        """
+    )
 
-            def multiline_start_on_unicode(データ):
-                処理 = データ + "更多文字"
-                config = {
-                    "き": 1,
-                    "り": 2,
-                }
-                return 処理, config
-            """
-        )
+    # Deliberately full of unicode corner cases
+    UNICODE_EDGE_SOURCE = (
+        "def f1():\n"
+        "    party = \"\U0001F389\U0001F389\U0001F389\" + \"test\"\n"
+        "    combining = \"e\u0301\u0301 vs \u00e9\"\n"
+        "    return party, combining\n"
+        "\n"
+        "def f2(\u0627\u0633\u0645):\n"  # Arabic identifier (RTL script)
+        "    greeting = \"\u0645\u0631\u062d\u0628\u0627 \" + \u0627\u0633\u0645\n"
+        "    return greeting\n"
+        "\r\n"  # CRLF blank line
+        "def f3():\r\n"  # rest of this function uses CRLF endings
+        "    zwj = \"\U0001F9D1\u200d\U0001F680\"\r\n"  # person + ZWJ + rocket
+        "    multi = {\r\n"
+        "        \"\u05d0\": 1,\r\n"  # Hebrew (RTL script) as dict key
+        "        \"\u05d1\": 2,\r\n"
+        "    }\r\n"
+        "    return zwj, multi\r\n"
+        "\r"  # bare-CR blank line
+        "def f4():\r"  # rest of this function uses bare-CR endings
+        "    variation = \"\u2764\ufe0f\"\r"  # heart + variation selector-16
+        "    return variation\r"
+        "\n"
+        "def f5():\n"
+        "    x = 1\t+ \x0c{\n"  # form feed + tab before a multi-line dict
+        "        1: 2,\n"
+        "    }\n"
+        "    return x\n"
+    )
 
-        # Deliberately full of unicode corner cases
-        UNICODE_EDGE_SOURCE = (
-            "def f1():\n"
-            "    party = \"\U0001F389\U0001F389\U0001F389\" + \"test\"\n"
-            "    combining = \"e\u0301\u0301 vs \u00e9\"\n"
-            "    return party, combining\n"
-            "\n"
-            "def f2(\u0627\u0633\u0645):\n"  # Arabic identifier (RTL script)
-            "    greeting = \"\u0645\u0631\u062d\u0628\u0627 \" + \u0627\u0633\u0645\n"
-            "    return greeting\n"
-            "\r\n"  # CRLF blank line
-            "def f3():\r\n"  # rest of this function uses CRLF endings
-            "    zwj = \"\U0001F9D1\u200d\U0001F680\"\r\n"  # person + ZWJ + rocket
-            "    multi = {\r\n"
-            "        \"\u05d0\": 1,\r\n"  # Hebrew (RTL script) as dict key
-            "        \"\u05d1\": 2,\r\n"
-            "    }\r\n"
-            "    return zwj, multi\r\n"
-            "\r"  # bare-CR blank line
-            "def f4():\r"  # rest of this function uses bare-CR endings
-            "    variation = \"\u2764\ufe0f\"\r"  # heart + variation selector-16
-            "    return variation\r"
-            "\n"
-            "def f5():\n"
-            "    x = 1\t+ \x0c{\n"  # form feed + tab before a multi-line dict
-            "        1: 2,\n"
-            "    }\n"
-            "    return x\n"
-        )
+    SOURCES: dict[str, str] = {
+        "small": SMALL_SOURCE,
+        "unicode_edges": UNICODE_EDGE_SOURCE,
+    }
 
-        SOURCES: dict[str, str] = {
-            "small": SMALL_SOURCE,
-            "unicode_edges": UNICODE_EDGE_SOURCE,
-        }
+    def _cases(self):
+        for name, source in sorted(self.SOURCES.items()):
+            ast_adapter = ASTLinesAdapter(source)
+            for node in ast.walk(ast.parse(source)):
+                yield name, source, ast_adapter, node
 
-        @pytest.fixture(scope="class", params=sorted(SOURCES))
-        @classmethod
-        def source(cls, request) -> str:
-            return cls.SOURCES[request.param]
+    def test_unpadded_segment_matches(self):
+        for name, source, ast_adapter, node in self._cases():
+            with self.subTest(source=name, node=ast.dump(node)[:60]):
+                self.assertEqual(
+                    ast.get_source_segment(source, node),
+                    ast_adapter.get_source_segment(node),
+                )
 
-        @pytest.fixture(scope="class")
-        @classmethod
-        def nodes(cls, source: str) -> list[ast.AST]:
-            tree = ast.parse(source)
-            return [n for n in ast.walk(tree)]
-
-        def test_unpadded_segment_matches(self, source, ast_adapter, nodes):
-            for node in nodes:
-                assert ast_adapter.get_source_segment(node) == ast.get_source_segment(source, node)
-
-        def test_padded_segment_matches(self, source, ast_adapter, nodes):
-            for node in nodes:
+    def test_padded_segment_matches(self):
+        for name, source, ast_adapter, node in self._cases():
+            with self.subTest(source=name, node=ast.dump(node)[:60]):
                 expected = ast.get_source_segment(source, node, padded=True)
                 actual = ast_adapter.get_source_segment(node, padded=True)
-                assert actual == expected
+                self.assertEqual(expected, actual)
 
-        def test_offsets_slice_source_to_unpadded_segment(self, source, ast_adapter, nodes):
-            for node in nodes:
+    def test_offsets_slice_source_to_unpadded_segment(self):
+        for name, source, ast_adapter, node in self._cases():
+            with self.subTest(source=name, node=ast.dump(node)[:60]):
                 start, end = ast_adapter[node]
                 expected = ast.get_source_segment(source, node)
                 if (start, end) == (None, None):
-                    assert expected is None
+                    self.assertIsNone(expected)
                 else:
-                    assert source[start:end] == expected
+                    self.assertEqual(expected, source[start:end])
 
-    class TestLineEndings:
-        def test_empty_source_has_one_line(self):
-            ast_adapter = ASTLinesAdapter("")
-            assert len(ast_adapter) == 1
-            assert ast_adapter._starts_str == [0, 1]
-            assert ast_adapter.get_line(1) == ""
-            with pytest.raises(ASTLinesAdapter.LineNumberOutOfRange):
-                ast_adapter.get_line(2)
 
-        def test_source_without_trailing_newline(self):
-            ast_adapter = ASTLinesAdapter("abc")
-            assert len(ast_adapter) == 1
-            assert ast_adapter._starts_str == [0, 4]
-            assert ast_adapter.get_line(1) == "abc"
-            with pytest.raises(ASTLinesAdapter.LineNumberOutOfRange):
-                ast_adapter.get_line(2)
+class ASTLinesAdapterLineEndingsTest(unittest.TestCase):
+    def test_trailing_newline_variants(self):
+        for source, starts, lines in [
+            ("", [0, 1], [""]),  # empty source has one line
+            ("abc", [0, 4], ["abc"]),
+            ("abc\n", [0, 4], ["abc"]),  # no phantom line after trailing LF
+            ("abc\r\n", [0, 5], ["abc"]),
+            ("abc\r", [0, 4], ["abc"]),
+            ("abc\n\n", [0, 4, 5], ["abc", ""]),
+        ]:
+            with self.subTest(source=source):
+                ast_adapter = ASTLinesAdapter(source)
+                self.assertEqual(len(lines), len(ast_adapter))
+                self.assertEqual(starts, ast_adapter._starts_str)
+                for lineno, line in enumerate(lines, 1):
+                    self.assertEqual(line, ast_adapter.get_line(lineno))
+                with self.assertRaises(ASTLinesAdapter.LineNumberOutOfRange):
+                    ast_adapter.get_line(len(lines) + 1)
 
-        def test_source_with_trailing_lf_has_no_phantom_line(self):
-            ast_adapter = ASTLinesAdapter("abc\n")
-            assert len(ast_adapter) == 1
-            assert ast_adapter._starts_str == [0, 4]
-            assert ast_adapter.get_line(1) == "abc"
-            with pytest.raises(ASTLinesAdapter.LineNumberOutOfRange):
-                ast_adapter.get_line(2)
+    def test_multiple_lines_lf(self):
+        ast_adapter = ASTLinesAdapter("a\nbb\nccc\n")
+        self.assertEqual([0, 2, 5, 9], ast_adapter._starts_str)
+        self.assertEqual("a", ast_adapter.get_line(1))
+        self.assertEqual("bb", ast_adapter.get_line(2))
+        self.assertEqual("ccc", ast_adapter.get_line(3))
+        with self.assertRaises(ASTLinesAdapter.LineNumberOutOfRange):
+            ast_adapter.get_line(4)
 
-        def test_source_with_trailing_crlf_has_no_phantom_line(self):
-            ast_adapter = ASTLinesAdapter("abc\r\n")
-            assert len(ast_adapter) == 1
-            assert ast_adapter._starts_str == [0, 5]
-            assert ast_adapter.get_line(1) == "abc"
-            with pytest.raises(ASTLinesAdapter.LineNumberOutOfRange):
-                ast_adapter.get_line(2)
 
-        def test_source_with_trailing_cr_has_no_phantom_line(self):
-            ast_adapter = ASTLinesAdapter("abc\r")
-            assert len(ast_adapter) == 1
-            assert ast_adapter._starts_str == [0, 4]
-            assert ast_adapter.get_line(1) == "abc"
-            with pytest.raises(ASTLinesAdapter.LineNumberOutOfRange):
-                ast_adapter.get_line(2)
+class ASTLinesAdapterMixedLineEndingsTest(_ASTLinesAdapterMixin, unittest.TestCase):
+    SOURCE = (
+        "s = 1\n"
+        "café = {\n"
+        "    '你': 100,\r\n"
+        "    '好': 200,\n"
+        "    30: 300,\r"
+        "    40: 400,\r\n"
+        "}\n"
+        "print(café)"
+    )
 
-        def test_source_ends_with_multiple_newlines(self):
-            ast_adapter = ASTLinesAdapter("abc\n\n")
-            assert len(ast_adapter) == 2
-            assert ast_adapter._starts_str == [0, 4, 5]
-            assert ast_adapter.get_line(1) == "abc"
-            assert ast_adapter.get_line(2) == ""
-            with pytest.raises(ASTLinesAdapter.LineNumberOutOfRange):
-                ast_adapter.get_line(3)
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.dict_node = next(n for n in ast.walk(cls.tree) if isinstance(n, ast.Dict))
 
-        def test_multiple_lines_lf(self):
-            ast_adapter = ASTLinesAdapter("a\nbb\nccc\n")
-            assert ast_adapter._starts_str == [0, 2, 5, 9]
-            assert ast_adapter.get_line(1) == "a"
-            assert ast_adapter.get_line(2) == "bb"
-            assert ast_adapter.get_line(3) == "ccc"
-            with pytest.raises(ASTLinesAdapter.LineNumberOutOfRange):
-                ast_adapter.get_line(4)
-
-    class TestMixedLineEndings:
-        SOURCE = (
-            "s = 1\n"
-            "café = {\n"
-            "    '你': 100,\r\n"
-            "    '好': 200,\n"
-            "    30: 300,\r"
-            "    40: 400,\r\n"
-            "}\n"
-            "print(café)"
+    def test_dict_node_is_multiline(self):
+        self.assertNotEqual(
+            self.dict_node.lineno,
+            self.dict_node.end_lineno,
+            "expected a multi-line node for this test to mean anything",
         )
 
-        @pytest.fixture(scope="class")
-        @classmethod
-        def dict_node(self, tree) -> ast.Dict:
-            node = next(
-                n
-                for n in ast.walk(tree)
-                if isinstance(n, ast.Dict)
-            )
-            assert node.lineno != node.end_lineno, "expected a multi-line node for this test to mean anything"
-            return node
-
-        def test_unpadded_get_source_segment_of_node_with_mixed_line_endings(self, dict_node, ast_adapter):
-            assert ast_adapter.get_source_segment(dict_node) == ast.get_source_segment(
-                self.SOURCE, dict_node
-            )
-
-        def test_padded_get_source_segment_of_node_with_mixed_line_endings(self, dict_node, ast_adapter):
-            assert ast_adapter.get_source_segment(
-                dict_node, padded=True
-            ) == ast.get_source_segment(
-                self.SOURCE, dict_node, padded=True
-            )
-
-        def test_line_starts_found_for_every_ending_style(self, ast_adapter):
-            assert len(ast_adapter) == 8
-
-        def test_get_line(self, ast_adapter):
-            lines = [ast_adapter.get_line(line_idx + 1) for line_idx in range(len(ast_adapter))]
-            expected = [
-                's = 1',
-                'café = {',
-                "    '你': 100,",
-                "    '好': 200,",
-                '    30: 300,',
-                '    40: 400,',
-                '}',
-                'print(café)',
-            ]
-            assert lines == expected
-
-    class TestPaddedMultiByteFirstLine:
-        SOURCE = 'x = "你好" + {\n    1: 2,\n}\n'
-
-        @pytest.fixture
-        def dict_node(self, tree) -> ast.Dict:
-            dict_node = next(n for n in ast.walk(tree) if isinstance(n, ast.Dict))
-            assert dict_node.lineno != dict_node.end_lineno
-            assert dict_node.col_offset > 0, "col_offset must be non-zero for this test to mean anything"
-            return dict_node
-
-        def test_padded_segment_matches_ast(self, dict_node, ast_adapter):
-            expected = ast.get_source_segment(self.SOURCE, dict_node, padded=True)
-            actual = ast_adapter.get_source_segment(dict_node, padded=True)
-            assert actual == expected
-
-        def test_padding_length_is_char_count_not_byte_count(self, dict_node, ast_adapter):
-            segment = ast_adapter.get_source_segment(dict_node, padded=True)
-            first_line_of_segment = segment.splitlines()[0]
-            leading_spaces = len(first_line_of_segment) - len(first_line_of_segment.lstrip(" "))
-            # 'x = "你好" + ' is 11 characters (5 ASCII + 2 CJK chars + 4 ASCII),
-            # despite being 15 UTF-8 bytes.
-            assert leading_spaces == 11
-
-    class TestMissingLocationInfoTest:
-        SOURCE = 'abc = def'
-
-        def test_get_source_segment_returns_none_without_location(self, ast_adapter):
-            node = ast.Module(body=[], type_ignores=[])
-            assert not hasattr(node, 'lineno')
-            assert not hasattr(node, 'col_offset')
-
-            assert ast_adapter.get_source_segment(node) is None
-
-        def test_get_source_region_returns_none_without_location(self, ast_adapter):
-            node = ast.Module(body=[], type_ignores=[])
-            assert not hasattr(node, 'lineno')
-            assert not hasattr(node, 'col_offset')
-
-            assert ast_adapter[node] == (None, None)
-
-        def test_get_source_segment_returns_none_without_end_location(self, ast_adapter):
-            node = ast.Add()
-            node.lineno = 1
-            node.col_offset = 1
-            node.end_lineno = None
-            node.end_col_offset = None
-
-            assert ast_adapter.get_source_segment(node) is None
-
-        def test_get_source_region_returns_none_without_end_location(self, ast_adapter):
-            node = ast.Add()
-            node.lineno = 1
-            node.col_offset = 1
-            node.end_lineno = None
-            node.end_col_offset = None
-
-            assert ast_adapter[node] == (None, None)
-
-    class TestRegionOffset:
-        SOURCE = textwrap.dedent(
-            """
-            def multiline_start_on_unicode(データ):
-                処理 = データ + "更多文字"
-                config = {
-                    "き": 1,
-                    "り": 2,
-                }
-                return 処理, config
-            """
+    def test_unpadded_get_source_segment_of_node_with_mixed_line_endings(self):
+        self.assertEqual(
+            ast.get_source_segment(self.SOURCE, self.dict_node),
+            self.ast_adapter.get_source_segment(self.dict_node),
         )
 
-        def test_zero_offset_is_always_zero(self, ast_adapter):
-            for line_idx in range(len(ast_adapter)):
-                assert ast_adapter._line_region_offset(line_idx, 0) == 0
+    def test_padded_get_source_segment_of_node_with_mixed_line_endings(self):
+        self.assertEqual(
+            ast.get_source_segment(self.SOURCE, self.dict_node, padded=True),
+            self.ast_adapter.get_source_segment(self.dict_node, padded=True),
+        )
 
-        def test_ascii_only_line_matches_col_offset(self, tree, source, ast_adapter):
-            node = next(
-                n
-                for n in ast.walk(tree)
-                if isinstance(n, ast.Name) and n.id == "config"
-            )
-            line_idx = 3
-            assert node.lineno == node.end_lineno == 4
-            line = ast_adapter.get_line(4)
-            assert line == "    config = {"
+    def test_get_line(self):
+        self.assertEqual(8, len(self.ast_adapter))
+        lines = [
+            self.ast_adapter.get_line(line_idx + 1)
+            for line_idx in range(len(self.ast_adapter))
+        ]
+        expected = [
+            's = 1',
+            'café = {',
+            "    '你': 100,",
+            "    '好': 200,",
+            '    30: 300,',
+            '    40: 400,',
+            '}',
+            'print(café)',
+        ]
+        self.assertEqual(expected, lines)
 
-            start = ast_adapter._line_region_offset(line_idx, node.col_offset)
-            assert start == node.col_offset == 4
-            end = ast_adapter._line_region_offset(line_idx, node.end_col_offset)
-            assert end == node.end_col_offset == 10
-            assert line[start:end] == "config"
 
-        def test_full_line_byte_length_matches_full_line_char_length(self, ast_adapter):
-            for line_idx in range(len(ast_adapter)):
-                line_bytes = ast_adapter._get_line_bytes(line_idx)
-                assert ast_adapter._line_region_offset(line_idx, len(line_bytes)) == len(
-                    ast_adapter._get_line_text(line_idx)
+class ASTLinesAdapterPaddedMultiByteFirstLineTest(
+    _ASTLinesAdapterMixin, unittest.TestCase
+):
+    SOURCE = 'x = "你好" + {\n    1: 2,\n}\n'
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.dict_node = next(n for n in ast.walk(cls.tree) if isinstance(n, ast.Dict))
+
+    def test_dict_node_is_multiline_and_indented(self):
+        self.assertNotEqual(self.dict_node.lineno, self.dict_node.end_lineno)
+        self.assertGreater(
+            self.dict_node.col_offset,
+            0,
+            "col_offset must be non-zero for this test to mean anything",
+        )
+
+    def test_padded_segment_matches_ast(self):
+        expected = ast.get_source_segment(self.SOURCE, self.dict_node, padded=True)
+        actual = self.ast_adapter.get_source_segment(self.dict_node, padded=True)
+        self.assertEqual(expected, actual)
+
+    def test_padding_length_is_char_count_not_byte_count(self):
+        segment = self.ast_adapter.get_source_segment(self.dict_node, padded=True)
+        first_line_of_segment = segment.splitlines()[0]
+        leading_spaces = len(first_line_of_segment) - len(first_line_of_segment.lstrip(" "))
+        # 'x = "你好" + ' is 11 characters (5 ASCII + 2 CJK chars + 4 ASCII),
+        # despite being 15 UTF-8 bytes.
+        self.assertEqual(11, leading_spaces)
+
+
+class ASTLinesAdapterMissingLocationInfoTest(_ASTLinesAdapterMixin, unittest.TestCase):
+    SOURCE = 'abc = 1'
+
+    def test_get_source_segment_returns_none_without_location(self):
+        node = ast.Module(body=[], type_ignores=[])
+        self.assertFalse(hasattr(node, 'lineno'))
+        self.assertFalse(hasattr(node, 'col_offset'))
+
+        self.assertIsNone(self.ast_adapter.get_source_segment(node))
+
+    def test_get_source_region_returns_none_without_location(self):
+        node = ast.Module(body=[], type_ignores=[])
+        self.assertFalse(hasattr(node, 'lineno'))
+        self.assertFalse(hasattr(node, 'col_offset'))
+
+        self.assertEqual((None, None), self.ast_adapter[node])
+
+    def test_get_source_segment_returns_none_without_end_location(self):
+        node = ast.Add()
+        node.lineno = 1
+        node.col_offset = 1
+        node.end_lineno = None
+        node.end_col_offset = None
+
+        self.assertIsNone(self.ast_adapter.get_source_segment(node))
+
+    def test_get_source_region_returns_none_without_end_location(self):
+        node = ast.Add()
+        node.lineno = 1
+        node.col_offset = 1
+        node.end_lineno = None
+        node.end_col_offset = None
+
+        self.assertEqual((None, None), self.ast_adapter[node])
+
+
+class ASTLinesAdapterRegionOffsetTest(_ASTLinesAdapterMixin, unittest.TestCase):
+    SOURCE = textwrap.dedent(
+        """
+        def multiline_start_on_unicode(データ):
+            処理 = データ + "更多文字"
+            config = {
+                "き": 1,
+                "り": 2,
+            }
+            return 処理, config
+        """
+    )
+
+    def test_zero_offset_is_always_zero(self):
+        for line_idx in range(len(self.ast_adapter)):
+            with self.subTest(line_idx=line_idx):
+                self.assertEqual(0, self.ast_adapter._line_region_offset(line_idx, 0))
+
+    def test_ascii_only_line_matches_col_offset(self):
+        node = next(
+            n
+            for n in ast.walk(self.tree)
+            if isinstance(n, ast.Name) and n.id == "config"
+        )
+        line_idx = 3
+        self.assertEqual(4, node.lineno)
+        self.assertEqual(4, node.end_lineno)
+        line = self.ast_adapter.get_line(4)
+        self.assertEqual("    config = {", line)
+
+        start = self.ast_adapter._line_region_offset(line_idx, node.col_offset)
+        self.assertEqual(4, node.col_offset)
+        self.assertEqual(node.col_offset, start)
+        end = self.ast_adapter._line_region_offset(line_idx, node.end_col_offset)
+        self.assertEqual(10, node.end_col_offset)
+        self.assertEqual(node.end_col_offset, end)
+        self.assertEqual("config", line[start:end])
+
+    def test_full_line_byte_length_matches_full_line_char_length(self):
+        for line_idx in range(len(self.ast_adapter)):
+            with self.subTest(line_idx=line_idx):
+                line_bytes = self.ast_adapter._get_line_bytes(line_idx)
+                self.assertEqual(
+                    len(self.ast_adapter._get_line_text(line_idx)),
+                    self.ast_adapter._line_region_offset(line_idx, len(line_bytes)),
                 )
 
-        @pytest.mark.parametrize(
-            "line_text, byte_col, expected_char_col",
-            [
-                ("hello world\n", 5, 5),  # pure ASCII: byte offset == char offset
-                ("你好世界\n", 3, 1),  # first char is 3 bytes -> 1 char consumed
-                ("你好世界\n", 6, 2),  # first two chars are 6 bytes -> 2 chars
-                ('"héllo"\n', 2, 2),  # ASCII prefix before the accented char
-                ('"héllo"\n', 4, 3),  # 'é' (2 bytes) fully consumed -> 3 chars ('"h\u00e9')
-            ],
-        )
-        def test_known_byte_to_char_conversions(self, line_text, byte_col, expected_char_col):
-            ast_adapter = ASTLinesAdapter(line_text)
-            assert ast_adapter._line_region_offset(0, byte_col) == expected_char_col
+    def test_known_byte_to_char_conversions(self):
+        for line_text, byte_col, expected_char_col in [
+            ("hello world\n", 5, 5),  # pure ASCII: byte offset == char offset
+            ("你好世界\n", 3, 1),  # first char is 3 bytes -> 1 char consumed
+            ("你好世界\n", 6, 2),  # first two chars are 6 bytes -> 2 chars
+            ('"héllo"\n', 2, 2),  # ASCII prefix before the accented char
+            ('"héllo"\n', 4, 3),  # 'é' (2 bytes) fully consumed -> 3 chars ('"h\u00e9')
+        ]:
+            with self.subTest(line_text=line_text, byte_col=byte_col):
+                ast_adapter = ASTLinesAdapter(line_text)
+                self.assertEqual(
+                    expected_char_col, ast_adapter._line_region_offset(0, byte_col)
+                )

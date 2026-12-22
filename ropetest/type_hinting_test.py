@@ -1,14 +1,12 @@
 import unittest
 from textwrap import dedent, indent
 
-import pytest
-
 from rope.base.oi.type_hinting import evaluate
 from rope.contrib.codeassist import code_assist
 from ropetest import testutils
 
 
-class AbstractHintingTest(unittest.TestCase):
+class HintingTestCase(unittest.TestCase):
     def setUp(self):
         super().setUp()
         self.project = testutils.sample_project()
@@ -36,13 +34,8 @@ class AbstractHintingTest(unittest.TestCase):
             if proposal.name == name and proposal.scope == scope:
                 self.fail("completion <%s> was proposed" % name)
 
-    def run(self, result=None):
-        if self.__class__.__name__.startswith("Abstract"):
-            return
-        super().run(result)
 
-
-class DocstringParamHintingTest(AbstractHintingTest):
+class DocstringParamHintingTest(HintingTestCase):
     def test_hint_param(self):
         code = dedent('''\
             class Sample(object):
@@ -66,7 +59,7 @@ class DocstringParamHintingTest(AbstractHintingTest):
         self.assert_completion_in_result("is_alive", "attribute", result)
 
 
-class DocstringReturnHintingTest(AbstractHintingTest):
+class DocstringReturnHintingTest(HintingTestCase):
     def test_hierarchical_hint_rtype(self):
         code = dedent('''\
             class ISample(object):
@@ -87,7 +80,7 @@ def fix_indents(hint):
     return indent(hint, " " * 12).strip()
 
 
-class AbstractAssignmentHintingTest(AbstractHintingTest):
+class AssignmentHintingMixin:
     def _make_class_hint(self, type_str):
         raise NotImplementedError
 
@@ -264,27 +257,22 @@ class AbstractAssignmentHintingTest(AbstractHintingTest):
         result = self._assist(code)
         self.assert_completion_in_result("is_alive", "attribute", result)
 
+    @unittest.expectedFailure  # '|'/'or' unions: evaluate.py raises NotImplementedError
     def test_hint_or(self):
         code = dedent(f"""\
             class Sample(object):
                 {fix_indents(self._make_class_hint("str | threading.Thread"))}
                 def a_method(self):
-                    for i in self.a_attr.values():
-                        i.is_a""")
+                    self.a_attr.is_a""")
         result = self._assist(code)
-        try:
-            # Be sure, there isn't errors currently
-            self.assert_completion_in_result('is_alive', 'attribute', result)
-        except AssertionError as e:
-            pytest.xfail("failing configuration (but should work)")
+        self.assert_completion_in_result("is_alive", "attribute", result)
 
     def test_hint_nonexistent(self):
         code = dedent(f"""\
             class Sample(object):
                 {fix_indents(self._make_class_hint("sdfdsf.asdfasdf.sdfasdf.Dffg"))}
                 def a_method(self):
-                    for i in self.a_attr.values():
-                        i.is_a""")
+                    self.a_attr.is_a""")
         result = self._assist(code)
         self.assertEqual(result, [])
 
@@ -293,13 +281,12 @@ class AbstractAssignmentHintingTest(AbstractHintingTest):
             class Sample(object):
                 {fix_indents(self._make_class_hint("sdf | & # &*"))}
                 def a_method(self):
-                    for i in self.a_attr.values():
-                        i.is_a""")
+                    self.a_attr.is_a""")
         result = self._assist(code)
         self.assertEqual(result, [])
 
 
-class DocstringNoneAssignmentHintingTest(AbstractAssignmentHintingTest):
+class DocstringNoneAssignmentHintingTest(AssignmentHintingMixin, HintingTestCase):
     def _make_class_hint(self, type_str):
         hint = dedent(f'''\
             """:type a_attr: {type_str}"""
@@ -315,7 +302,9 @@ class DocstringNoneAssignmentHintingTest(AbstractAssignmentHintingTest):
         return indent(hint, " " * 8)
 
 
-class DocstringNotImplementedAssignmentHintingTest(AbstractAssignmentHintingTest):
+class DocstringNotImplementedAssignmentHintingTest(
+    AssignmentHintingMixin, HintingTestCase
+):
     def _make_class_hint(self, type_str):
         hint = dedent(f'''\
             """:type a_attr: {type_str}"""
@@ -331,7 +320,7 @@ class DocstringNotImplementedAssignmentHintingTest(AbstractAssignmentHintingTest
         return indent(hint, " " * 8)
 
 
-class PEP0484CommentNoneAssignmentHintingTest(AbstractAssignmentHintingTest):
+class PEP0484CommentNoneAssignmentHintingTest(AssignmentHintingMixin, HintingTestCase):
     def _make_class_hint(self, type_str):
         hint = dedent(f"""\
             a_attr = None  # type: {type_str}
@@ -345,7 +334,9 @@ class PEP0484CommentNoneAssignmentHintingTest(AbstractAssignmentHintingTest):
         return indent(hint, " " * 8)
 
 
-class PEP0484CommentNotImplementedAssignmentHintingTest(AbstractAssignmentHintingTest):
+class PEP0484CommentNotImplementedAssignmentHintingTest(
+    AssignmentHintingMixin, HintingTestCase
+):
     def _make_class_hint(self, type_str):
         hint = dedent(f"""\
             a_attr = NotImplemented  # type: {type_str}
@@ -408,11 +399,12 @@ class EvaluateTest(unittest.TestCase):
         ]
 
         for t, expected in tests:
-            result = repr(evaluate.compile(t))
-            self.assertEqual(expected, result)
+            with self.subTest(hint=t):
+                result = repr(evaluate.compile(t))
+                self.assertEqual(expected, result)
 
 
-class RegressionHintingTest(AbstractHintingTest):
+class RegressionHintingTest(HintingTestCase):
     def test_hierarchical_hint_for_mutable_attr_type(self):
         """Test for #157, AttributeError: 'PyObject' object has no attribute 'get_doc'"""
         code = dedent("""\

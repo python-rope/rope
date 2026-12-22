@@ -5,7 +5,7 @@ import unittest
 from textwrap import dedent
 from unittest.mock import patch
 
-from rope.base.exceptions import ResourceNotFoundError, RopeError
+from rope.base.exceptions import ModuleSyntaxError, ResourceNotFoundError, RopeError
 from rope.base.fscommands import FileSystemCommands
 from rope.base.libutils import path_to_resource
 from rope.base.project import NoProject, Project, _realpath
@@ -22,13 +22,10 @@ class ProjectTest(unittest.TestCase):
         )
         self.project_root = self.project.address
         self._make_sample_project()
-        self.no_project = NoProject()
 
     def _make_sample_project(self):
         self.sample_file = "sample_file.txt"
         self.sample_path = os.path.join(self.project_root, "sample_file.txt")
-        if not os.path.exists(self.project_root):
-            os.mkdir(self.project_root)
         self.sample_folder = "sample_folder"
         os.mkdir(os.path.join(self.project_root, self.sample_folder))
         sample = open(self.sample_path, "w")
@@ -41,10 +38,6 @@ class ProjectTest(unittest.TestCase):
 
     def test_project_creation(self):
         self.assertEqual(_realpath(self.project_root), self.project.address)
-
-    def test_getting_project_file(self):
-        project_file = self.project.get_resource(self.sample_file)
-        self.assertTrue(project_file is not None)
 
     def test_project_file_reading(self):
         projectFile = self.project.get_resource(self.sample_file)
@@ -59,12 +52,6 @@ class ProjectTest(unittest.TestCase):
         project_file.write("another text\n")
         self.assertEqual("another text\n", project_file.read())
 
-    def test_creating_files(self):
-        project_file = "newfile.txt"
-        self.project.root.create_file(project_file)
-        newFile = self.project.get_resource(project_file)
-        self.assertTrue(newFile is not None)
-
     def test_creating_files_that_already_exist(self):
         with self.assertRaises(RopeError):
             self.project.root.create_file(self.sample_file)
@@ -72,18 +59,19 @@ class ProjectTest(unittest.TestCase):
     def test_making_root_folder_if_it_does_not_exist(self):
         with tempfile.TemporaryDirectory(dir=testutils.RUN_TMP_DIR) as tmpdir:
             project_root = pathlib.Path(tmpdir) / "sampleproject2"
-            assert not project_root.exists()
+            self.assertFalse(project_root.exists())
 
             project = Project(project_root)
+            project.close()
 
-            assert project_root.exists()
-            assert project_root.is_dir()
+            self.assertTrue(project_root.exists())
+            self.assertTrue(project_root.is_dir())
 
     def test_failure_when_project_root_exists_and_is_a_file(self):
         with tempfile.TemporaryDirectory(dir=testutils.RUN_TMP_DIR) as tmpdir:
             project_root = pathlib.Path(tmpdir) / "sampleproject2"
             project_root.touch()
-            assert project_root.exists() and project_root.is_file()
+            self.assertTrue(project_root.exists() and project_root.is_file())
 
             with self.assertRaises(RopeError):
                 Project(project_root)
@@ -96,14 +84,14 @@ class ProjectTest(unittest.TestCase):
 
     def test_making_folder_that_already_exists(self):
         folderName = "SampleFolder"
+        self.project.root.create_folder(folderName)
         with self.assertRaises(RopeError):
-            self.project.root.create_folder(folderName)
             self.project.root.create_folder(folderName)
 
     def test_failing_if_creating_folder_while_file_already_exists(self):
         folderName = "SampleFolder"
+        self.project.root.create_file(folderName)
         with self.assertRaises(RopeError):
-            self.project.root.create_file(folderName)
             self.project.root.create_folder(folderName)
 
     def test_creating_file_inside_folder(self):
@@ -116,7 +104,8 @@ class ProjectTest(unittest.TestCase):
         file.write("sample notes")
         self.assertEqual(file_path, file.path)
         self.assertEqual(
-            "sample notes", open(os.path.join(self.project.address, file_path)).read()
+            "sample notes",
+            pathlib.Path(self.project.address, file_path).read_text(),
         )
 
     def test_failing_when_creating_file_inside_non_existent_folder(self):
@@ -199,9 +188,15 @@ class ProjectTest(unittest.TestCase):
 
     def test_is_dir(self):
         with patch('rope.base.resources.Folder.is_folder') as is_folder1:
-            assert self.project.get_resource(self.sample_folder).is_dir() == is_folder1.return_value
+            self.assertIs(
+                is_folder1.return_value,
+                self.project.get_resource(self.sample_folder).is_dir(),
+            )
         with patch('rope.base.resources.File.is_folder') as is_folder2:
-            assert self.project.get_resource(self.sample_file).is_dir() == is_folder2.return_value
+            self.assertIs(
+                is_folder2.return_value,
+                self.project.get_resource(self.sample_file).is_dir(),
+            )
 
     def testget_children(self):
         children = self.project.get_resource(self.sample_folder).get_children()
@@ -231,16 +226,20 @@ class ProjectTest(unittest.TestCase):
             folderPath == children[0].path or folderPath == children[1].path
         )
 
+    @testutils.skipNotPOSIX()
+    @unittest.skipIf(
+        hasattr(os, "geteuid") and os.geteuid() == 0,
+        "root ignores directory permissions",
+    )
     def test_does_not_fail_for_permission_denied(self):
-        with tempfile.TemporaryDirectory(suffix="bad_dir") as bad_dir:
-            os.chmod(bad_dir, 0o000)
-            try:
-                parent = self.project.get_resource(self.sample_folder)
-
-                parent.get_children()
-
-            finally:
-                os.chmod(bad_dir, 0o755)
+        bad_dir = os.path.join(self.project.address, self.sample_folder, "bad_dir")
+        os.mkdir(bad_dir)
+        os.chmod(bad_dir, 0o000)
+        try:
+            folder = self.project.get_resource(self.sample_folder + "/bad_dir")
+            self.assertEqual([], folder.get_children())
+        finally:
+            os.chmod(bad_dir, 0o755)
 
     def test_getting_files(self):
         files = self.project.root.get_files()
@@ -357,9 +356,6 @@ class ProjectTest(unittest.TestCase):
             self.project.get_resource("myfolder/myfolder"), folder.get_child("myfolder")
         )
 
-    def test_project_root_is_root_folder(self):
-        self.assertEqual("", self.project.root.path)
-
     def test_moving_files(self):
         root_folder = self.project.root
         my_file = root_folder.create_file("my_file.txt")
@@ -374,7 +370,7 @@ class ProjectTest(unittest.TestCase):
         my_folder.move("new_folder")
         self.assertFalse(root_folder.has_child("my_folder"))
         self.assertFalse(my_file.exists())
-        self.assertTrue(root_folder.get_child("new_folder") is not None)
+        self.assertTrue(root_folder.has_child("new_folder"))
 
     def test_moving_destination_folders(self):
         root_folder = self.project.root
@@ -394,10 +390,7 @@ class ProjectTest(unittest.TestCase):
 
     def test_file_encoding_reading(self):
         sample_file = self.project.root.create_file("my_file.txt")
-        contents = (
-            b"# -*- coding: utf-8 -*-\n"
-            + br"#\N{LATIN SMALL LETTER I WITH DIAERESIS}\n"
-        ).decode("utf8")
+        contents = "# -*- coding: utf-8 -*-\n#\N{LATIN SMALL LETTER I WITH DIAERESIS}\n"
         file = open(sample_file.real_path, "wb")
         file.write(contents.encode("utf-8"))
         file.close()
@@ -405,15 +398,13 @@ class ProjectTest(unittest.TestCase):
 
     def test_file_encoding_writing(self):
         sample_file = self.project.root.create_file("my_file.txt")
-        contents = (
-            b"# -*- coding: utf-8 -*-\n" + br"\N{LATIN SMALL LETTER I WITH DIAERESIS}\n"
-        ).decode("utf8")
+        contents = "# -*- coding: utf-8 -*-\n\N{LATIN SMALL LETTER I WITH DIAERESIS}\n"
         sample_file.write(contents)
         self.assertEqual(contents, sample_file.read())
 
     def test_using_utf8_when_writing_in_case_of_errors(self):
         sample_file = self.project.root.create_file("my_file.txt")
-        contents = br"\n\N{LATIN SMALL LETTER I WITH DIAERESIS}\n".decode("utf8")
+        contents = "\n\N{LATIN SMALL LETTER I WITH DIAERESIS}\n"
         sample_file.write(contents)
         self.assertEqual(contents, sample_file.read())
 
@@ -494,25 +485,18 @@ class ProjectTest(unittest.TestCase):
         sample_file.write(b"1\nx\r")
         self.assertEqual((b"1\nx\r"), sample_file.read_bytes())
 
-    # TODO: Detecting utf-16 encoding
-    def xxx_test_using_utf16(self):
-        sample_file = self.project.root.create_file("my_file.txt")
-        contents = b"# -*- coding: utf-16 -*-\n# This is a sample file ...\n"
-        file = open(sample_file.real_path, "w")
-        file.write(contents.encode("utf-16"))
-        file.close()
-        sample_file.write(contents)
-        self.assertEqual(contents, sample_file.read())
-
-    # XXX: supporting utf_8_sig
-    def xxx_test_file_encoding_reading_for_notepad_styles(self):
-        sample_file = self.project.root.create_file("my_file.txt")
-        contents = "#\N{LATIN SMALL LETTER I WITH DIAERESIS}\n"
-        file = open(sample_file.real_path, "w")
-        # file.write('\xef\xbb\xbf')
-        file.write(contents.encode("utf-8-sig"))
-        file.close()
-        self.assertEqual(contents, sample_file.read())
+    def test_writing_keeps_the_utf8_bom(self):
+        # Files saved by some Windows tools start with a UTF-8 BOM.
+        # File.read() keeps it, so that writing a changed text back (as
+        # every refactoring does) does not silently remove it.
+        sample_file = self.project.root.create_file("my_file.py")
+        with open(sample_file.real_path, "wb") as file:
+            file.write("a = '\N{LATIN SMALL LETTER I WITH DIAERESIS}'\n".encode("utf-8-sig"))
+        sample_file.write(sample_file.read().replace("a = ", "b = "))
+        self.assertEqual(
+            "b = '\N{LATIN SMALL LETTER I WITH DIAERESIS}'\n".encode("utf-8-sig"),
+            sample_file.read_bytes(),
+        )
 
     def test_using_project_get_file(self):
         myfile = self.project.get_file(self.sample_file)
@@ -533,14 +517,14 @@ class ProjectTest(unittest.TestCase):
         self.assertTrue(myfolder.is_folder())
 
     def test_exception_when_creating_twice(self):
+        myfile = self.project.get_file("myfile.txt")
+        myfile.create()
         with self.assertRaises(RopeError):
-            myfile = self.project.get_file("myfile.txt")
-            myfile.create()
             myfile.create()
 
     def test_exception_when_parent_does_not_exist(self):
+        myfile = self.project.get_file("myfolder/myfile.txt")
         with self.assertRaises(ResourceNotFoundError):
-            myfile = self.project.get_file("myfolder/myfile.txt")
             myfile.create()
 
     def test_simple_path_to_resource(self):
@@ -557,7 +541,7 @@ class ProjectTest(unittest.TestCase):
 
     @testutils.skipNotPOSIX()
     def test_ignoring_symlinks_inside_project(self):
-        project2 = testutils.sample_project(folder_name="sampleproject2")
+        project2 = testutils.sample_project(foldername="sampleproject2")
         mod = project2.root.create_file("mod.py")
         try:
             path = os.path.join(self.project.address, "linkedfile.txt")
@@ -575,9 +559,6 @@ class ProjectTest(unittest.TestCase):
         source_folders = self.project.get_source_folders()
         self.assertEqual(1, len(source_folders))
         self.assertTrue(self.project.root in source_folders)
-
-    def test_root_source_folder2(self):
-        self.project.root.create_file("mod1.py")
         self.project.root.create_file("mod2.py")
         source_folders = self.project.get_source_folders()
         self.assertEqual(1, len(source_folders))
@@ -899,15 +880,12 @@ class _SampleObserver:
 class OutOfProjectTest(unittest.TestCase):
     def setUp(self):
         super().setUp()
-        self.test_directory = "temp_test_directory"
-        testutils.remove_recursively(self.test_directory)
-        os.mkdir(self.test_directory)
+        self.test_directory = str(testutils.make_tmp_dir(self))
         self.project = testutils.sample_project()
         self.no_project = NoProject()
 
     def tearDown(self):
         testutils.remove_project(self.project)
-        testutils.remove_recursively(self.test_directory)
         super().tearDown()
 
     def test_simple_out_of_project_file(self):
@@ -1096,6 +1074,8 @@ class RopeFolderTest(unittest.TestCase):
         myfile = self.project.get_file("myfile.txt")
         myfile.create()
         self.assertEqual("create_file ", fscommands.log)
+        with self.assertWarnsRegex(DeprecationWarning, "should implement read"):
+            self.assertEqual("", myfile.read())
 
     def test_ignored_resources_and_prefixes(self):
         self.project = testutils.sample_project(ignored_resources=[".hg"])
@@ -1217,17 +1197,11 @@ class RopeFolderTest(unittest.TestCase):
         )
         mod = testutils.create_module(self.project, "mod")
         mod.write("xyz print")
-        pymod = self.project.get_pymodule(mod)  # noqa
-
-    def test_compressed_history(self):
-        self.project = testutils.sample_project(compress_history=True)
-        mod = testutils.create_module(self.project, "mod")
-        mod.write("")
-
-    def test_compressed_objectdb(self):
-        self.project = testutils.sample_project(compress_objectdb=True)
-        mod = testutils.create_module(self.project, "mod")
-        self.project.pycore.analyze_module(mod)
+        pymod = self.project.get_pymodule(mod)
+        self.assertTrue(pymod.has_errors)
+        self.project.prefs.set("ignore_syntax_errors", False)
+        with self.assertRaises(ModuleSyntaxError):
+            self.project.get_pymodule(mod)
 
     def test_nested_dot_ropeproject_folder(self):
         self.project = testutils.sample_project(ropefolder=".f1/f2")

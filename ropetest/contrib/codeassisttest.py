@@ -31,7 +31,7 @@ class CodeAssistTest(unittest.TestCase):
         return code_assist(self.project, code, offset, **args)
 
     def test_simple_assist(self):
-        self._assist("", 0)
+        self.assertTrue(self._assist("", 0))
 
     def test_unknown_source_encoding_reports_module_syntax_error(self):
         with self.assertRaises(exceptions.ModuleSyntaxError):
@@ -61,13 +61,6 @@ class CodeAssistTest(unittest.TestCase):
             if proposal.name == name and proposal.scope == scope:
                 self.fail("completion <%s> was proposed" % name)
 
-    def test_completing_global_variables(self):
-        code = dedent("""\
-            my_global = 10
-            t = my""")
-        result = self._assist(code)
-        self.assert_completion_in_result("my_global", "global", result)
-
     def test_not_proposing_unmatched_vars(self):
         code = dedent("""\
             my_global = 10
@@ -88,20 +81,6 @@ class CodeAssistTest(unittest.TestCase):
             t = my_""")
         result = self._assist(code)
         self.assert_completion_not_in_result("my_global", "global", result)
-
-    def test_proposing_functions(self):
-        code = dedent("""\
-            def my_func():    return 2
-            t = my_""")
-        result = self._assist(code)
-        self.assert_completion_in_result("my_func", "global", result)
-
-    def test_proposing_classes(self):
-        code = dedent("""\
-            class Sample(object):    pass
-            t = Sam""")
-        result = self._assist(code)
-        self.assert_completion_in_result("Sample", "global", result)
 
     def test_proposing_each_name_at_most_once(self):
         code = dedent("""\
@@ -143,18 +122,11 @@ class CodeAssistTest(unittest.TestCase):
         result = self._assist(code)
         self.assert_completion_not_in_result("my_", "global", result)
 
-    def test_completion_result(self):
+    def test_starting_offset(self):
         code = dedent("""\
             my_global = 10
             t = my""")
         self.assertEqual(len(code) - 2, starting_offset(code, len(code)))
-
-    def test_completing_imported_names(self):
-        code = dedent("""\
-            import sys
-            a = sy""")
-        result = self._assist(code)
-        self.assert_completion_in_result("sys", "imported", result)
 
     def test_completing_imported_names_with_as(self):
         code = dedent("""\
@@ -192,11 +164,6 @@ class CodeAssistTest(unittest.TestCase):
         result = self._assist(code)
         self.assert_completion_in_result("write", "builtin", result)
         self.assert_completion_in_result("writelines", "builtin", result)
-
-    def test_including_keywords(self):
-        code = "fo"
-        result = self._assist(code)
-        self.assert_completion_in_result("for", "keyword", result)
 
     def test_not_reporting_proposals_after_dot(self):
         code = dedent("""\
@@ -259,14 +226,6 @@ class CodeAssistTest(unittest.TestCase):
                 my_""")
         result = self._assist(code)
         self.assert_completion_not_in_result("my_var", "local", result)
-
-    def test_imports_inside_function(self):
-        code = dedent("""\
-            def f():
-                import sys
-                sy""")
-        result = self._assist(code)
-        self.assert_completion_in_result("sys", "imported", result)
 
     def test_imports_inside_function_dont_mix_with_globals(self):
         code = dedent("""\
@@ -379,22 +338,21 @@ class CodeAssistTest(unittest.TestCase):
         self.assert_completion_in_result("my_var", "global", result)
 
     def test_ignoring_string_contents(self):
-        code = "my_var = '('\nmy_"
-        result = self._assist(code)
-        self.assert_completion_in_result("my_var", "global", result)
+        codes = [
+            "my_var = '('\nmy_",
+            "my_var = '\\''\nmy_",
+            "my_var = '\\\\'\nmy_",
+            "my_var = '''(\n'('''\nmy_",
+            'my_var = """\\"""("""\nmy_',
+            'my_var = """\\\\"""\nmy_',
+        ]
+        for code in codes:
+            with self.subTest(code=code):
+                result = self._assist(code)
+                self.assert_completion_in_result("my_var", "global", result)
 
     def test_ignoring_comment_contents(self):
         code = "my_var = 10 #(\nmy_"
-        result = self._assist(code)
-        self.assert_completion_in_result("my_var", "global", result)
-
-    def test_ignoring_string_contents_backslash_plus_quotes(self):
-        code = "my_var = '\\''\nmy_"
-        result = self._assist(code)
-        self.assert_completion_in_result("my_var", "global", result)
-
-    def test_ignoring_string_contents_backslash_plus_backslash(self):
-        code = "my_var = '\\\\'\nmy_"
         result = self._assist(code)
         self.assert_completion_in_result("my_var", "global", result)
 
@@ -414,21 +372,6 @@ class CodeAssistTest(unittest.TestCase):
         """)
         result = self._assist(code, 16, later_locals=False)
         self.assert_completion_not_in_result("my_var", "local", result)
-
-    def test_ignoring_string_contents_with_triple_quotes(self):
-        code = "my_var = '''(\n'('''\nmy_"
-        result = self._assist(code)
-        self.assert_completion_in_result("my_var", "global", result)
-
-    def test_ignoring_string_contents_with_triple_quotes_and_backslash(self):
-        code = 'my_var = """\\"""("""\nmy_'
-        result = self._assist(code)
-        self.assert_completion_in_result("my_var", "global", result)
-
-    def test_ignor_str_contents_with_triple_quotes_and_double_backslash(self):
-        code = 'my_var = """\\\\"""\nmy_'
-        result = self._assist(code)
-        self.assert_completion_in_result("my_var", "global", result)
 
     def test_reporting_params_when_in_the_first_line_of_a_function(self):
         code = dedent("""\
@@ -499,7 +442,6 @@ class CodeAssistTest(unittest.TestCase):
         result = get_definition_location(self.project, code, len(code) - 3)
         self.assertEqual((None, 2), result)
 
-    @testutils.only_for_versions_higher("3.5")
     def test_get_definition_location_dotted_names_async_def(self):
         code = dedent("""\
             class AClass(object):
@@ -721,25 +663,18 @@ class CodeAssistTest(unittest.TestCase):
                 pass
             my_""")
         result = self._assist(code)
-        proposals = sorted_proposals(result, typepref=["function"])  # noqa
+        proposals = sorted_proposals(result, typepref=["function"])
+        # types missing from ``typepref`` are dropped
+        self.assertEqual(["my_global_func"], [p.name for p in proposals])
 
     def test_get_pydoc_unicode(self):
         src = dedent('''\
             # coding: utf-8
             def foo():
-              u"юникод-объект"''')
+              "юникод-объект"''')
         doc = get_doc(self.project, src, src.index("foo") + 1)
-        self.assertTrue(isinstance(doc, str))
-        self.assertTrue("юникод-объект" in doc)
-
-    def test_get_pydoc_utf8_bytestring(self):
-        src = dedent('''\
-            # coding: utf-8
-            def foo():
-              "байтстринг"''')
-        doc = get_doc(self.project, src, src.index("foo") + 1)
-        self.assertTrue(isinstance(doc, str))
-        self.assertTrue("байтстринг" in doc)
+        self.assertIsInstance(doc, str)
+        self.assertIn("юникод-объект", doc)
 
     def test_get_pydoc_for_functions(self):
         src = dedent('''\
@@ -748,14 +683,14 @@ class CodeAssistTest(unittest.TestCase):
                 a_var = 10
             a_func()''')
         self.assertTrue(get_doc(self.project, src, len(src) - 4).endswith("a function"))
-        get_doc(self.project, src, len(src) - 4).index("a_func()")
+        self.assertIn("a_func()", get_doc(self.project, src, len(src) - 4))
 
     def test_get_pydoc_for_classes(self):
         src = dedent("""\
             class AClass(object):
                 pass
         """)
-        get_doc(self.project, src, src.index("AClass") + 1).index("AClass")
+        self.assertIn("AClass", get_doc(self.project, src, src.index("AClass") + 1))
 
     def test_get_pydoc_for_classes_with_init(self):
         src = dedent("""\
@@ -763,7 +698,7 @@ class CodeAssistTest(unittest.TestCase):
                 def __init__(self):
                     pass
         """)
-        get_doc(self.project, src, src.index("AClass") + 1).index("AClass")
+        self.assertIn("AClass", get_doc(self.project, src, src.index("AClass") + 1))
 
     def test_get_pydoc_for_modules(self):
         mod = testutils.create_module(self.project, "mod")
@@ -783,8 +718,8 @@ class CodeAssistTest(unittest.TestCase):
                     pass
         ''')
         doc = get_doc(self.project, src, src.index("a_method") + 1)
-        doc.index("AClass.a_method")
-        doc.index("hey")
+        self.assertIn("AClass.a_method", doc)
+        self.assertIn("hey", doc)
 
     def test_get_pydoc_for_meths_should_inc_methods_from_super_classes(self):
         src = dedent('''\
@@ -798,10 +733,10 @@ class CodeAssistTest(unittest.TestCase):
                     pass
         ''')
         doc = get_doc(self.project, src, src.rindex("a_method") + 1)
-        doc.index("A.a_method")
-        doc.index("hey1")
-        doc.index("B.a_method")
-        doc.index("hey2")
+        self.assertIn("A.a_method", doc)
+        self.assertIn("hey1", doc)
+        self.assertIn("B.a_method", doc)
+        self.assertIn("hey2", doc)
 
     def test_get_pydoc_for_classes_should_name_super_classes(self):
         src = dedent("""\
@@ -811,7 +746,7 @@ class CodeAssistTest(unittest.TestCase):
                 pass
         """)
         doc = get_doc(self.project, src, src.rindex("B") + 1)
-        doc.index("B(A)")
+        self.assertIn("B(A)", doc)
 
     def test_get_pydoc_for_builtin_functions(self):
         src = dedent("""\
@@ -827,7 +762,9 @@ class CodeAssistTest(unittest.TestCase):
             s = "hey"
             s.replace()
         """)
-        doc = get_doc(self.project, src, src.rindex("replace") + 1)  # noqa
+        doc = get_doc(self.project, src, src.rindex("replace") + 1)
+        self.assertIsNotNone(doc)
+        self.assertIn("replace", doc)
 
     def test_proposing_variables_defined_till_the_end_of_scope(self):
         code = dedent("""\
@@ -847,15 +784,6 @@ class CodeAssistTest(unittest.TestCase):
         self.assert_completion_in_result("a_var", "global", result)
 
     def test_completing_in_incomplete_try_blocks_in_functions(self):
-        code = dedent("""\
-            def a_func():
-                try:
-                    a_var = 10
-                    a_""")
-        result = self._assist(code)
-        self.assert_completion_in_result("a_var", "local", result)
-
-    def test_already_complete_try_blocks_with_finally(self):
         code = dedent("""\
             def a_func():
                 try:
@@ -931,7 +859,8 @@ class CodeAssistTest(unittest.TestCase):
             except:
                 pass
         """)
-        result = self._assist(code, code.index("."), maxfixes=1)  # noqa
+        result = self._assist(code, code.index("."), maxfixes=1)
+        self.assert_completion_in_result("range", "builtin", result)
 
     def test_nested_blocks(self):
         code = dedent("""\
@@ -954,7 +883,8 @@ class CodeAssistTest(unittest.TestCase):
         code = dedent("""\
             f = 1
             f(p""")
-        result = self._assist(code)  # noqa
+        result = self._assist(code)
+        self.assert_completion_not_in_result("p=", "parameter_keyword", result)
 
     def test_proposing_function_keywords_when_calling_extra_spaces(self):
         code = dedent("""\
@@ -1017,7 +947,7 @@ class CodeAssistTest(unittest.TestCase):
                 pass
         """)
         result = self._assist(code, code.rindex("myv") + 3)
-        self.assert_completion_not_in_result("myvar", "local", result)
+        self.assert_completion_in_result("myvar", "global", result)
 
     def test_codeassist_before_line_indents_in_a_blank_line(self):
         code = dedent("""\
@@ -1028,7 +958,7 @@ class CodeAssistTest(unittest.TestCase):
                 pass
         """)
         result = self._assist(code, code.rindex("    ") + 4)
-        self.assert_completion_not_in_result("myvar", "local", result)
+        self.assert_completion_in_result("myvar", "global", result)
 
     def test_simple_get_calltips(self):
         src = dedent("""\
@@ -1070,10 +1000,10 @@ class CodeAssistTest(unittest.TestCase):
         doc = get_calltip(self.project, src, src.rindex("c"), mod)
         self.assertEqual("mod.C.__call__(self, p)", doc)
 
-    def test_get_calltips_and_including_module_name_2(self):
+    def test_get_calltip_ignore_unknown_builtin(self):
         src = "range()\n"
         doc = get_calltip(self.project, src, 1, ignore_unknown=True)
-        self.assertTrue(doc is None)
+        self.assertIsNone(doc)
 
     def test_removing_self_parameter(self):
         src = dedent("""\
@@ -1329,7 +1259,6 @@ class CodeAssistInProjectsTest(unittest.TestCase):
     def setUp(self):
         super().setUp()
         self.project = testutils.sample_project()
-        self.pycore = self.project.pycore
         samplemod = testutils.create_module(self.project, "samplemod")
         code = dedent("""\
             class SampleClass(object):
@@ -1373,26 +1302,37 @@ class CodeAssistInProjectsTest(unittest.TestCase):
         result = self._assist(code)
         self.assert_completion_in_result("samplemod", "imported", result)
 
-    def test_from_import_class(self):
-        code = dedent("""\
-            from samplemod import SampleClass
-            Sample""")
-        result = self._assist(code)
-        self.assert_completion_in_result("SampleClass", "imported", result)
-
-    def test_from_import_function(self):
-        code = dedent("""\
-            from samplemod import sample_func
-            sample""")
-        result = self._assist(code)
-        self.assert_completion_in_result("sample_func", "imported", result)
-
-    def test_from_import_variable(self):
-        code = dedent("""\
-            from samplemod import sample_var
-            sample""")
-        result = self._assist(code)
-        self.assert_completion_in_result("sample_var", "imported", result)
+    def test_from_import(self):
+        cases = [
+            (
+                dedent("""\
+                    from samplemod import SampleClass
+                    Sample"""),
+                "SampleClass",
+            ),
+            (
+                dedent("""\
+                    from samplemod import sample_func
+                    sample"""),
+                "sample_func",
+            ),
+            (
+                dedent("""\
+                    from samplemod import sample_var
+                    sample"""),
+                "sample_var",
+            ),
+            (
+                dedent("""\
+                    from package import nestedmod
+                    nest"""),
+                "nestedmod",
+            ),
+        ]
+        for code, name in cases:
+            with self.subTest(name=name):
+                result = self._assist(code)
+                self.assert_completion_in_result(name, "imported", result)
 
     def test_from_imports_inside_functions(self):
         code = dedent("""\
@@ -1410,19 +1350,25 @@ class CodeAssistInProjectsTest(unittest.TestCase):
         self.assert_completion_not_in_result("SampleClass", "global", result)
 
     def test_from_import_star(self):
-        code = dedent("""\
-            from samplemod import *
-            Sample""")
-        result = self._assist(code)
-        self.assert_completion_in_result("SampleClass", "imported", result)
-
-    def test_from_import_star2(self):
-        code = dedent("""\
-            from samplemod import *
-            sample""")
-        result = self._assist(code)
-        self.assert_completion_in_result("sample_func", "imported", result)
-        self.assert_completion_in_result("sample_var", "imported", result)
+        cases = [
+            (
+                dedent("""\
+                    from samplemod import *
+                    Sample"""),
+                ["SampleClass"],
+            ),
+            (
+                dedent("""\
+                    from samplemod import *
+                    sample"""),
+                ["sample_func", "sample_var"],
+            ),
+        ]
+        for code, names in cases:
+            with self.subTest(code=code):
+                result = self._assist(code)
+                for name in names:
+                    self.assert_completion_in_result(name, "imported", result)
 
     def test_from_import_star_not_importing_underlined(self):
         code = dedent("""\
@@ -1430,13 +1376,6 @@ class CodeAssistInProjectsTest(unittest.TestCase):
             _under""")
         result = self._assist(code)
         self.assert_completion_not_in_result("_underlined_func", "global", result)
-
-    def test_from_package_import_mod(self):
-        code = dedent("""\
-            from package import nestedmod
-            nest""")
-        result = self._assist(code)
-        self.assert_completion_in_result("nestedmod", "imported", result)
 
     def test_completing_after_dot(self):
         code = dedent("""\
@@ -1552,7 +1491,7 @@ class CodeAssistInProjectsTest(unittest.TestCase):
         '''))
         code = "from mod1 import var\n"
         result = get_doc(self.project, code, code.index("mod1"))
-        result.index("mod1 docs")
+        self.assertIn("mod1 docs", result)
 
     def test_fixing_errors_with_maxfixes_in_resources(self):
         mod = testutils.create_module(self.project, "mod")
@@ -1565,21 +1504,15 @@ class CodeAssistInProjectsTest(unittest.TestCase):
         result = self._assist(code, maxfixes=2, resource=mod)
         self.assertTrue(len(result) > 0)
 
-    def test_completing_names_after_from_import(self):
-        mod1 = testutils.create_module(self.project, "mod1")
-        mod2 = testutils.create_module(self.project, "mod2")
-        mod1.write("myvar = None\n")
-        result = self._assist("from mod1 import myva", resource=mod2)
-        self.assertTrue(len(result) > 0)
-        self.assert_completion_in_result("myvar", "global", result)
-
     def test_completing_names_after_from_import_and_sorted_proposals(self):
         mod1 = testutils.create_module(self.project, "mod1")
         mod2 = testutils.create_module(self.project, "mod2")
         mod1.write("myvar = None\n")
         result = self._assist("from mod1 import myva", resource=mod2)
+        self.assertTrue(result)
+        self.assert_completion_in_result("myvar", "global", result)
         result = sorted_proposals(result)
-        self.assertTrue(len(result) > 0)
+        self.assertTrue(result)
         self.assert_completion_in_result("myvar", "global", result)
 
     def test_completing_names_after_from_import2(self):

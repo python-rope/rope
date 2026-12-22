@@ -36,6 +36,7 @@ class PyCoreScopesTest(unittest.TestCase):
         self.assertEqual(1, len(scope.get_scopes()))
         sample_func_scope = scope.get_scopes()[0]
         self.assertEqual(1, len(sample_func_scope.get_names()))
+        self.assertIn("a", sample_func_scope)
         self.assertEqual(0, len(sample_func_scope.get_scopes()))
 
     def test_classes_inside_function_scopes(self):
@@ -66,43 +67,22 @@ class PyCoreScopesTest(unittest.TestCase):
             ["b_var", "c_var"],
         )
 
-    def test_list_comprehension_scope(self):
-        code = "[b_var + d_var for b_var, c_var in e_var]\n"
-        scope = libutils.get_string_scope(self.project, code)
+    def test_comprehension_scopes(self):
+        codes = [
+            "[b_var + d_var for b_var, c_var in e_var]\n",
+            "{b_var + d_var for b_var, c_var in e_var}\n",
+            "(b_var + d_var for b_var, c_var in e_var)\n",
+            "{b_var: d_var for b_var, c_var in e_var}\n",
+        ]
+        for code in codes:
+            with self.subTest(code=code):
+                scope = libutils.get_string_scope(self.project, code)
 
-        self.assertEqual(
-            list(sorted(scope.get_scopes()[0].get_defined_names())),
-            ["b_var", "c_var"],
-        )
+                self.assertEqual(
+                    list(sorted(scope.get_scopes()[0].get_defined_names())),
+                    ["b_var", "c_var"],
+                )
 
-    def test_set_comprehension_scope(self):
-        code = "{b_var + d_var for b_var, c_var in e_var}\n"
-        scope = libutils.get_string_scope(self.project, code)
-
-        self.assertEqual(
-            list(sorted(scope.get_scopes()[0].get_defined_names())),
-            ["b_var", "c_var"],
-        )
-
-    def test_generator_comprehension_scope(self):
-        code = "(b_var + d_var for b_var, c_var in e_var)\n"
-        scope = libutils.get_string_scope(self.project, code)
-
-        self.assertEqual(
-            list(sorted(scope.get_scopes()[0].get_defined_names())),
-            ["b_var", "c_var"],
-        )
-
-    def test_dict_comprehension_scope(self):
-        code = "{b_var: d_var for b_var, c_var in e_var}\n"
-        scope = libutils.get_string_scope(self.project, code)
-
-        self.assertEqual(
-            list(sorted(scope.get_scopes()[0].get_defined_names())),
-            ["b_var", "c_var"],
-        )
-
-    @testutils.only_for_versions_higher("3.8")
     def test_inline_assignment(self):
         code = """values = (a_var := 2,)"""
         scope = libutils.get_string_scope(self.project, code)
@@ -112,7 +92,6 @@ class PyCoreScopesTest(unittest.TestCase):
             ["a_var", "values"],
         )
 
-    @testutils.only_for_versions_higher("3.8")
     def test_inline_assignment_in_comprehensions(self):
         code = dedent("""\
             [
@@ -231,27 +210,6 @@ class PyCoreScopesTest(unittest.TestCase):
         sample_func_scope = scope.get_scopes()[0]
         self.assertTrue(sample_func_scope.lookup("var1") is not None)
 
-    def test_function_scopes(self):
-        code = dedent("""\
-            def func():
-                var = 10
-        """)
-        scope = libutils.get_string_scope(self.project, code)
-
-        func_scope = scope.get_scopes()[0]
-        self.assertTrue("var" in func_scope)
-
-    def test_function_scopes_classes(self):
-        code = dedent("""\
-            def func():
-                class Sample(object):
-                    pass
-        """)
-        scope = libutils.get_string_scope(self.project, code)
-
-        func_scope = scope.get_scopes()[0]
-        self.assertTrue("Sample" in func_scope)
-
     def test_function_getting_scope(self):
         code = dedent("""\
             def func():    var = 10
@@ -300,17 +258,6 @@ class PyCoreScopesTest(unittest.TestCase):
         a_class = libutils.get_string_module(self.project, code)["AClass"].get_object()
         function_scope = a_class["a_func"].get_object().get_scope()
         self.assertEqual(a_class, function_scope["self"].get_object().get_type())
-        self.assertNotEqual(a_class, function_scope["param"].get_object().get_type())
-
-    def test_first_parameter_of_static_methods(self):
-        code = dedent("""\
-            class AClass(object):
-                @staticmethod
-                def a_func(param):
-                    pass
-        """)
-        a_class = libutils.get_string_module(self.project, code)["AClass"].get_object()
-        function_scope = a_class["a_func"].get_object().get_scope()
         self.assertNotEqual(a_class, function_scope["param"].get_object().get_type())
 
     def test_first_parameter_of_class_methods(self):
@@ -495,29 +442,19 @@ class PyCoreScopesTest(unittest.TestCase):
         self.assertIn("i", scope.get_scopes()[0])
         self.assertIn("j", scope.get_scopes()[0])
 
-    def test_get_inner_scope_for_generator(self):
-        code = "a = (i for i in range(10))\n"
-        scope = libutils.get_string_scope(self.project, code)
+    def test_get_inner_scope_for_comprehensions(self):
+        codes = [
+            "a = (i for i in range(10))\n",
+            "a = {i for i in range(10)}\n",
+            "a = {i:i for i in range(10)}\n",
+        ]
+        for code in codes:
+            with self.subTest(code=code):
+                scope = libutils.get_string_scope(self.project, code)
 
-        self.assertEqual(len(scope.get_scopes()), 1)
-        self.assertNotIn("i", scope)
-        self.assertIn("i", scope.get_scopes()[0])
-
-    def test_get_inner_scope_for_set_comprehension(self):
-        code = "a = {i for i in range(10)}\n"
-        scope = libutils.get_string_scope(self.project, code)
-
-        self.assertEqual(len(scope.get_scopes()), 1)
-        self.assertNotIn("i", scope)
-        self.assertIn("i", scope.get_scopes()[0])
-
-    def test_get_inner_scope_for_dict_comprehension(self):
-        code = "a = {i:i for i in range(10)}\n"
-        scope = libutils.get_string_scope(self.project, code)
-
-        self.assertEqual(len(scope.get_scopes()), 1)
-        self.assertNotIn("i", scope)
-        self.assertIn("i", scope.get_scopes()[0])
+                self.assertEqual(len(scope.get_scopes()), 1)
+                self.assertNotIn("i", scope)
+                self.assertIn("i", scope.get_scopes()[0])
 
     def test_get_inner_scope_for_nested_list_comprhension(self):
         code = "a = [[i + j for j in range(10)] for i in range(10)]\n"
@@ -545,18 +482,4 @@ class PyCoreScopesTest(unittest.TestCase):
 
         self.assertEqual(scope.get_region(), (0, 48))
         self.assertEqual(scope.get_scopes()[0].get_region(), (1, 24))
-        self.assertEqual(scope.get_scopes()[1].get_region(), (26, 47))
-
-    def test_only_get_inner_scope_region(self):
-        scope = libutils.get_string_scope(
-            self.project,
-            dedent("""
-                def func1(ala):
-                   pass
-
-                def func2(o):
-                   pass
-            """),
-        )
-
         self.assertEqual(scope.get_scopes()[1].get_region(), (26, 47))

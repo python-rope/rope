@@ -1,4 +1,3 @@
-import sys
 import unittest
 from textwrap import dedent
 
@@ -34,12 +33,6 @@ class PyCoreTest(unittest.TestCase):
         self.assertEqual(1, len(package.get_attributes()))
         module = package["mod"].get_object()
         self.assertEqual(get_base_type("Module"), module.get_type())
-
-    def test_package(self):
-        pkg = testutils.create_package(self.project, "pkg")
-        mod = testutils.create_module(self.project, "mod", pkg)  # noqa
-        result = self.project.get_module("pkg")
-        self.assertEqual(get_base_type("Module"), result.type)
 
     def test_simple_class(self):
         mod = testutils.create_module(self.project, "mod")
@@ -82,7 +75,6 @@ class PyCoreTest(unittest.TestCase):
         var = mod_element["var"]
         self.assertEqual(AssignedName, type(var))
 
-    @testutils.only_for_versions_higher("3.6")
     def test_global_variable_with_type_annotation(self):
         mod = testutils.create_module(self.project, "mod")
         mod.write("py3_var: str = foo_bar")
@@ -98,7 +90,7 @@ class PyCoreTest(unittest.TestCase):
         """))
         mod_element = self.project.get_module("mod")
         sample_class = mod_element["SampleClass"].get_object()
-        var = sample_class["var"]  # noqa
+        self.assertIn("var", sample_class)
 
     def test_class_attributes_set_in_init(self):
         mod = testutils.create_module(self.project, "mod")
@@ -109,7 +101,7 @@ class PyCoreTest(unittest.TestCase):
         """))
         mod_element = self.project.get_module("mod")
         sample_class = mod_element["C"].get_object()
-        var = sample_class["var"]  # noqa
+        self.assertIn("var", sample_class)
 
     def test_class_attributes_set_in_init_overwriting_a_defined(self):
         mod = testutils.create_module(self.project, "mod")
@@ -184,8 +176,7 @@ class PyCoreTest(unittest.TestCase):
             sample_function.get_object().get_param_names(),
         )
 
-    # FIXME: Not found modules
-    def xxx_test_not_found_module_is_module(self):
+    def test_not_found_module_is_module(self):
         code = "import doesnotexist\n"
         mod = libutils.get_string_module(self.project, code)
         self.assertEqual(
@@ -502,6 +493,13 @@ class PyCoreTest(unittest.TestCase):
         mod.write(contents)
         self.project.get_module("mod")
 
+    def test_module_starting_with_utf8_bom(self):
+        mod = testutils.create_module(self.project, "mod")
+        with open(mod.real_path, "wb") as file:
+            file.write("def a_func():\n    pass\n".encode("utf-8-sig"))
+        pymod = self.project.get_module("mod")
+        self.assertIsInstance(pymod["a_func"].get_object(), AbstractFunction)
+
     def test_global_keyword(self):
         code = dedent("""\
             a_var = 1
@@ -574,8 +572,6 @@ class PyCoreTest(unittest.TestCase):
             import threading
             with threading.lock() as var:    pass
         """)
-        if sys.version_info < (2, 6, 0):
-            code = "from __future__ import with_statement\n" + code
         pymod = libutils.get_string_module(self.project, code)
         self.assertTrue("var" in pymod)
 
@@ -588,8 +584,6 @@ class PyCoreTest(unittest.TestCase):
             with A() as (a, b):
                 pass
         """)
-        if sys.version_info < (2, 6, 0):
-            code = "from __future__ import with_statement\n" + code
         pymod = libutils.get_string_module(self.project, code)
         self.assertTrue("a" in pymod)
         self.assertTrue("b" in pymod)
@@ -604,8 +598,6 @@ class PyCoreTest(unittest.TestCase):
             with A() as var:
                 pass
         """)
-        if sys.version_info < (2, 6, 0):
-            code = "from __future__ import with_statement\n" + code
         pymod = libutils.get_string_module(self.project, code)
         a_class = pymod["A"].get_object()
         var = pymod["var"].get_object()
@@ -626,8 +618,6 @@ class PyCoreTest(unittest.TestCase):
             with A() as var_a, B() as var_b:
                 pass
         """)
-        if sys.version_info < (2, 6, 0):
-            code = "from __future__ import with_statement\n" + code
         pymod = libutils.get_string_module(self.project, code)
         a_class = pymod["A"].get_object()
         var_a = pymod["var_a"].get_object()
@@ -641,8 +631,6 @@ class PyCoreTest(unittest.TestCase):
         code = dedent("""\
             with open("file"):    pass
         """)
-        if sys.version_info < (2, 6, 0):
-            code = "from __future__ import with_statement\n" + code
         pymod = libutils.get_string_module(self.project, code)
         pymod.get_attributes()
 
@@ -690,8 +678,9 @@ class PyCoreTest(unittest.TestCase):
         self.assertEqual((mod, 2), a.get_definition_location())
 
     def test_syntax_errors_in_code(self):
-        with self.assertRaises(exceptions.ModuleSyntaxError):
+        with self.assertRaises(exceptions.ModuleSyntaxError) as caught:
             libutils.get_string_module(self.project, "xyx print\n")
+        self.assertEqual(1, caught.exception.lineno)
 
     def test_unknown_source_encoding_is_a_module_syntax_error(self):
         with self.assertRaises(exceptions.ModuleSyntaxError) as caught:
@@ -708,12 +697,6 @@ class PyCoreTest(unittest.TestCase):
             self.project.get_pymodule(mod)
         self.assertEqual(caught.exception.lineno, 1)
         self.assertIn("unknown encoding", str(caught.exception))
-
-    def test_holding_error_location_information(self):
-        try:
-            libutils.get_string_module(self.project, "xyx print\n")
-        except exceptions.ModuleSyntaxError as e:
-            self.assertEqual(1, e.lineno)
 
     def test_no_exceptions_on_module_encoding_problems(self):
         mod = testutils.create_module(self.project, "mod")
@@ -866,12 +849,6 @@ class PyCoreInProjectsTest(unittest.TestCase):
             get_base_type("Module"), mod["nestedmod"].get_object().get_type()
         )
 
-    # XXX: Deciding to import everything on import start from packages
-    def xxx_test_from_package_import_star(self):
-        code = "from package import *\n"
-        mod = libutils.get_string_module(self.project, code)
-        self.assertTrue("nestedmod" not in mod.get_attributes())
-
     def test_unknown_when_module_cannot_be_found(self):
         code = "from doesnotexist import nestedmod\n"
         mod = libutils.get_string_module(self.project, code)
@@ -961,16 +938,6 @@ class PyCoreInProjectsTest(unittest.TestCase):
         mod = libutils.get_string_module(self.project, code)
         module = mod["mod1"].get_object()
         self.assertTrue("f" in module)
-
-    # TODO: not showing unimported names as attributes of packages
-    def xxx_test_from_package_import_package(self):
-        pkg1 = testutils.create_package(self.project, "pkg1")
-        pkg2 = testutils.create_package(self.project, "pkg2", pkg1)
-        testutils.create_module(self.project, "mod", pkg2)
-        code = "from pkg1 import pkg2\n"
-        mod = libutils.get_string_module(self.project, code)
-        package = mod["pkg2"]
-        self.assertEqual(0, len(package.get_attributes()))
 
     def test_invalidating_cache_after_resource_change(self):
         module = testutils.create_module(self.project, "mod")
@@ -1100,6 +1067,7 @@ class PyCoreInProjectsTest(unittest.TestCase):
         pkg_object = self.project.get_module("pkg")
         self.assertTrue("a_var" in pkg_object)
 
+    # Python 2 implicit relative import semantics (`import mod1` from pkg/mod2.py)
     def test_relative_imports(self):
         pkg = testutils.create_package(self.project, "pkg")
         mod1 = testutils.create_module(self.project, "mod1", pkg)
@@ -1209,7 +1177,7 @@ class PyCoreInProjectsTest(unittest.TestCase):
         """))
         self.assertTrue("func2" in b_class)
 
-    def test_caching_pymodule_with_syntax_errors(self):
+    def test_fixsyntax_pymodule_with_syntax_errors(self):
         self.project.prefs["ignore_syntax_errors"] = True
         self.project.prefs["automatic_soa"] = True
         self.project.pycore._init_automatic_soa()

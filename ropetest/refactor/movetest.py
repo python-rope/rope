@@ -27,6 +27,9 @@ class MoveRefactoringTest(unittest.TestCase):
 
     def setUp(self) -> None:
         super().setUp()
+        self._create_sample_project()
+
+    def _create_sample_project(self) -> None:
         self.project = testutils.sample_project()
         self.mod1 = testutils.create_module(self.project, "mod1")
         self.mod2 = testutils.create_module(self.project, "mod2")
@@ -43,6 +46,11 @@ class MoveRefactoringTest(unittest.TestCase):
     def tearDown(self):
         testutils.remove_project(self.project)
         super().tearDown()
+
+    def _recreate_sample_project(self) -> None:
+        """Give a subtest its own project, files and prefs"""
+        testutils.remove_project(self.project)
+        self._create_sample_project()
 
     def _move(
         self,
@@ -63,7 +71,7 @@ class MoveRefactoringTest(unittest.TestCase):
         new_name: str,
     ):
         mover = move.create_move(self.project, resource, offset)
-        assert isinstance(mover, move.MoveMethod)
+        self.assertIsInstance(mover, move.MoveMethod)
         changes = mover.get_changes(dest_attr, new_name=new_name)
         self.project.do(changes)
 
@@ -230,142 +238,96 @@ class MoveRefactoringTest(unittest.TestCase):
             self.mod3.read(),
         )
 
-    def test_adding_imports_prefer_from_module(self) -> None:
-        self.project.prefs["prefer_module_from_imports"] = True
-        self.origin_module.write(dedent("""\
-            class AClass(object):
-                pass
-            def a_function():
-                pass
-        """))
-        self.mod3.write(dedent("""\
-            import origin_module
-            a_var = origin_module.AClass()
-            origin_module.a_function()"""))
-        # Move to destination_module_in_pkg which is in a different package
-        self._move(self.origin_module, self.origin_module.read().index("AClass") + 1, self.destination_module_in_pkg)
-        self.assertEqual(
-            dedent("""\
-                import origin_module
-                from pkg import destination_module_in_pkg
-                a_var = destination_module_in_pkg.AClass()
-                origin_module.a_function()"""),
-            self.mod3.read(),
-        )
-
-    def test_adding_imports_preferred_import_style_is_normal_import(self) -> None:
-        self.project.prefs.imports.preferred_import_style = "normal-import"
-        self.origin_module.write(dedent("""\
-            class AClass(object):
-                pass
-            def a_function():
-                pass
-        """))
-        self.mod3.write(dedent("""\
-            import origin_module
-            a_var = origin_module.AClass()
-            origin_module.a_function()"""))
-        # Move to destination_module_in_pkg which is in a different package
-        self._move(self.origin_module, self.origin_module.read().index("AClass") + 1, self.destination_module_in_pkg)
-        self.assertEqual(
-            dedent("""\
-                import origin_module
-                import pkg.destination_module_in_pkg
-                a_var = pkg.destination_module_in_pkg.AClass()
-                origin_module.a_function()"""),
-            self.mod3.read(),
-        )
-
-    def test_adding_imports_preferred_import_style_is_from_module(self) -> None:
-        self.project.prefs.imports.preferred_import_style = "from-module"
-        self.origin_module.write(dedent("""\
-            class AClass(object):
-                pass
-            def a_function():
-                pass
-        """))
-        self.mod3.write(dedent("""\
-            import origin_module
-            a_var = origin_module.AClass()
-            origin_module.a_function()"""))
-        # Move to destination_module_in_pkg which is in a different package
-        self._move(self.origin_module, self.origin_module.read().index("AClass") + 1, self.destination_module_in_pkg)
-        self.assertEqual(
-            dedent("""\
-                import origin_module
-                from pkg import destination_module_in_pkg
-                a_var = destination_module_in_pkg.AClass()
-                origin_module.a_function()"""),
-            self.mod3.read(),
-        )
-
-    def test_adding_imports_preferred_import_style_is_from_global(self) -> None:
-        self.project.prefs.imports.preferred_import_style = "from-global"
-        self.origin_module.write(dedent("""\
-            class AClass(object):
-                pass
-            def a_function():
-                pass
-        """))
-        self.mod3.write(dedent("""\
-            import origin_module
-            a_var = origin_module.AClass()
-            origin_module.a_function()"""))
-        # Move to destination_module_in_pkg which is in a different package
-        self._move(self.origin_module, self.origin_module.read().index("AClass") + 1, self.destination_module_in_pkg)
-        self.assertEqual(
-            dedent("""\
-                import origin_module
-                from pkg.destination_module_in_pkg import AClass
-                a_var = AClass()
-                origin_module.a_function()"""),
-            self.mod3.read(),
-        )
-
-    def test_adding_imports_noprefer_from_module(self) -> None:
-        self.project.prefs["prefer_module_from_imports"] = False
-        self.origin_module.write(dedent("""\
-            class AClass(object):
-                pass
-            def a_function():
-                pass
-        """))
-        self.mod3.write(dedent("""\
-            import origin_module
-            a_var = origin_module.AClass()
-            origin_module.a_function()"""))
-        # Move to destination_module_in_pkg which is in a different package
-        self._move(self.origin_module, self.origin_module.read().index("AClass") + 1, self.destination_module_in_pkg)
-        self.assertEqual(
-            dedent("""\
-                import origin_module
-                import pkg.destination_module_in_pkg
-                a_var = pkg.destination_module_in_pkg.AClass()
-                origin_module.a_function()"""),
-            self.mod3.read(),
-        )
-
-    def test_adding_imports_prefer_from_module_top_level_module(self) -> None:
-        self.project.prefs["prefer_module_from_imports"] = True
-        self.origin_module.write(dedent("""\
-            class AClass(object):
-                pass
-            def a_function():
-                pass
-        """))
-        self.mod3.write(dedent("""\
-            import origin_module
-            a_var = origin_module.AClass()
-            origin_module.a_function()"""))
-        self._move(self.origin_module, self.origin_module.read().index("AClass") + 1, self.destination_module)
-        self.assertEqual(
-            dedent("""\
-                import origin_module
-                import destination_module
-                a_var = destination_module.AClass()
-                origin_module.a_function()"""),
-            self.mod3.read(),
-        )
+    def test_adding_imports(self) -> None:
+        # Most cases move to destination_module_in_pkg, which is in a
+        # different package
+        cases = [
+            (
+                "prefer_from_module",
+                "prefer_module_from_imports",
+                True,
+                "destination_module_in_pkg",
+                dedent("""\
+                    import origin_module
+                    from pkg import destination_module_in_pkg
+                    a_var = destination_module_in_pkg.AClass()
+                    origin_module.a_function()"""),
+            ),
+            (
+                "preferred_import_style_is_normal_import",
+                "preferred_import_style",
+                "normal-import",
+                "destination_module_in_pkg",
+                dedent("""\
+                    import origin_module
+                    import pkg.destination_module_in_pkg
+                    a_var = pkg.destination_module_in_pkg.AClass()
+                    origin_module.a_function()"""),
+            ),
+            (
+                "preferred_import_style_is_from_module",
+                "preferred_import_style",
+                "from-module",
+                "destination_module_in_pkg",
+                dedent("""\
+                    import origin_module
+                    from pkg import destination_module_in_pkg
+                    a_var = destination_module_in_pkg.AClass()
+                    origin_module.a_function()"""),
+            ),
+            (
+                "preferred_import_style_is_from_global",
+                "preferred_import_style",
+                "from-global",
+                "destination_module_in_pkg",
+                dedent("""\
+                    import origin_module
+                    from pkg.destination_module_in_pkg import AClass
+                    a_var = AClass()
+                    origin_module.a_function()"""),
+            ),
+            (
+                "noprefer_from_module",
+                "prefer_module_from_imports",
+                False,
+                "destination_module_in_pkg",
+                dedent("""\
+                    import origin_module
+                    import pkg.destination_module_in_pkg
+                    a_var = pkg.destination_module_in_pkg.AClass()
+                    origin_module.a_function()"""),
+            ),
+            (
+                "prefer_from_module_top_level_module",
+                "prefer_module_from_imports",
+                True,
+                "destination_module",
+                dedent("""\
+                    import origin_module
+                    import destination_module
+                    a_var = destination_module.AClass()
+                    origin_module.a_function()"""),
+            ),
+        ]
+        for label, pref, value, destination, expected in cases:
+            with self.subTest(case=label):
+                self._recreate_sample_project()
+                if pref == "preferred_import_style":
+                    self.project.prefs.imports.preferred_import_style = value
+                else:
+                    self.project.prefs[pref] = value
+                self.origin_module.write(dedent("""\
+                    class AClass(object):
+                        pass
+                    def a_function():
+                        pass
+                """))
+                self.mod3.write(dedent("""\
+                    import origin_module
+                    a_var = origin_module.AClass()
+                    origin_module.a_function()"""))
+                self._move(self.origin_module, self.origin_module.read().index("AClass") + 1, getattr(self, destination))
+                self.assertEqual(expected, self.mod3.read())
 
     def test_changing_other_modules_removing_from_imports(self) -> None:
         self.origin_module.write(dedent("""\
@@ -459,7 +421,7 @@ class MoveRefactoringTest(unittest.TestCase):
         self.origin_module.write(code)
         with self.assertRaisesRegex(
             exceptions.RefactoringError,
-            "Move refactoring should be performed on a global class, function or variable\.",
+            r"Move refactoring should be performed on a global class, function or variable\.",
         ):
             mover = move.create_move(
                 self.project, self.origin_module, code.index("CONSTANT") + 1
@@ -472,7 +434,7 @@ class MoveRefactoringTest(unittest.TestCase):
         """))
         with self.assertRaisesRegex(
             exceptions.RefactoringError,
-            "Moving global elements to the same module\.",
+            r"Moving global elements to the same module\.",
         ):
             self._move(self.origin_module, self.origin_module.read().index("a_func"), self.origin_module)
 
@@ -564,7 +526,7 @@ class MoveRefactoringTest(unittest.TestCase):
         self.assertEqual("", self.origin_module_in_pkg.read())
 
     def test_moving_modules_into_package(self) -> None:
-        """Move global function where the destination module is in a package"""
+        """Move a module into a package"""
         code = dedent("""\
             import mod1
             print(mod1)"""
@@ -631,7 +593,7 @@ class MoveRefactoringTest(unittest.TestCase):
         self.origin_module.write(code)
         self._move(self.origin_module, code.index("mod4") + 1, self.project.root)
         moved = self.project.find_module("mod4")
-        assert moved
+        self.assertIsNotNone(moved)
         expected = dedent("""\
             import pkg.mod5
             print(pkg.mod5)
@@ -648,26 +610,68 @@ class MoveRefactoringTest(unittest.TestCase):
         self.mod2.write(code)
         self._move(self.origin_module, None, self.destination_pkg_root)
         moved = self.project.find_module("mod2")
-        assert moved
+        self.assertIsNotNone(moved)
         expected = dedent("""\
             import destination_pkg_root.origin_module
             destination_pkg_root.origin_module.foo(origin_module=1)""")
         self.assertEqual(expected, moved.read())
 
     def test_moving_packages(self) -> None:
-        code = dedent("""\
-            import pkg.mod4
-            print(pkg.mod4)""")
-        self.origin_module.write(code)
-        self._move(self.origin_module, code.index("pkg") + 1, self.destination_pkg_root)
-        self.assertFalse(self.pkg.exists())
-        self.assertTrue(self.project.find_module("destination_pkg_root.pkg.mod4") is not None)
-        self.assertTrue(self.project.find_module("destination_pkg_root.pkg.mod4") is not None)
-        self.assertTrue(self.project.find_module("destination_pkg_root.pkg.mod5") is not None)
-        expected = dedent("""\
-            import destination_pkg_root.pkg.mod4
-            print(destination_pkg_root.pkg.mod4)""")
-        self.assertEqual(expected, self.origin_module.read())
+        cases = [
+            (
+                "normal_import",
+                dedent("""\
+                    import pkg.mod4
+                    print(pkg.mod4)"""),
+                dedent("""\
+                    import destination_pkg_root.pkg.mod4
+                    print(destination_pkg_root.pkg.mod4)"""),
+            ),
+            (
+                "from_import",
+                dedent("""\
+                    from pkg import mod4
+                    print(mod4)"""),
+                dedent("""\
+                    from destination_pkg_root.pkg import mod4
+                    print(mod4)"""),
+            ),
+            (
+                "from_and_normal_imports",
+                dedent("""\
+                    from pkg import mod4
+                    import pkg.mod4
+                    print(pkg.mod4)
+                    print(mod4)"""),
+                dedent("""\
+                    from destination_pkg_root.pkg import mod4
+                    import destination_pkg_root.pkg.mod4
+                    print(destination_pkg_root.pkg.mod4)
+                    print(mod4)"""),
+            ),
+            (
+                "normal_and_from_imports",
+                dedent("""\
+                    import pkg.mod4
+                    from pkg import mod4
+                    print(pkg.mod4)
+                    print(mod4)"""),
+                dedent("""\
+                    import destination_pkg_root.pkg.mod4
+                    from destination_pkg_root.pkg import mod4
+                    print(destination_pkg_root.pkg.mod4)
+                    print(mod4)"""),
+            ),
+        ]
+        for imports, code, expected in cases:
+            with self.subTest(imports=imports):
+                self._recreate_sample_project()
+                self.origin_module.write(code)
+                self._move(self.origin_module, code.index("pkg") + 1, self.destination_pkg_root)
+                self.assertFalse(self.pkg.exists())
+                self.assertTrue(self.project.find_module("destination_pkg_root.pkg.mod4") is not None)
+                self.assertTrue(self.project.find_module("destination_pkg_root.pkg.mod5") is not None)
+                self.assertEqual(expected, self.origin_module.read())
 
     def test_moving_modules_with_self_imports(self) -> None:
         self.mod1.write(dedent("""\
@@ -679,7 +683,7 @@ class MoveRefactoringTest(unittest.TestCase):
         """))
         self._move(self.origin_module, self.origin_module.read().index("mod1") + 1, self.destination_pkg_root)
         moved = self.project.find_module("destination_pkg_root.mod1")
-        assert moved
+        self.assertIsNotNone(moved)
         self.assertEqual(
             dedent("""\
                 import destination_pkg_root.mod1
@@ -687,20 +691,6 @@ class MoveRefactoringTest(unittest.TestCase):
             """),
             moved.read(),
         )
-
-    def test_moving_modules_with_from_imports(self) -> None:
-        code = dedent("""\
-            from pkg import mod4
-            print(mod4)""")
-        self.origin_module.write(code)
-        self._move(self.origin_module, code.index("pkg") + 1, self.destination_pkg_root)
-        self.assertFalse(self.pkg.exists())
-        self.assertTrue(self.project.find_module("destination_pkg_root.pkg.mod4") is not None)
-        self.assertTrue(self.project.find_module("destination_pkg_root.pkg.mod5") is not None)
-        expected = dedent("""\
-            from destination_pkg_root.pkg import mod4
-            print(mod4)""")
-        self.assertEqual(expected, self.origin_module.read())
 
     def test_moving_modules_with_from_import(self) -> None:
         pkg2 = testutils.create_package(self.project, "pkg2")
@@ -814,42 +804,6 @@ class MoveRefactoringTest(unittest.TestCase):
         """)
         self.assertEqual(expected, self.mod4.read())
 
-    def test_moving_package_with_from_and_normal_imports(self) -> None:
-        code = dedent("""\
-            from pkg import mod4
-            import pkg.mod4
-            print(pkg.mod4)
-            print(mod4)""")
-        self.origin_module.write(code)
-        self._move(self.origin_module, code.index("pkg") + 1, self.destination_pkg_root)
-        self.assertFalse(self.pkg.exists())
-        self.assertTrue(self.project.find_module("destination_pkg_root.pkg.mod4") is not None)
-        self.assertTrue(self.project.find_module("destination_pkg_root.pkg.mod5") is not None)
-        expected = dedent("""\
-            from destination_pkg_root.pkg import mod4
-            import destination_pkg_root.pkg.mod4
-            print(destination_pkg_root.pkg.mod4)
-            print(mod4)""")
-        self.assertEqual(expected, self.origin_module.read())
-
-    def test_moving_package_with_from_and_normal_imports2(self) -> None:
-        code = dedent("""\
-            import pkg.mod4
-            from pkg import mod4
-            print(pkg.mod4)
-            print(mod4)""")
-        self.origin_module.write(code)
-        self._move(self.origin_module, code.index("pkg") + 1, self.destination_pkg_root)
-        self.assertFalse(self.pkg.exists())
-        self.assertTrue(self.project.find_module("destination_pkg_root.pkg.mod4") is not None)
-        self.assertTrue(self.project.find_module("destination_pkg_root.pkg.mod5") is not None)
-        expected = dedent("""\
-            import destination_pkg_root.pkg.mod4
-            from destination_pkg_root.pkg import mod4
-            print(destination_pkg_root.pkg.mod4)
-            print(mod4)""")
-        self.assertEqual(expected, self.origin_module.read())
-
     def test_moving_package_and_retaining_blank_lines(self) -> None:
         pkg2 = testutils.create_package(self.project, "pkg2", self.pkg)
         code = dedent('''\
@@ -910,7 +864,7 @@ class MoveRefactoringTest(unittest.TestCase):
             my_var = destination_pkg_root.origin_module.a_var
         """)
         self.assertEqual(expected, self.mod2.read())
-        self.assertTrue(self.destination_pkg_root.get_child("origin_module.py") is not None)
+        self.assertTrue(self.destination_pkg_root.has_child("origin_module.py"))
 
     def test_moving_resources_using_move_module_for_packages(self) -> None:
         self.mod1.write(dedent("""\
@@ -921,7 +875,7 @@ class MoveRefactoringTest(unittest.TestCase):
             import destination_pkg_root.pkg
             my_pkg = destination_pkg_root.pkg""")
         self.assertEqual(expected, self.mod1.read())
-        self.assertTrue(self.destination_pkg_root.get_child("pkg") is not None)
+        self.assertTrue(self.destination_pkg_root.has_child("pkg"))
 
     def test_moving_resources_using_move_module_for_init_dot_py(self) -> None:
         self.mod1.write(dedent("""\
@@ -935,7 +889,7 @@ class MoveRefactoringTest(unittest.TestCase):
                 my_pkg = destination_pkg_root.pkg"""),
             self.mod1.read(),
         )
-        self.assertTrue(self.destination_pkg_root.get_child("pkg") is not None)
+        self.assertTrue(self.destination_pkg_root.has_child("pkg"))
 
     def test_moving_module_and_star_imports(self) -> None:
         self.origin_module.write("a_var = 1")
@@ -973,162 +927,124 @@ class MoveRefactoringTest(unittest.TestCase):
             self.mod2.read(),
         )
 
-    def test_moving_module_refactoring_and_nonexistent_destinations(self) -> None:
+    def test_moving_module_refactoring_and_none_destination(self) -> None:
         self.origin_module_in_pkg.write("a_var = 1")
-        self.mod2.write(dedent("""\
-            from pkg import origin_module_in_pkg
-            import os
-
-
-            print(origin_module_in_pkg.a_var)
-        """))
         with self.assertRaisesRegex(
             exceptions.RefactoringError,
-            r"Move destination for modules should be packages.",
+            r"Move destination for modules should be packages\.",
         ):
             self._move(self.origin_module_in_pkg, None, None)  # type: ignore[arg-type]
 
-    def test_moving_methods_choosing_the_correct_class(self) -> None:
-        code = dedent("""\
-            class A(object):
-                def a_method(self):
-                    pass
-        """)
-        self.origin_module.write(code)
-        mover = move.create_move(self.project, self.origin_module, code.index("a_method"))
-        self.assertTrue(isinstance(mover, move.MoveMethod))
-
-    def test_moving_methods_getting_new_method_for_empty_methods(self) -> None:
-        code = dedent("""\
-            class A(object):
-                def a_method(self):
-                    pass
-        """)
-        self.origin_module.write(code)
-        mover = move.create_move(self.project, self.origin_module, code.index("a_method"))
-        self.assertEqual(
-            dedent("""\
-                def new_method(self):
-                    pass
-            """),
-            mover.get_new_method("new_method"),
-        )
-
-    def test_moving_methods_getting_new_method_for_constant_methods(self) -> None:
-        code = dedent("""\
-            class A(object):
-                def a_method(self):
-                    return 1
-        """)
-        self.origin_module.write(code)
-        mover = move.create_move(self.project, self.origin_module, code.index("a_method"))
-        self.assertEqual(
-            dedent("""\
-                def new_method(self):
-                    return 1
-            """),
-            mover.get_new_method("new_method"),
-        )
-
-    def test_moving_methods_getting_new_method_passing_simple_parameters(self) -> None:
-        code = dedent("""\
-            class A(object):
-                def a_method(self, p):
-                    return p
-        """)
-        self.origin_module.write(code)
-        mover = move.create_move(self.project, self.origin_module, code.index("a_method"))
-        self.assertEqual(
-            dedent("""\
-                def new_method(self, p):
-                    return p
-            """),
-            mover.get_new_method("new_method"),
-        )
-
-    def test_moving_methods_getting_new_method_using_main_object(self) -> None:
-        code = dedent("""\
-            class A(object):
-                attr = 1
-                def a_method(host):
-                    return host.attr
-        """)
-        self.origin_module.write(code)
-        mover = move.create_move(self.project, self.origin_module, code.index("a_method"))
-        self.assertEqual(
-            dedent("""\
-                def new_method(self, host):
-                    return host.attr
-            """),
-            mover.get_new_method("new_method"),
-        )
-
-    def test_moving_methods_getting_new_method_renaming_main_object(self) -> None:
-        code = dedent("""\
-            class A(object):
-                attr = 1
-                def a_method(self):
-                    return self.attr
-        """)
-        self.origin_module.write(code)
-        mover = move.create_move(self.project, self.origin_module, code.index("a_method"))
-        self.assertEqual(
-            dedent("""\
-                def new_method(self, host):
-                    return host.attr
-            """),
-            mover.get_new_method("new_method"),
-        )
-
-    def test_moving_methods_gettin_new_method_with_keyword_arguments(self) -> None:
-        code = dedent("""\
-            class A(object):
-                attr = 1
-                def a_method(self, p=None):
-                    return p
-        """)
-        self.origin_module.write(code)
-        mover = move.create_move(self.project, self.origin_module, code.index("a_method"))
-        self.assertEqual(
-            dedent("""\
-                def new_method(self, p=None):
-                    return p
-            """),
-            mover.get_new_method("new_method"),
-        )
-
-    def test_moving_methods_gettin_new_method_with_many_kinds_arguments(self) -> None:
-        code = dedent("""\
-            class A(object):
-                attr = 1
-                def a_method(self, p1, *args, **kwds):
-                    return self.attr
-        """)
-        self.origin_module.write(code)
-        mover = move.create_move(self.project, self.origin_module, code.index("a_method"))
-        expected = dedent("""\
-            def new_method(self, host, p1, *args, **kwds):
-                return host.attr
-        """)
-        self.assertEqual(expected, mover.get_new_method("new_method"))
-
-    def test_moving_methods_getting_new_method_for_multi_line_methods(self) -> None:
-        code = dedent("""\
-            class A(object):
-                def a_method(self):
-                    a = 2
-                    return a
-        """)
-        self.origin_module.write(code)
-        mover = move.create_move(self.project, self.origin_module, code.index("a_method"))
-        self.assertEqual(
-            dedent("""\
-                def new_method(self):
-                    a = 2
-                    return a
-            """),
-            mover.get_new_method("new_method"),
-        )
+    def test_moving_methods_getting_new_method(self) -> None:
+        cases = [
+            (
+                "for_empty_methods",
+                dedent("""\
+                    class A(object):
+                        def a_method(self):
+                            pass
+                """),
+                dedent("""\
+                    def new_method(self):
+                        pass
+                """),
+            ),
+            (
+                "for_constant_methods",
+                dedent("""\
+                    class A(object):
+                        def a_method(self):
+                            return 1
+                """),
+                dedent("""\
+                    def new_method(self):
+                        return 1
+                """),
+            ),
+            (
+                "passing_simple_parameters",
+                dedent("""\
+                    class A(object):
+                        def a_method(self, p):
+                            return p
+                """),
+                dedent("""\
+                    def new_method(self, p):
+                        return p
+                """),
+            ),
+            (
+                "using_main_object",
+                dedent("""\
+                    class A(object):
+                        attr = 1
+                        def a_method(host):
+                            return host.attr
+                """),
+                dedent("""\
+                    def new_method(self, host):
+                        return host.attr
+                """),
+            ),
+            (
+                "renaming_main_object",
+                dedent("""\
+                    class A(object):
+                        attr = 1
+                        def a_method(self):
+                            return self.attr
+                """),
+                dedent("""\
+                    def new_method(self, host):
+                        return host.attr
+                """),
+            ),
+            (
+                "with_keyword_arguments",
+                dedent("""\
+                    class A(object):
+                        attr = 1
+                        def a_method(self, p=None):
+                            return p
+                """),
+                dedent("""\
+                    def new_method(self, p=None):
+                        return p
+                """),
+            ),
+            (
+                "with_many_kinds_arguments",
+                dedent("""\
+                    class A(object):
+                        attr = 1
+                        def a_method(self, p1, *args, **kwds):
+                            return self.attr
+                """),
+                dedent("""\
+                    def new_method(self, host, p1, *args, **kwds):
+                        return host.attr
+                """),
+            ),
+            (
+                "for_multi_line_methods",
+                dedent("""\
+                    class A(object):
+                        def a_method(self):
+                            a = 2
+                            return a
+                """),
+                dedent("""\
+                    def new_method(self):
+                        a = 2
+                        return a
+                """),
+            ),
+        ]
+        for label, code, expected in cases:
+            with self.subTest(case=label):
+                self.origin_module.write(code)
+                mover = move.create_move(self.project, self.origin_module, code.index("a_method"))
+                self.assertEqual(expected, mover.get_new_method("new_method"))
 
     def test_moving_methods_getting_old_method_for_constant_methods(self) -> None:
         self.mod2.write(dedent("""\
@@ -1154,6 +1070,13 @@ class MoveRefactoringTest(unittest.TestCase):
                     return self.attr.new_method()
         """)
         self.assertEqual(expected, self.origin_module.read())
+        expected = dedent("""\
+            class B(object):
+
+                def new_method(self):
+                    return 1
+        """)
+        self.assertEqual(expected, self.mod2.read())
 
     def test_moving_methods_getting_getting_changes_for_goal_class(self) -> None:
         self.mod2.write(dedent("""\
@@ -1262,29 +1185,6 @@ class MoveRefactoringTest(unittest.TestCase):
                     return sys.version
         """)
         self.assertEqual(code, self.mod2.read())
-
-    def test_moving_methods_getting_getting_changes_for_goal_class3(self) -> None:
-        self.mod2.write(dedent("""\
-            class B(object):
-                pass
-        """))
-        code = dedent("""\
-            import mod2
-
-            class A(object):
-                attr = mod2.B()
-                def a_method(self):
-                    return 1
-        """)
-        self.origin_module.write(code)
-        self._move_to_attr(self.origin_module, code.index("a_method"), "attr", new_name="new_method")
-        expected = dedent("""\
-            class B(object):
-
-                def new_method(self):
-                    return 1
-        """)
-        self.assertEqual(expected, self.mod2.read())
 
     def test_moving_methods_and_source_class_with_parameters(self) -> None:
         self.mod2.write(dedent("""\

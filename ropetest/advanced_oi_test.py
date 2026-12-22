@@ -253,7 +253,7 @@ class DynamicOITest(unittest.TestCase):
         a_var = pymod["a_var"].get_object()
         self.assertEqual(c_class, a_var.get_type())
 
-    def test_dict_keys_and_dynamicoi2(self):
+    def test_tuple_unpacking_and_dynamicoi(self):
         mod = testutils.create_module(self.project, "mod")
         code = dedent("""\
             class C1(object):
@@ -373,31 +373,6 @@ class DynamicOITest(unittest.TestCase):
         self.assertEqual(c1_class, a_var.get_type())
         self.assertEqual(c2_class, b_var.get_type())
 
-    def test_a_function_with_different_returns2(self):
-        mod = testutils.create_module(self.project, "mod")
-        code = dedent("""\
-            class C1(object):
-                pass
-            class C2(object):
-                pass
-            def a_func(p):
-                if p == C1:
-                    return C1()
-                else:
-                    return C2()
-            a = a_func(C1)
-            b = a_func(C2)
-        """)
-        mod.write(code)
-        self.pycore.run_module(mod).wait_process()
-        pymod = self.project.get_pymodule(mod)
-        c1_class = pymod["C1"].get_object()
-        c2_class = pymod["C2"].get_object()
-        a_var = pymod["a"].get_object()
-        b_var = pymod["b"].get_object()
-        self.assertEqual(c1_class, a_var.get_type())
-        self.assertEqual(c2_class, b_var.get_type())
-
     def test_ignoring_star_args(self):
         mod = testutils.create_module(self.project, "mod")
         code = dedent("""\
@@ -430,7 +405,7 @@ class DynamicOITest(unittest.TestCase):
                 pass
             class C2(object):
                 pass
-            def a_func(p, *kwds, **args):
+            def a_func(p, *args, **kwds):
                 if p == C1:
                     return C1()
                 else:
@@ -555,24 +530,22 @@ class NewStaticOITest(unittest.TestCase):
                 pass
         """)
         self.mod.write(code)
-        try:
-            self.pycore.analyze_module(self.mod)
-        except RuntimeError as e:
-            self.fail(str(e))
+        self.pycore.analyze_module(self.mod)
 
-    def test_static_oi_for_infer_return_typs_from_funcs_based_on_params(self):
+    def test_static_oi_ignoring_calls_of_unresolvable_names(self):
         code = dedent("""\
             class C(object):
                 pass
-            def func(p):
-                return p
-            a_var = func(C())
+            def a_func(arg):
+                return arg
+            undefined_name.a_method(a_func(C()))
         """)
         self.mod.write(code)
+        self.pycore.analyze_module(self.mod)
         pymod = self.project.get_pymodule(self.mod)
         c_class = pymod["C"].get_object()
-        a_var = pymod["a_var"].get_object()
-        self.assertEqual(c_class, a_var.get_type())
+        arg = pymod["a_func"].get_object().get_scope()["arg"].get_object()
+        self.assertEqual(c_class, arg.get_type())
 
     def test_a_function_with_different_returns(self):
         code = dedent("""\
@@ -641,7 +614,7 @@ class NewStaticOITest(unittest.TestCase):
         a_var = pymod2["a_var"].get_object()
         self.assertEqual(c2_class, a_var.get_type())
 
-    def test_handling_generator_functions_for_strs(self):
+    def test_handling_generator_functions_for_classes_passed_as_args(self):
         self.mod.write(dedent("""\
             class C(object):
                 pass
@@ -655,9 +628,8 @@ class NewStaticOITest(unittest.TestCase):
         a_var = pymod["a_var"].get_object()
         self.assertEqual(c_class, a_var.get_type())
 
-    # TODO: Returning a generator for functions that yield unknowns
-    @unittest.skip("Returning a generator that yields unknowns")
-    def xxx_test_handl_generator_functions_when_unknown_type_is_yielded(self):
+    @unittest.expectedFailure  # rope does not infer a Generator when the yielded type is unknown
+    def test_handling_generator_functions_when_unknown_type_is_yielded(self):
         self.mod.write(dedent("""\
             class C(object):
                 pass
@@ -900,7 +872,7 @@ class NewStaticOITest(unittest.TestCase):
         a_var = pymod["a_var"].get_object()
         self.assertEqual(c1_class, a_var.get_type())
 
-    def test_soi_on_literal_assignment(self):
+    def test_inference_of_literal_assignment(self):
         code = 'a_var = ""'
         self.mod.write(code)
         self.pycore.analyze_module(self.mod)
@@ -908,8 +880,7 @@ class NewStaticOITest(unittest.TestCase):
         a_var = pymod["a_var"].get_object()
         self.assertEqual(Str, type(a_var.get_type()))
 
-    @testutils.only_for_versions_higher("3.6")
-    def test_soi_on_typed_assignment(self):
+    def test_inference_of_typed_assignment(self):
         code = "a_var: str"
         self.mod.write(code)
         self.pycore.analyze_module(self.mod)
@@ -1059,8 +1030,7 @@ class NewStaticOITest(unittest.TestCase):
                     return p
             class B(object):
                 pass
-            b = B()
-            b.f()
+            A.f(B())
         """)
         self.mod.write(code)
         self.pycore.analyze_module(self.mod)
