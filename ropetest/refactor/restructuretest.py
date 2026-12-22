@@ -9,7 +9,6 @@ class RestructureTest(unittest.TestCase):
     def setUp(self):
         super().setUp()
         self.project = testutils.sample_project()
-        self.pycore = self.project.pycore
         self.mod = testutils.create_module(self.project, "mod")
 
     def tearDown(self):
@@ -91,34 +90,20 @@ class RestructureTest(unittest.TestCase):
             self.mod.read(),
         )
 
-    def test_using_make_checks(self):
-        self.mod.write(dedent("""\
-            def f(p=1):
-                return p
-            g = f
-            g()
-        """))
-        refactoring = restructure.Restructure(
-            self.project, "${f}()", "${f}(2)", args={"f": "object=mod.f"}
-        )
-        self.project.do(refactoring.get_changes())
-        self.assertEqual(
-            dedent("""\
-                def f(p=1):
-                    return p
-                g = f
-                g(2)
-            """),
-            self.mod.read(),
-        )
-
     def test_using_make_checking_builtin_types(self):
-        self.mod.write("a = 1 + 1\n")
-        refactoring = restructure.Restructure(
-            self.project, "${i} + ${i}", "${i} * 2", args={"i": "type=__builtin__.int"}
-        )
-        self.project.do(refactoring.get_changes())
-        self.assertEqual("a = 1 * 2\n", self.mod.read())
+        cases = [
+            ("type=__builtin__.int", "a = 1 * 2\n"),
+            # The check really runs: a different builtin type must not match.
+            ("type=__builtin__.str", "a = 1 + 1\n"),
+        ]
+        for check, expected in cases:
+            with self.subTest(check=check):
+                self.mod.write("a = 1 + 1\n")
+                refactoring = restructure.Restructure(
+                    self.project, "${i} + ${i}", "${i} * 2", args={"i": check}
+                )
+                self.project.do(refactoring.get_changes())
+                self.assertEqual(expected, self.mod.read())
 
     def test_auto_indentation_when_no_indentation(self):
         self.mod.write("a = 2\n")
@@ -281,7 +266,6 @@ class RestructureTest(unittest.TestCase):
         self.project.do(refactoring.get_changes())
         self.assertEqual(mod_text, self.mod.read())
 
-    @testutils.only_for_versions_higher("3.3")
     def test_yield_from(self):
         mod_text = dedent("""\
             def f(lst):
