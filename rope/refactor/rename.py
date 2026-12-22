@@ -175,6 +175,24 @@ class Rename:
             raise exceptions.RefactoringError(
                 f"Invalid refactoring target name. '{new_name}' is a Python keyword."
             )
+        module, lineno = self.old_pyname.get_definition_location()
+        if lineno is None or new_name == self.old_name:
+            return
+        scope = module.get_scope().get_inner_scope_for_line(lineno)
+        # A method's body may define a field belonging to the enclosing class.
+        while scope is not None:
+            names = (
+                scope.get_names()
+                if scope.get_kind() not in ("Class", "Module")
+                else scope.get_defined_names()
+            )
+            if names.get(self.old_name) is self.old_pyname:
+                if new_name in names:
+                    raise exceptions.RefactoringError(
+                        f"Invalid refactoring target name. '{new_name}' is already defined."
+                    )
+                break
+            scope = scope.parent
 
     def _is_allowed_to_move(self, resources, resource):
         if resource.is_folder():
