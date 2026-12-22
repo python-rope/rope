@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ast
 import unittest
 from textwrap import dedent
 from typing import TYPE_CHECKING, Union
@@ -96,9 +95,68 @@ class MoveRefactoringTest(unittest.TestCase):
                 pass
         '''))
         self._move(self.mod1, self.mod1.read().index("class A") + 6, self.mod2)
-        exports = ast.parse(self.mod1.read()).body[0]
-        self.assertEqual(ast.literal_eval(exports.value), [])
-        self.assertIn("# public", self.mod1.read())
+        self.assertEqual(self.mod1.read().strip(), "__all__ = []")
+
+    def test_move_last_export_leaves_no_separator(self):
+        self.mod1.write(dedent('''\
+            __all__ = ["b", "a"]
+            a = 1
+            b = 2
+        '''))
+        self._move(self.mod1, self.mod1.read().index("a ="), self.mod2)
+        self.assertEqual(self.mod1.read(), dedent('''\
+            __all__ = ["b"]
+            b = 2
+        '''))
+
+    def test_move_last_export_in_multi_line_list_leaves_no_empty_line(self):
+        self.mod1.write(dedent('''\
+            __all__ = [
+                "b",
+                "a",
+            ]
+            __all__ += [
+                "b",
+                "a"
+            ]
+            a = 1
+            b = 2
+        '''))
+        self._move(self.mod1, self.mod1.read().index("a ="), self.mod2)
+        self.assertEqual(self.mod1.read(), dedent('''\
+            __all__ = [
+                "b",
+            ]
+            __all__ += [
+                "b"
+            ]
+            b = 2
+        '''))
+
+    def test_move_export_keeps_comments_of_other_exports(self):
+        self.mod1.write(dedent('''\
+            __all__ = [
+                "a",  # moved
+                # numbers
+                "b",
+            ]
+            __all__ += [
+                "b",  # one, two
+                "a"]
+            a = 1
+            b = 2
+        '''))
+        self._move(self.mod1, self.mod1.read().index("a ="), self.mod2)
+        self.assertEqual(self.mod1.read(), dedent('''\
+            __all__ = [
+                # numbers
+                "b",
+            ]
+            __all__ += [
+                "b",  # one, two
+            ]
+            b = 2
+        '''))
 
     def test_move_keeps_explicit_reference_to_all(self):
         self.mod1.write(dedent('''\
