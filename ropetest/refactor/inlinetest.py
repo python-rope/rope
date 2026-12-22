@@ -1226,7 +1226,7 @@ class InlineTest(unittest.TestCase):
         mod4 = testutils.create_module(self.project, "mod4", pkg)
         mod4.write("var = 1\n")
         mod3.write(dedent("""\
-            import mod4
+            from . import mod4
 
             def f():
                 print(mod4.var)
@@ -1240,9 +1240,9 @@ class InlineTest(unittest.TestCase):
         self.assertEqual(
             dedent("""\
                 import pkg.mod3
-                import pkg.mod4
+                from pkg import mod4
 
-                print(pkg.mod4.var)
+                print(mod4.var)
             """),
             self.mod.read(),
         )

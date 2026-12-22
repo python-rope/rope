@@ -265,7 +265,11 @@ class Project(_Project):
             module = _find_module_in_folder(src, modname)
             if module is not None:
                 return module
-        if folder is not None:
+        # A module in a plain directory can import its siblings: when it
+        # runs as a script, its directory is the first entry of sys.path.
+        # Inside a package, though, ``import mod`` is an absolute import;
+        # Python 3 has no implicit relative imports.
+        if folder is not None and not folder.has_child("__init__.py"):
             module = _find_module_in_folder(folder, modname)
             if module is not None:
                 return module
