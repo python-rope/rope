@@ -166,29 +166,6 @@ class UseFunctionTest(unittest.TestCase):
             self.mod1.read(),
         )
 
-    # TODO: probably new options should be added to restructure
-    def xxx_test_being_a_bit_more_intelligent_when_returning_assigneds(self):
-        code = dedent("""\
-            def f(p):
-                a = p + 1
-                return a
-            var = 2 + 1
-            print(var)
-        """)
-        self.mod1.write(code)
-        user = UseFunction(self.project, self.mod1, code.rindex("f"))
-        self.project.do(user.get_changes())
-        self.assertEqual(
-            dedent("""\
-                def f(p):
-                    a = p + 1
-                    return a
-                var = f(p)
-                print(var)
-            """),
-            self.mod1.read(),
-        )
-
     def test_exception_when_performing_a_function_with_yield(self):
         code = dedent("""\
             def func():

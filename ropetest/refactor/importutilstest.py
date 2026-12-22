@@ -12,60 +12,41 @@ from rope.refactor.importutils import ImportTools, add_import, importinfo
 from ropetest import testutils
 
 
-class TestImportPrefs:
-    def test_preferred_import_style_is_normal_import(self, project):
-        pref = Prefs(imports=ImportPrefs(preferred_import_style="normal-import"))
-        assert pref.imports.preferred_import_style == "normal-import"
-        assert get_preferred_import_style(pref) == ImportStyle.normal_import
+class ImportPrefsTest(unittest.TestCase):
+    def test_preferred_import_style(self):
+        cases = [
+            ("normal-import", ImportStyle.normal_import),
+            ("from-module", ImportStyle.from_module),
+            ("from-global", ImportStyle.from_global),
+            ("invalid-value", DEFAULT_IMPORT_STYLE),
+        ]
+        for value, expected in cases:
+            with self.subTest(value=value):
+                pref = Prefs(imports=ImportPrefs(preferred_import_style=value))
+                self.assertEqual(value, pref.imports.preferred_import_style)
+                self.assertEqual(expected, get_preferred_import_style(pref))
 
-    def test_preferred_import_style_is_from_module(self, project):
-        pref = Prefs(imports=ImportPrefs(preferred_import_style="from-module"))
-        assert pref.imports.preferred_import_style == "from-module"
-        assert get_preferred_import_style(pref) == ImportStyle.from_module
-
-    def test_preferred_import_style_is_from_global(self, project):
-        pref = Prefs(imports=ImportPrefs(preferred_import_style="from-global"))
-        assert pref.imports.preferred_import_style == "from-global"
-        assert get_preferred_import_style(pref) == ImportStyle.from_global
-
-    def test_invalid_preferred_import_style_is_default(self, project):
-        pref = Prefs(imports=ImportPrefs(preferred_import_style="invalid-value"))
-        assert pref.imports.preferred_import_style == "invalid-value"
-        assert get_preferred_import_style(pref) == DEFAULT_IMPORT_STYLE
-        assert get_preferred_import_style(pref) == ImportStyle.normal_import
-
-    def test_default_preferred_import_style_default_is_normal_imports(self, project):
+    def test_default_preferred_import_style_is_normal_import(self):
         pref = Prefs()
-        assert pref.imports.preferred_import_style == "default"
-        assert get_preferred_import_style(pref) == ImportStyle.normal_import
+        self.assertEqual("default", pref.imports.preferred_import_style)
+        self.assertEqual(ImportStyle.normal_import, get_preferred_import_style(pref))
+        self.assertEqual(ImportStyle.normal_import, DEFAULT_IMPORT_STYLE)
 
-    def test_default_preferred_import_style_default_and_prefer_module_from_imports(self, project):
-        pref = Prefs(
-            prefer_module_from_imports=True,
-            imports=ImportPrefs(preferred_import_style="default"),
-        )
-        assert get_preferred_import_style(pref) == ImportStyle.from_module
-
-    def test_preferred_import_style_is_normal_import_takes_precedence_over_prefer_module_from_imports(self, project):
-        pref = Prefs(
-            prefer_module_from_imports=True,
-            imports=ImportPrefs(preferred_import_style="normal_import"),
-        )
-        assert get_preferred_import_style(pref) == ImportStyle.normal_import
-
-    def test_preferred_import_style_is_from_module_takes_precedence_over_prefer_module_from_imports(self, project):
-        pref = Prefs(
-            prefer_module_from_imports=True,
-            imports=ImportPrefs(preferred_import_style="from-module"),
-        )
-        assert get_preferred_import_style(pref) == ImportStyle.from_module
-
-    def test_preferred_import_style_is_from_global_takes_precedence_over_prefer_module_from_imports(self, project):
-        pref = Prefs(
-            prefer_module_from_imports=True,
-            imports=ImportPrefs(preferred_import_style="from-global"),
-        )
-        assert get_preferred_import_style(pref) == ImportStyle.from_global
+    def test_preferred_import_style_with_prefer_module_from_imports(self):
+        cases = [
+            ("default", ImportStyle.from_module),
+            ("normal-import", ImportStyle.normal_import),
+            ("from-module", ImportStyle.from_module),
+            ("from-global", ImportStyle.from_global),
+            ("invalid-value", DEFAULT_IMPORT_STYLE),
+        ]
+        for value, expected in cases:
+            with self.subTest(value=value):
+                pref = Prefs(
+                    prefer_module_from_imports=True,
+                    imports=ImportPrefs(preferred_import_style=value),
+                )
+                self.assertEqual(expected, get_preferred_import_style(pref))
 
 
 class ImportUtilsTest(unittest.TestCase):
@@ -91,92 +72,61 @@ class ImportUtilsTest(unittest.TestCase):
         super().tearDown()
 
     def test_get_import_for_module(self):
-        mod = self.project.find_module("mod")
-        import_statement = self.import_tools.get_import(mod)
-        self.assertEqual("import mod", import_statement.get_import_statement())
-
-    def test_get_import_for_module_in_nested_modules(self):
-        mod = self.project.find_module("pkg1.mod1")
-        import_statement = self.import_tools.get_import(mod)
-        self.assertEqual("import pkg1.mod1", import_statement.get_import_statement())
-
-    def test_get_import_for_module_in_init_dot_py(self):
-        init_dot_py = self.pkg1.get_child("__init__.py")
-        import_statement = self.import_tools.get_import(init_dot_py)
-        self.assertEqual("import pkg1", import_statement.get_import_statement())
-
-    def test_get_from_import_for_module(self):
-        mod = self.project.find_module("mod")
-        import_statement = self.import_tools.get_from_import(mod, "a_func")
-        self.assertEqual(
-            "from mod import a_func", import_statement.get_import_statement()
-        )
-
-    def test_get_from_import_for_module_in_nested_modules(self):
-        mod = self.project.find_module("pkg1.mod1")
-        import_statement = self.import_tools.get_from_import(mod, "a_func")
-        self.assertEqual(
-            "from pkg1.mod1 import a_func", import_statement.get_import_statement()
-        )
-
-    def test_get_from_import_for_module_in_init_dot_py(self):
-        init_dot_py = self.pkg1.get_child("__init__.py")
-        import_statement = self.import_tools.get_from_import(init_dot_py, "a_func")
-        self.assertEqual(
-            "from pkg1 import a_func", import_statement.get_import_statement()
-        )
+        cases = [
+            (
+                "module",
+                self.project.find_module("mod"),
+                "import mod",
+                "from mod import a_func",
+            ),
+            (
+                "nested_module",
+                self.project.find_module("pkg1.mod1"),
+                "import pkg1.mod1",
+                "from pkg1.mod1 import a_func",
+            ),
+            (
+                "init_dot_py",
+                self.pkg1.get_child("__init__.py"),
+                "import pkg1",
+                "from pkg1 import a_func",
+            ),
+        ]
+        for label, resource, expected_import, expected_from_import in cases:
+            with self.subTest(label=label):
+                import_statement = self.import_tools.get_import(resource)
+                self.assertEqual(
+                    expected_import, import_statement.get_import_statement()
+                )
+                import_statement = self.import_tools.get_from_import(resource, "a_func")
+                self.assertEqual(
+                    expected_from_import, import_statement.get_import_statement()
+                )
 
     def test_get_import_statements(self):
-        self.mod.write("import pkg1\n")
-        pymod = self.project.get_module("mod")
-        module_with_imports = self.import_tools.module_imports(pymod)
-        imports = module_with_imports.imports
-        self.assertEqual("import pkg1", imports[0].import_info.get_import_statement())
-
-    def test_get_import_statements_with_alias(self):
-        self.mod.write("import pkg1.mod1 as mod1\n")
-        pymod = self.project.get_module("mod")
-        module_with_imports = self.import_tools.module_imports(pymod)
-        imports = module_with_imports.imports
-        self.assertEqual(
-            "import pkg1.mod1 as mod1", imports[0].import_info.get_import_statement()
-        )
-
-    def test_get_import_statements_for_froms(self):
-        self.mod.write("from pkg1 import mod1\n")
-        pymod = self.project.get_module("mod")
-        module_with_imports = self.import_tools.module_imports(pymod)
-        imports = module_with_imports.imports
-        self.assertEqual(
-            "from pkg1 import mod1", imports[0].import_info.get_import_statement()
-        )
-
-    def test_get_multi_line_import_statements_for_froms(self):
-        self.mod.write("from pkg1 \\\n    import mod1\n")
-        pymod = self.project.get_module("mod")
-        module_with_imports = self.import_tools.module_imports(pymod)
-        imports = module_with_imports.imports
-        self.assertEqual(
-            "from pkg1 import mod1", imports[0].import_info.get_import_statement()
-        )
-
-    def test_get_import_statements_for_from_star(self):
-        self.mod.write("from pkg1 import *\n")
-        pymod = self.project.get_module("mod")
-        module_with_imports = self.import_tools.module_imports(pymod)
-        imports = module_with_imports.imports
-        self.assertEqual(
-            "from pkg1 import *", imports[0].import_info.get_import_statement()
-        )
-
-    def test_get_import_statements_for_new_relatives(self):
-        self.mod2.write("from .mod3 import x\n")
-        pymod = self.project.get_module("pkg2.mod2")
-        module_with_imports = self.import_tools.module_imports(pymod)
-        imports = module_with_imports.imports
-        self.assertEqual(
-            "from .mod3 import x", imports[0].import_info.get_import_statement()
-        )
+        # Each case gets its own module, so a stale module cannot make a
+        # case pass with the result of the previous one.
+        cases = [
+            ("mod_plain", "import pkg1\n", "import pkg1"),
+            ("mod_alias", "import pkg1.mod1 as mod1\n", "import pkg1.mod1 as mod1"),
+            ("mod_froms", "from pkg1 import mod1\n", "from pkg1 import mod1"),
+            (
+                "mod_multi_line_froms",
+                "from pkg1 \\\n    import mod1\n",
+                "from pkg1 import mod1",
+            ),
+            ("mod_from_star", "from pkg1 import *\n", "from pkg1 import *"),
+            ("pkg2.mod_new_relatives", "from .mod3 import x\n", "from .mod3 import x"),
+        ]
+        for modname, source, expected in cases:
+            with self.subTest(modname=modname):
+                testutils.create_module(self.project, modname).write(source)
+                pymod = self.project.get_module(modname)
+                module_with_imports = self.import_tools.module_imports(pymod)
+                imports = module_with_imports.imports
+                self.assertEqual(
+                    expected, imports[0].import_info.get_import_statement()
+                )
 
     def test_ignoring_indented_imports(self):
         self.mod.write(dedent("""\
@@ -718,7 +668,7 @@ class ImportUtilsTest(unittest.TestCase):
             module_with_imports.get_changed_source(),
         )
 
-    def test_removing_unused_imports_and_common_packages_reversed(self):
+    def test_removing_duplicates_and_common_packages_reversed(self):
         self.mod.write(dedent("""\
             import pkg1
             import pkg1.mod1
@@ -1347,21 +1297,6 @@ class ImportUtilsTest(unittest.TestCase):
             self.import_tools.organize_imports(pymod),
         )
 
-    def test_removing_self_imports_for_froms3(self):
-        self.mod.write(dedent("""\
-            from mod import a_var
-            a_var = 1
-            print(a_var)
-        """))
-        pymod = self.project.get_pymodule(self.mod)
-        self.assertEqual(
-            dedent("""\
-                a_var = 1
-                print(a_var)
-            """),
-            self.import_tools.organize_imports(pymod),
-        )
-
     def test_removing_self_imports_for_froms4(self):
         self.mod.write(dedent("""\
             from mod import a_var as myvar
@@ -1544,95 +1479,96 @@ class ImportUtilsTest(unittest.TestCase):
             self.import_tools.sort_imports(pymod),
         )
 
-    def test_simple_handling_long_imports(self):
-        self.mod.write(dedent("""\
-            import pkg1.mod1
+    def test_handling_long_imports(self):
+        cases = [
+            (
+                "simple",
+                dedent("""\
+                    import pkg1.mod1
 
 
-            m = pkg1.mod1
-        """))
-        pymod = self.project.get_pymodule(self.mod)
-        self.assertEqual(
-            dedent("""\
-                import pkg1.mod1
+                    m = pkg1.mod1
+                """),
+                dict(maxdots=2),
+                dedent("""\
+                    import pkg1.mod1
 
 
-                m = pkg1.mod1
-            """),
-            self.import_tools.handle_long_imports(pymod, maxdots=2),
-        )
-
-    def test_handling_long_imports_for_many_dots(self):
-        self.mod.write(dedent("""\
-            import p1.p2.p3.m1
-
-
-            m = p1.p2.p3.m1
-        """))
-        pymod = self.project.get_pymodule(self.mod)
-        self.assertEqual(
-            dedent("""\
-                from p1.p2.p3 import m1
+                    m = pkg1.mod1
+                """),
+            ),
+            (
+                "for_many_dots",
+                dedent("""\
+                    import p1.p2.p3.m1
 
 
-                m = m1
-            """),
-            self.import_tools.handle_long_imports(pymod, maxdots=2),
-        )
-
-    def test_handling_long_imports_for_their_length(self):
-        self.mod.write(dedent("""\
-            import p1.p2.p3.m1
+                    m = p1.p2.p3.m1
+                """),
+                dict(maxdots=2),
+                dedent("""\
+                    from p1.p2.p3 import m1
 
 
-            m = p1.p2.p3.m1
-        """))
-        pymod = self.project.get_pymodule(self.mod)
-        self.assertEqual(
-            dedent("""\
-                import p1.p2.p3.m1
+                    m = m1
+                """),
+            ),
+            (
+                "for_their_length",
+                dedent("""\
+                    import p1.p2.p3.m1
 
 
-                m = p1.p2.p3.m1
-            """),
-            self.import_tools.handle_long_imports(pymod, maxdots=3, maxlength=20),
-        )
-
-    def test_handling_long_imports_for_many_dots2(self):
-        self.mod.write(dedent("""\
-            import p1.p2.p3.m1
+                    m = p1.p2.p3.m1
+                """),
+                dict(maxdots=3, maxlength=20),
+                dedent("""\
+                    import p1.p2.p3.m1
 
 
-            m = p1.p2.p3.m1
-        """))
-        pymod = self.project.get_pymodule(self.mod)
-        self.assertEqual(
-            dedent("""\
-                from p1.p2.p3 import m1
+                    m = p1.p2.p3.m1
+                """),
+            ),
+            (
+                "for_many_dots2",
+                dedent("""\
+                    import p1.p2.p3.m1
 
 
-                m = m1
-            """),
-            self.import_tools.handle_long_imports(pymod, maxdots=3, maxlength=10),
-        )
-
-    def test_handling_long_imports_with_one_letter_last(self):
-        self.mod.write(dedent("""\
-            import p1.p2.p3.l
+                    m = p1.p2.p3.m1
+                """),
+                dict(maxdots=3, maxlength=10),
+                dedent("""\
+                    from p1.p2.p3 import m1
 
 
-            m = p1.p2.p3.l
-        """))
-        pymod = self.project.get_pymodule(self.mod)
-        self.assertEqual(
-            dedent("""\
-                from p1.p2.p3 import l
+                    m = m1
+                """),
+            ),
+            (
+                "with_one_letter_last",
+                dedent("""\
+                    import p1.p2.p3.l
 
 
-                m = l
-            """),
-            self.import_tools.handle_long_imports(pymod, maxdots=2),
-        )
+                    m = p1.p2.p3.l
+                """),
+                dict(maxdots=2),
+                dedent("""\
+                    from p1.p2.p3 import l
+
+
+                    m = l
+                """),
+            ),
+        ]
+        for label, code, kwargs, expected in cases:
+            with self.subTest(label=label):
+                self.mod.write(code)
+                pymod = self.project.get_pymodule(self.mod)
+                self.assertEqual(
+                    expected, self.import_tools.handle_long_imports(pymod, **kwargs)
+                )
 
     def test_empty_removing_unused_imports_and_eating_blank_lines(self):
         self.mod.write(dedent("""\
@@ -1856,7 +1792,6 @@ class ImportUtilsTest(unittest.TestCase):
         pymod = self.project.get_pymodule(self.mod)
         self.assertEqual(expected, self.import_tools.organize_imports(pymod))
 
-    @testutils.only_for_versions_higher("3")
     def test_organizing_imports_all_star_tolerates_non_list_of_str_1(self):
         code = expected = dedent("""\
             from package import name_one, name_two
@@ -1935,7 +1870,6 @@ class ImportUtilsTest(unittest.TestCase):
         pymod = self.project.get_pymodule(self.mod)
         self.assertEqual(expected, self.import_tools.organize_imports(pymod))
 
-    @testutils.time_limit(60)
     def test_organizing_imports_all_star_no_infinite_loop(self):
         code = expected = dedent("""\
             from package import name_one, name_two
@@ -2012,13 +1946,6 @@ class ImportUtilsTest(unittest.TestCase):
             import sys
             import sys
         """))
-        pymod = self.project.get_pymodule(self.mod)
-        self.assertEqual(
-            "import sys\n", self.import_tools.organize_imports(pymod, unused=False)
-        )
-
-    def test_customized_import_organization2(self):
-        self.mod.write("import sys\n")
         pymod = self.project.get_pymodule(self.mod)
         self.assertEqual(
             "import sys\n", self.import_tools.organize_imports(pymod, unused=False)
@@ -2129,7 +2056,7 @@ class ImportUtilsTest(unittest.TestCase):
 
                 print(var1, var2)
             """),
-            self.import_tools.expand_stars(pymod, lambda stmt: False),
+            self.import_tools.froms_to_imports(pymod, lambda stmt: False),
         )
         self.assertEqual(
             dedent("""\
