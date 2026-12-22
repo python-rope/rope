@@ -1,30 +1,36 @@
-import logging
+import contextlib
+import io
+import pathlib
+import typing
+import unittest
 
 from rope.contrib.autoimport import parse
 from rope.contrib.autoimport.defs import Name, NameType, PartialName, Source
+from ropetest import testutils
 
 
-def test_typing_names(typing_path):
-    names = list(parse.get_names_from_file(typing_path))
-    assert PartialName("Text", NameType.Variable) in names
+class ParseTest(unittest.TestCase):
+    def test_typing_names(self):
+        names = list(parse.get_names_from_file(pathlib.Path(typing.__file__)))
+        self.assertIn(PartialName("Text", NameType.Variable), names)
 
+    def test_invalid_source_file_is_skipped_without_writing_to_stdout(self):
+        source = testutils.make_tmp_dir(self) / "invalid.py"
+        source.write_text("€ = 2\n", encoding="utf-8")
 
-def test_invalid_source_file_is_skipped_without_writing_to_stdout(tmp_path, caplog, capsys):
-    source = tmp_path / "invalid.py"
-    source.write_text("€ = 2\n", encoding="utf-8")
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout), self.assertLogs(
+            parse.__name__, level="DEBUG"
+        ) as logs:
+            self.assertEqual([], list(parse.get_names_from_file(source)))
 
-    with caplog.at_level(logging.DEBUG, logger=parse.__name__):
-        assert list(parse.get_names_from_file(source)) == []
+        self.assertEqual("", stdout.getvalue())
+        self.assertIn(f"Skipping invalid source file {source}", "\n".join(logs.output))
 
-    assert capsys.readouterr().out == ""
-    assert f"Skipping invalid source file {source}" in caplog.text
+    def test_find_sys(self):
+        names = list(parse.get_names_from_compiled("sys", Source.BUILTIN))
+        self.assertIn(Name("exit", "sys", "sys", Source.BUILTIN, NameType.Function), names)
 
-
-def test_find_sys():
-    names = list(parse.get_names_from_compiled("sys", Source.BUILTIN))
-    assert Name("exit", "sys", "sys", Source.BUILTIN, NameType.Function) in names
-
-
-def test_find_underlined():
-    names = list(parse.get_names_from_compiled("os", Source.BUILTIN, underlined=True))
-    assert Name("_exit", "os", "os", Source.BUILTIN, NameType.Function) in names
+    def test_find_underlined(self):
+        names = list(parse.get_names_from_compiled("os", Source.BUILTIN, underlined=True))
+        self.assertIn(Name("_exit", "os", "os", Source.BUILTIN, NameType.Function), names)
