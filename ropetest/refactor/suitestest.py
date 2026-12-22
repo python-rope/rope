@@ -6,12 +6,6 @@ from rope.refactor import suites
 
 
 class SuiteTest(unittest.TestCase):
-    def setUp(self):
-        super().setUp()
-
-    def tearDown(self):
-        super().tearDown()
-
     def test_trivial_case(self):
         root = source_suite_tree("")
         self.assertEqual(1, root.get_start())
@@ -54,8 +48,8 @@ class SuiteTest(unittest.TestCase):
 
     def test_with(self):
         root = source_suite_tree(dedent("""\
-            from __future__ import with_statement
-            with file(x):    pass
+            x = "file.txt"
+            with open(x):    pass
         """))
         self.assertEqual(1, len(root.get_children()))
         self.assertEqual(2, root.get_children()[0].get_start())

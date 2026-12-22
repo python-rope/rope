@@ -17,16 +17,19 @@ class ChangeSignatureTest(unittest.TestCase):
         testutils.remove_project(self.project)
         super().tearDown()
 
+    def _change(self, changers):
+        signature = change_signature.ChangeSignature(
+            self.project, self.mod, self.mod.read().index("a_func") + 1
+        )
+        self.project.do(signature.get_changes(changers))
+
     def test_normalizing_parameters_for_trivial_case(self):
         code = dedent("""\
             def a_func():
                 pass
             a_func()""")
         self.mod.write(code)
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(signature.get_changes([change_signature.ArgumentNormalizer()]))
+        self._change([change_signature.ArgumentNormalizer()])
         self.assertEqual(code, self.mod.read())
 
     def test_normalizing_parameters_for_trivial_case2(self):
@@ -35,10 +38,7 @@ class ChangeSignatureTest(unittest.TestCase):
                 pass
             a_func(2)""")
         self.mod.write(code)
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(signature.get_changes([change_signature.ArgumentNormalizer()]))
+        self._change([change_signature.ArgumentNormalizer()])
         self.assertEqual(code, self.mod.read())
 
     def test_normalizing_parameters_for_unneeded_keyword(self):
@@ -46,10 +46,7 @@ class ChangeSignatureTest(unittest.TestCase):
             def a_func(param):
                 pass
             a_func(param=1)"""))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(signature.get_changes([change_signature.ArgumentNormalizer()]))
+        self._change([change_signature.ArgumentNormalizer()])
         self.assertEqual(
             dedent("""\
                 def a_func(param):
@@ -67,10 +64,7 @@ class ChangeSignatureTest(unittest.TestCase):
             a_var.a_func(param=1)
         """)
         self.mod.write(code)
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(signature.get_changes([change_signature.ArgumentNormalizer()]))
+        self._change([change_signature.ArgumentNormalizer()])
         expected = dedent("""\
             class A(object):
                 def a_func(self, param):
@@ -85,10 +79,7 @@ class ChangeSignatureTest(unittest.TestCase):
             def a_func(p1, p2):
                 pass
             a_func(p2=2, p1=1)"""))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(signature.get_changes([change_signature.ArgumentNormalizer()]))
+        self._change([change_signature.ArgumentNormalizer()])
         self.assertEqual(
             dedent("""\
                 def a_func(p1, p2):
@@ -102,10 +93,7 @@ class ChangeSignatureTest(unittest.TestCase):
             def a_func(unused, label="café", value=7):
                 pass
         """))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(signature.get_changes([change_signature.ArgumentRemover(0)]))
+        self._change([change_signature.ArgumentRemover(0)])
         self.assertEqual(
             dedent("""\
                 def a_func(label="café", value=7):
@@ -120,10 +108,7 @@ class ChangeSignatureTest(unittest.TestCase):
                 pass
             a_func("中文", value=7)
         """))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(signature.get_changes([change_signature.ArgumentNormalizer()]))
+        self._change([change_signature.ArgumentNormalizer()])
         self.assertEqual(
             dedent("""\
                 def a_func(label, value):
@@ -146,10 +131,7 @@ class ChangeSignatureTest(unittest.TestCase):
                 pass
             a_func(1, 2)
         """))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(signature.get_changes([change_signature.ArgumentNormalizer()]))
+        self._change([change_signature.ArgumentNormalizer()])
         self.assertEqual(
             dedent("""\
                 def a_func(*arg):
@@ -165,10 +147,7 @@ class ChangeSignatureTest(unittest.TestCase):
                 pass
             a_func(*[1, 2, 3])
         """))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(signature.get_changes([change_signature.ArgumentNormalizer()]))
+        self._change([change_signature.ArgumentNormalizer()])
         self.assertEqual(
             dedent("""\
                 def a_func(param, *args):
@@ -206,10 +185,7 @@ class ChangeSignatureTest(unittest.TestCase):
                 pass
             a_func(p2=2, p1=1)
         """))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(signature.get_changes([change_signature.ArgumentNormalizer()]))
+        self._change([change_signature.ArgumentNormalizer()])
         self.assertEqual(
             dedent("""\
                 def a_func(p1, **kwds):
@@ -225,10 +201,7 @@ class ChangeSignatureTest(unittest.TestCase):
                 pass
             a_func(1)
         """))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(signature.get_changes([change_signature.ArgumentRemover(0)]))
+        self._change([change_signature.ArgumentRemover(0)])
         self.assertEqual(
             dedent("""\
                 def a_func():
@@ -267,10 +240,7 @@ class ChangeSignatureTest(unittest.TestCase):
                 pass
             a_func(1, 2)
         """))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(signature.get_changes([change_signature.ArgumentRemover(0)]))
+        self._change([change_signature.ArgumentRemover(0)])
         self.assertEqual(
             dedent("""\
                 def a_func(p2):
@@ -286,10 +256,7 @@ class ChangeSignatureTest(unittest.TestCase):
                 pass
             a_func(p1=1)
         """))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(signature.get_changes([change_signature.ArgumentRemover(0)]))
+        self._change([change_signature.ArgumentRemover(0)])
         self.assertEqual(
             dedent("""\
                 def a_func():
@@ -305,10 +272,7 @@ class ChangeSignatureTest(unittest.TestCase):
                 pass
             a_func(1)
         """))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(signature.get_changes([change_signature.ArgumentRemover(0)]))
+        self._change([change_signature.ArgumentRemover(0)])
         self.assertEqual(
             dedent("""\
                 def a_func():
@@ -324,10 +288,7 @@ class ChangeSignatureTest(unittest.TestCase):
                 pass
             a_func(1)
         """))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(signature.get_changes([change_signature.ArgumentRemover(1)]))
+        self._change([change_signature.ArgumentRemover(1)])
         self.assertEqual(
             dedent("""\
                 def a_func(p1):
@@ -343,10 +304,7 @@ class ChangeSignatureTest(unittest.TestCase):
                 pass
             a_func(1)
         """))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(signature.get_changes([change_signature.ArgumentRemover(1)]))
+        self._change([change_signature.ArgumentRemover(1)])
         self.assertEqual(
             dedent("""\
                 def a_func(p1):
@@ -362,10 +320,7 @@ class ChangeSignatureTest(unittest.TestCase):
                 pass
             a_func(1)
         """))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(signature.get_changes([change_signature.ArgumentRemover(2)]))
+        self._change([change_signature.ArgumentRemover(2)])
         self.assertEqual(
             dedent("""\
                 def a_func(p1, *args):
@@ -375,38 +330,13 @@ class ChangeSignatureTest(unittest.TestCase):
             self.mod.read(),
         )
 
-    # XXX: What to do here for star args?
-    @unittest.skip("How to deal with start args?")
-    def xxx_test_removing_arguments_star_args2(self):
-        self.mod.write(dedent("""\
-            def a_func(p1, *args):
-                pass
-            a_func(2, 3, p1=1)
-        """))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(signature.get_changes([change_signature.ArgumentRemover(1)]))
-        self.assertEqual(
-            dedent("""\
-                def a_func(p1):
-                    pass
-                a_func(p1=1)
-            """),
-            self.mod.read(),
-        )
-
-    # XXX: What to do here for star args?
-    def xxx_test_removing_arguments_star_args3(self):
+    def test_removing_arguments_star_args_with_unpacked_call(self):
         self.mod.write(dedent("""\
             def a_func(p1, *args):
                 pass
             a_func(*[1, 2, 3])
         """))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(signature.get_changes([change_signature.ArgumentRemover(1)]))
+        self._change([change_signature.ArgumentRemover(1)])
         self.assertEqual(
             dedent("""\
                 def a_func(p1):
@@ -421,12 +351,7 @@ class ChangeSignatureTest(unittest.TestCase):
             def a_func():
                 pass
         """))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(
-            signature.get_changes([change_signature.ArgumentAdder(0, "p1")])
-        )
+        self._change([change_signature.ArgumentAdder(0, "p1")])
         self.assertEqual(
             dedent("""\
                 def a_func(p1):
@@ -441,11 +366,8 @@ class ChangeSignatureTest(unittest.TestCase):
                 pass
             a_func()
         """))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
         adder = change_signature.ArgumentAdder(0, "p1", "None")
-        self.project.do(signature.get_changes([adder]))
+        self._change([adder])
         self.assertEqual(
             dedent("""\
                 def a_func(p1=None):
@@ -481,11 +403,8 @@ class ChangeSignatureTest(unittest.TestCase):
                 pass
             a_func()
         """))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
         adder = change_signature.ArgumentAdder(0, "p1", "None", "1")
-        self.project.do(signature.get_changes([adder]))
+        self._change([adder])
         self.assertEqual(
             dedent("""\
                 def a_func(p1=None):
@@ -501,11 +420,8 @@ class ChangeSignatureTest(unittest.TestCase):
                 pass
             a_func()
         """))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
         adder = change_signature.ArgumentAdder(1, "p2", "0", "1")
-        self.project.do(signature.get_changes([adder]))
+        self._change([adder])
         self.assertEqual(
             dedent("""\
                 def a_func(p1=0, p2=0):
@@ -521,11 +437,8 @@ class ChangeSignatureTest(unittest.TestCase):
                 pass
             a_func(1)
         """))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
         adder = change_signature.ArgumentAdder(0, "p1", "0", None)
-        self.project.do(signature.get_changes([adder]))
+        self._change([adder])
         self.assertEqual(
             dedent("""\
                 def a_func(p1=0, p2=0):
@@ -540,13 +453,11 @@ class ChangeSignatureTest(unittest.TestCase):
             def a_func(p1):
                 pass
         """))
+        signature = change_signature.ChangeSignature(
+            self.project, self.mod, self.mod.read().index("a_func") + 1
+        )
         with self.assertRaises(rope.base.exceptions.RefactoringError):
-            signature = change_signature.ChangeSignature(
-                self.project, self.mod, self.mod.read().index("a_func") + 1
-            )
-            self.project.do(
-                signature.get_changes([change_signature.ArgumentAdder(1, "p1")])
-            )
+            signature.get_changes([change_signature.ArgumentAdder(1, "p1")])
 
     def test_inlining_default_arguments(self):
         self.mod.write(dedent("""\
@@ -554,12 +465,7 @@ class ChangeSignatureTest(unittest.TestCase):
                 pass
             a_func()
         """))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(
-            signature.get_changes([change_signature.ArgumentDefaultInliner(0)])
-        )
+        self._change([change_signature.ArgumentDefaultInliner(0)])
         self.assertEqual(
             dedent("""\
                 def a_func(p1=0):
@@ -575,12 +481,7 @@ class ChangeSignatureTest(unittest.TestCase):
                 pass
             a_func(1)
         """))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(
-            signature.get_changes([change_signature.ArgumentDefaultInliner(0)])
-        )
+        self._change([change_signature.ArgumentDefaultInliner(0)])
         self.assertEqual(
             dedent("""\
                 def a_func(p1=0):
@@ -596,10 +497,7 @@ class ChangeSignatureTest(unittest.TestCase):
                 pass
             a_func(3, 1, 2, a=1, c=3, b=2)
         """))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(signature.get_changes([change_signature.ArgumentNormalizer()]))
+        self._change([change_signature.ArgumentNormalizer()])
         self.assertEqual(
             dedent("""\
                 def a_func(*args, **kwds):
@@ -615,12 +513,7 @@ class ChangeSignatureTest(unittest.TestCase):
                 pass
             a_func(1)
         """))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(
-            signature.get_changes([change_signature.ArgumentReorderer([0])])
-        )
+        self._change([change_signature.ArgumentReorderer([0])])
         self.assertEqual(
             dedent("""\
                 def a_func(p1):
@@ -636,12 +529,7 @@ class ChangeSignatureTest(unittest.TestCase):
                 pass
             a_func(1, 2)
         """))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(
-            signature.get_changes([change_signature.ArgumentReorderer([1, 0])])
-        )
+        self._change([change_signature.ArgumentReorderer([1, 0])])
         self.assertEqual(
             dedent("""\
                 def a_func(p2, p1):
@@ -658,12 +546,7 @@ class ChangeSignatureTest(unittest.TestCase):
                 pass
             a_func(1, 2)
         """))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(
-            signature.get_changes([change_signature.ArgumentReorderer([1, 0])])
-        )
+        self._change([change_signature.ArgumentReorderer([1, 0])])
         self.assertEqual(
             dedent("""\
                 def a_func(p2, p1):
@@ -679,12 +562,7 @@ class ChangeSignatureTest(unittest.TestCase):
                 pass
             a_func(1, 2)
         """))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(
-            signature.get_changes([change_signature.ArgumentReorderer([0, 2, 1])])
-        )
+        self._change([change_signature.ArgumentReorderer([0, 2, 1])])
         self.assertEqual(
             dedent("""\
                 def a_func(p1, p3=0, p2=0):
@@ -773,10 +651,7 @@ class ChangeSignatureTest(unittest.TestCase):
                     pass
             a_var = A()
             A.a_func(a_var, param=1)"""))
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, self.mod.read().index("a_func") + 1
-        )
-        self.project.do(signature.get_changes([change_signature.ArgumentRemover(1)]))
+        self._change([change_signature.ArgumentRemover(1)])
         self.assertEqual(
             dedent("""\
                 class A(object):
