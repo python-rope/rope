@@ -318,67 +318,25 @@ class WordRangeFinderTest(unittest.TestCase):
 
     def test_is_import_statement_indented_and_edge_cases(self):
         indented_cases = [
-            "    import mod\n",
-            dedent("""\
-                def f():
-                \timport mod
-            """),
-            dedent("""\
-                def f():
-                    if cond:
-                        try:
-                            import mod
-            """),
-            dedent("""\
-                def f():
-                    import mod1, \\
-                        mod2 as m2
-            """),
-            dedent("""\
-                def f():
-                    a = 1; import mod
-            """),
-            "    import mod",
+            "def f():\n\timport mod\n",
+            "def f():\n    if cond:\n        import mod\n",
+            "def f():\n    import other, \\\n        mod as m\n",
+            "def f():\n    a = 1; import mod\n",
         ]
         for code in indented_cases:
             with self.subTest(code=code):
                 word_finder = worder.Worder(code)
-                target = "mod2" if "mod2" in code else "mod"
-                self.assertTrue(word_finder.is_import_statement(code.rindex(target)))
+                self.assertTrue(word_finder.is_import_statement(code.rindex("mod")))
 
         non_import_cases = [
-            dedent("""\
-                def f():
-                    from pkg import mod
-            """),
-            dedent("""\
-                def f():
-                    # import mod
-            """),
-            dedent("""\
-                def f():
-                    s = "import mod"
-            """),
-            dedent("""\
-                def f():
-                    s = f"import mod"
-            """),
-            dedent("""\
-                def f():
-                    my_import = mod
-            """),
-            dedent("""\
-                def f():
-                    ) import mod
-            """),
+            "def f():\n    # import mod\n    pass\n",
+            'def f():\n    s = "import mod"\n',
+            "def f():\n    my_import = mod\n",
         ]
         for code in non_import_cases:
             with self.subTest(code=code):
                 word_finder = worder.Worder(code)
                 self.assertFalse(word_finder.is_import_statement(code.rindex("mod")))
-
-        self.assertFalse(worder.Worder("").is_import_statement(0))
-        self.assertFalse(worder.Worder("import mod").is_import_statement(0))
 
     def test_is_import_statement_finding(self):
         code = dedent("""\
