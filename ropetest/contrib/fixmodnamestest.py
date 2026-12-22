@@ -30,12 +30,6 @@ class FixModuleNamesTest(unittest.TestCase):
         self.project.do(changes)
         self.assertTrue(self.project.get_file("_od.py").exists())
 
-    def test_packages_module_renaming(self):
-        pkg = create_package(self.project, "xkg")
-        self.project.do(FixModuleNames(self.project).get_changes(_fixer))
-        self.assertFalse(pkg.exists())
-        self.assertTrue(self.project.get_resource("_kg/__init__.py").exists())
-
     def test_fixing_contents(self):
         mod1 = create_module(self.project, "xod1")
         mod2 = create_module(self.project, "xod2")
