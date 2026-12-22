@@ -180,3 +180,16 @@ pins before retiring it.
 - Consumer: FLEXT Infra
   `test_native_rename_plan_captures_three_roots_before_any_effect[class]`
   fails on `0.12.0-dev` with dc.13 until the pin moves past this PR.
+
+## PEP 695 type parameter delivery
+
+- A type parameter declared as `class C[T, **P, *Ts]` now evaluates to one
+  runtime type variable per declaration, like `T = TypeVar("T")`. Before, it
+  was unknown, so `class C[T](Protocol[T])` raised `Protocol parameters must
+  be type variables` in every project.
+- A starred subscription is evaluated element by element. The parser wraps
+  `C[*Ts]` in a tuple, and only a bare starred key was handled, so the
+  classic `Protocol[*Ts]` failed too.
+- Consumer: FLEXT Infra
+  `test_protocol_marker_beside_concrete_parts_is_refused` with
+  `parameterized=True` fails until the pin moves past this change.

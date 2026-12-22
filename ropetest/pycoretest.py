@@ -1092,6 +1092,64 @@ class PyCoreTest(unittest.TestCase):
         """)
         self._assert_mro_matches_python(code, ["Derived"])
 
+    @testutils.only_for_versions_higher("3.12")
+    def test_declared_type_parameters_specialize_protocol_bases(self):
+        self.project.prefs.set("import_dynload_stdmods", True)
+        code = dedent("""\
+            from typing import Protocol, Unpack
+            class Part:
+                pass
+            class Single[T](Part, Protocol[T]):
+                pass
+            class Pair[T, **P](Protocol[T, P]):
+                pass
+            class Unpacked[*Ts](Protocol[Unpack[Ts]]):
+                pass
+            class Starred[*Ts](Protocol[*Ts]):
+                pass
+            class Mixed[T, *Ts](Protocol[T, *Ts]):
+                pass
+        """)
+        names = ["Pair", "Unpacked", "Starred", "Mixed"]
+        with self.assertRaises(TypeError):
+            exec(code, {})
+        self._assert_mro_matches_python(code.replace("Part, ", ""), ["Single", *names])
+        single = libutils.get_string_module(self.project, code)["Single"].get_object()
+        self.assertEqual(
+            ["Single", "Part", "Protocol", "Generic", "object"],
+            [cls.get_name() for cls in single.get_mro()],
+        )
+
+    @testutils.only_for_versions_higher("3.12")
+    def test_declared_type_parameter_is_one_object_per_declaration(self):
+        self.project.prefs.set("import_dynload_stdmods", True)
+        code = dedent("""\
+            from typing import Protocol
+            class Derived[T](Protocol[T, T]):
+                pass
+        """)
+        with self.assertRaises(TypeError):
+            exec(code, {})
+        mod = libutils.get_string_module(self.project, code)
+        with self.assertRaisesRegex(TypeError, "must be unique"):
+            mod["Derived"].get_object().get_mro()
+
+    @testutils.only_for_versions_higher("3.11")
+    def test_starred_typevartuple_specializes_generic_and_protocol(self):
+        self.project.prefs.set("import_dynload_stdmods", True)
+        for family in ("Generic", "Protocol"):
+            with self.subTest(family=family):
+                code = dedent(f"""\
+                    from typing import {family}, TypeVar, TypeVarTuple
+                    T = TypeVar("T")
+                    Ts = TypeVarTuple("Ts")
+                    class Only({family}[*Ts]):
+                        pass
+                    class Mixed({family}[T, *Ts]):
+                        pass
+                """)
+                self._assert_mro_matches_python(code, ["Only", "Mixed"])
+
     def test_typing_protocol_rejects_nonvariable_parameter(self):
         self.project.prefs.set("import_dynload_stdmods", True)
         code = dedent("""\
@@ -1641,7 +1699,7 @@ class PyCoreTest(unittest.TestCase):
         derived = self.project.get_pymodule(resource)["Foo"].get_object()
         unresolved, generic = derived.get_bases()
         self.assertIsInstance(unresolved, UnresolvedBase)
-        self.assertIs(unresolved.pyobject, get_unknown())
+        self.assertEqual("TypeVar", unresolved.pyobject.get_type().get_name())
         self.assertIs(self.project.get_module("typing")["Generic"].get_object(), generic)
 
     def test_inconsistent_mro(self):

@@ -971,38 +971,48 @@ class StatementEvaluator(ast.RopeNodeVisitor):
             receiver = callable_receiver
             descriptor_owner = receiver.get_object().get_type()
         key = node.slice.value if isinstance(node.slice, ast.Index) else node.slice
-        starred = isinstance(key, ast.Starred)
-        if starred:
-            # PEP 646: the starred subscription syntax exists only at the
-            # expression level; evaluate the target so the typing alias
-            # validation receives the unpack fact, not the star node.
-            key = key.value
-        args = arguments.Arguments([key], self.scope, called)
+        unpacked = self._unpacked_key(key)
+        if unpacked is None and isinstance(key, ast.Starred):
+            # Runtime rejects every non-TypeVarTuple starred subscript;
+            # rope models that failure as no result.
+            return
+        args = (
+            arguments.Arguments([key], self.scope, called)
+            if unpacked is None
+            else arguments.ObjectArguments([rope.base.pynames.UnboundName(unpacked)])
+        )
         args = arguments.bind_method(
             receiver, called, args, self.scope, owner=descriptor_owner
         )
-        if starred:
-            target = eval_node(self.scope, key)
-            if target is None or not rope.base.builtins._is_runtime_class(
-                target.get_object().get_type(), typing.TypeVarTuple
-            ):
-                # Runtime rejects every non-TypeVarTuple starred subscript;
-                # rope models that failure as no result.
-                return
-            args = arguments.bind_method(
-                receiver,
-                called,
-                arguments.ObjectArguments(
-                    [
-                        rope.base.pynames.UnboundName(
-                            rope.base.builtins.UnpackedTypeVarTuple(target.get_object())
-                        )
-                    ]
-                ),
-                self.scope,
-                owner=descriptor_owner,
-            )
         self.result = rope.base.pynames.UnboundName(called.get_returned_object(args))
+
+    def _unpacked_key(self, key):
+        """Evaluate a subscription key holding ``*Ts``, or return None.
+
+        PEP 646: the starred subscription syntax exists only at the
+        expression level, so the typing alias validation receives the unpack
+        fact, not the star node. The parser wraps ``C[*Ts]`` in a tuple, the
+        same shape as ``C[T, *Ts]``.
+
+        """
+        elements = key.elts if isinstance(key, ast.Tuple) else [key]
+        if not any(isinstance(element, ast.Starred) for element in elements):
+            return None
+        objects = []
+        for element in elements:
+            starred = isinstance(element, ast.Starred)
+            pyname = eval_node(self.scope, element.value if starred else element)
+            pyobject = pyname.get_object() if pyname is not None else None
+            if starred:
+                if pyobject is None or not rope.base.builtins._is_runtime_class(
+                    pyobject.get_type(), typing.TypeVarTuple
+                ):
+                    return None
+                pyobject = rope.base.builtins.UnpackedTypeVarTuple(pyobject)
+            objects.append(pyobject)
+        if isinstance(key, ast.Tuple):
+            return rope.base.builtins.get_tuple(*objects)
+        return objects[0]
 
     def _Slice(self, node):
         self.result = self._get_builtin_name("slice")
