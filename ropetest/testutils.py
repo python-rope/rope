@@ -26,7 +26,10 @@ from pathlib import Path
 import rope.base.project
 from rope.contrib import generate
 
-RUN_TMP_DIR = tempfile.mkdtemp(prefix="ropetest-run-")
+# realpath, so that it compares equal to Project.address (which is
+# resolved) also where the temporary directory is reached through a
+# symlink (macOS) or a short 8.3 name (Windows).
+RUN_TMP_DIR = os.path.realpath(tempfile.mkdtemp(prefix="ropetest-run-"))
 atexit.register(shutil.rmtree, RUN_TMP_DIR, ignore_errors=True)
 
 FIXTURES_DIR = Path(__file__).resolve().parent.parent / "ropetest-package-fixtures"
@@ -167,30 +170,5 @@ def only_for(version):
     )
 
 
-# TEMPORARY aliases kept while the test modules are being converted;
-# they will be removed together with their last users.
-only_for_versions_higher = only_for
-
-
-def only_for_versions_lower(version):
-    """Should be used as a decorator for a unittest.TestCase test method"""
-    return unittest.skipIf(
-        sys.version_info > parse_version(version),
-        f"This test requires version of Python lower than {version}",
-    )
-
-
 def skipNotPOSIX():
     return unittest.skipIf(os.name != "posix", "This test works only on POSIX")
-
-
-def time_limit(timeout):
-    if not any(procname in sys.argv[0] for procname in {"pytest", "py.test"}):
-        # no-op when running tests without pytest
-        return lambda *args, **kwargs: lambda func: func
-
-    # do a local import so we don't import pytest when running without pytest
-    import pytest
-
-    # this prevents infinite loop/recursion from taking forever in CI
-    return pytest.mark.time_limit(timeout)
