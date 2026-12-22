@@ -413,7 +413,7 @@ class AutoImport:
         If no modules are provided, it will generate a cache for every module available.
         This method searches in your sys.path and configured python folders.
         Do not use this for generating your own project's internal names,
-        use generate_resource_cache for that instead.
+        use generate_cache for that instead.
         """
         underlined = self.underlined if underlined is None else underlined
 
