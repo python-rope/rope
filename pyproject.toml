@@ -47,7 +47,6 @@ doc = [
 dev = [
     'pytest>=7.0.1',
     'pytest-cov>=4.1.0',
-    'pytest-timeout>=2.1.0',
     'build>=0.7.0',
     'pre-commit>=2.20.0',
 ]
@@ -100,11 +99,6 @@ profile = "black"
 testpaths = "ropetest"
 python_files = [
     "*test.py",
-    "__init__.py",
-]
-
-markers = [
-    "time_limit: sets a maximum amount of time the test can run",
 ]
 
 [build-system]
