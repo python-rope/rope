@@ -126,28 +126,32 @@ class EncapsulateFieldTest(unittest.TestCase):
             self._encapsulate(self.mod1, self.mod1.read().index("attr") + 1)
 
     def test_raising_exception_on_tuple_assignments(self):
-        self.mod.write(self.a_class)
-        code = dedent("""\
-            import mod
-            a_var = mod.A()
-            a_var.attr = 1
-            a_var.attr, b = 1, 2
-        """)
-        self.mod1.write(code)
-        with self.assertRaises(RefactoringError):
-            self._encapsulate(self.mod1, self.mod1.read().index("attr") + 1)
-
-    def test_raising_exception_on_tuple_assignments2(self):
-        self.mod.write(self.a_class)
-        code = dedent("""\
-            import mod
-            a_var = mod.A()
-            a_var.attr = 1
-            b, a_var.attr = 1, 2
-        """)
-        self.mod1.write(code)
-        with self.assertRaises(RefactoringError):
-            self._encapsulate(self.mod1, self.mod1.read().index("attr") + 1)
+        cases = [
+            (
+                "first",
+                dedent("""\
+                    import mod
+                    a_var = mod.A()
+                    a_var.attr = 1
+                    a_var.attr, b = 1, 2
+                """),
+            ),
+            (
+                "second",
+                dedent("""\
+                    import mod
+                    a_var = mod.A()
+                    a_var.attr = 1
+                    b, a_var.attr = 1, 2
+                """),
+            ),
+        ]
+        for target_position, code in cases:
+            with self.subTest(target_position=target_position):
+                self.mod.write(self.a_class)
+                self.mod1.write(code)
+                with self.assertRaises(RefactoringError):
+                    self._encapsulate(self.mod1, self.mod1.read().index("attr") + 1)
 
     def test_tuple_assignments_and_function_calls(self):
         code = dedent("""\
@@ -186,32 +190,36 @@ class EncapsulateFieldTest(unittest.TestCase):
         self.assertEqual(expected, self.mod1.read())
 
     def test_changing_augmented_assignments(self):
-        code = "import mod\n" "a_var = mod.A()\n" "a_var.attr += 1\n"
-        self.mod1.write(code)
-        self.mod.write(self.a_class)
-        self._encapsulate(self.mod, self.mod.read().index("attr") + 1)
-        expected = dedent("""\
-            import mod
-            a_var = mod.A()
-            a_var.set_attr(a_var.get_attr() + 1)
-        """)
-        self.assertEqual(expected, self.mod1.read())
-
-    def test_changing_augmented_assignments2(self):
-        code = dedent("""\
-            import mod
-            a_var = mod.A()
-            a_var.attr <<= 1
-        """)
-        self.mod1.write(code)
-        self.mod.write(self.a_class)
-        self._encapsulate(self.mod, self.mod.read().index("attr") + 1)
-        expected = dedent("""\
-            import mod
-            a_var = mod.A()
-            a_var.set_attr(a_var.get_attr() << 1)
-        """)
-        self.assertEqual(expected, self.mod1.read())
+        cases = [
+            (
+                "+=",
+                "import mod\n" "a_var = mod.A()\n" "a_var.attr += 1\n",
+                dedent("""\
+                    import mod
+                    a_var = mod.A()
+                    a_var.set_attr(a_var.get_attr() + 1)
+                """),
+            ),
+            (
+                "<<=",
+                dedent("""\
+                    import mod
+                    a_var = mod.A()
+                    a_var.attr <<= 1
+                """),
+                dedent("""\
+                    import mod
+                    a_var = mod.A()
+                    a_var.set_attr(a_var.get_attr() << 1)
+                """),
+            ),
+        ]
+        for operator, code, expected in cases:
+            with self.subTest(operator=operator):
+                self.mod1.write(code)
+                self.mod.write(self.a_class)
+                self._encapsulate(self.mod, self.mod.read().index("attr") + 1)
+                self.assertEqual(expected, self.mod1.read())
 
     def test_changing_occurrences_inside_the_class(self):
         new_class = (

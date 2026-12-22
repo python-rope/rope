@@ -295,13 +295,18 @@ class IntroduceFactoryTest(unittest.TestCase):
                     return C()
         """)
         mod.write(code)
-        self._introduce_factory(mod, mod.read().index("C"), "create_c", True)
+        self._introduce_factory(
+            mod, mod.read().index("C"), "create_c", global_factory=True
+        )
         expected = dedent("""\
             class C(object):
                 def create(self):
                     return create_c()
+
+            def create_c(*args, **kwds):
+                return C(*args, **kwds)
         """)
-        self.assertTrue(mod.read().startswith(expected))
+        self.assertEqual(expected, mod.read())
 
     def test_resources_parameter(self):
         code = dedent("""\

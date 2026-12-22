@@ -59,7 +59,6 @@ class IntroduceParameterTest(unittest.TestCase):
         offset = self.mod.read().rindex("var")
         with self.assertRaises(RefactoringError):
             self._introduce_parameter(offset, "p1")
-            self.assertEqual("def f(p1=var):\n    b = p1 + c\n", self.mod.read())
 
     def test_failing_when_not_inside(self):
         self.mod.write("var = 10\nb = var\n")
