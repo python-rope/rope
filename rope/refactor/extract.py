@@ -264,6 +264,15 @@ class _ExtractInfo:
 
         return self._returning_generator
 
+    _awaiting = None
+
+    @property
+    def awaiting(self):
+        """Does the extracted piece have to be in an async function"""
+        if self._awaiting is None:
+            self._awaiting = _AwaitFinder.has_await(self._parsed_extracted)
+        return self._awaiting
+
 
 class _ExtractCollector:
     """Collects information needed for performing the extract"""
@@ -305,8 +314,26 @@ class _ExtractPerformer:
                     mapping[name] = self.info.source[start:end]
                 else:
                     mapping[name] = name
-            region = match.get_region()
-            content.add_change(region[0], region[1], replacement.substitute(mapping))
+            start, end = match.get_region()
+            replaced = replacement.substitute(mapping)
+            if self._needs_parens(start, end):
+                replaced = f"({replaced})"
+            content.add_change(start, end, replaced)
+
+    def _needs_parens(self, start, end):
+        """Would the code around the call be read as a part of its ``await``"""
+        source = self.info.source
+        # Inside brackets there can be comments and new lines as well.
+        space = r"(?:\s|\\\r?\n|#[^\n]*\n)"
+        return (
+            not self.info.variable
+            and self.info.one_line
+            and self.info.awaiting
+            and (
+                re.match(space + r"*[.(\[]", source[end:])
+                or re.search(r"\bawait" + space + "+$", source[:start])
+            )
+        )
 
     def _collect_info(self):
         extract_collector = _ExtractCollector(self.info)
@@ -610,6 +637,8 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
 
         result = []
         self._append_decorators(result)
+        if self.info.awaiting:
+            result.append("async ")
         result.append("def %s:\n" % self._get_function_signature(args))
         unindented_body = self._get_unindented_function_body(returns)
         indents = sourceutils.get_indent(self.info.project)
@@ -695,6 +724,8 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
             call_prefix = self._get_comma_form(returns) + assignment_operator
         if self.info.returned:
             call_prefix = "return "
+        if self.info.awaiting:
+            call_prefix += "await "
         return call_prefix + self._get_function_call(args)
 
     def _find_function_arguments(self):
@@ -1147,6 +1178,46 @@ class _NonlocalFinder(ast.RopeNodeVisitor):
 
     def _Nonlocal(self, node):
         self.nonlocals_.add(*node.names)
+
+
+class _AwaitFinder(ast.RopeNodeVisitor):
+    """Look for code that is only allowed directly in an async function"""
+
+    def __init__(self):
+        self.found = False
+
+    @classmethod
+    def has_await(cls, node):
+        visitor = cls()
+        visitor.visit(node)
+        return visitor.found
+
+    def _Await(self, node):
+        self.found = True
+
+    def _AsyncFor(self, node):
+        self.found = True
+
+    def _AsyncWith(self, node):
+        self.found = True
+
+    def _comprehension(self, node):
+        if node.is_async:
+            self.found = True
+        self.generic_visit(node)
+
+    def _GeneratorExp(self, node):
+        # Only the first iterable is evaluated outside of the generator.
+        self.visit(node.generators[0].iter)
+
+    def _FunctionDef(self, node):
+        # The decorators and the default values are evaluated outside of it.
+        for child in ast.iter_child_nodes(node):
+            if child not in node.body:
+                self.visit(child)
+
+    def _AsyncFunctionDef(self, node):
+        self._FunctionDef(node)
 
 
 def _get_function_kind(scope):
