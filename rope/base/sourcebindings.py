@@ -501,7 +501,19 @@ class LambdaParameterName(pynames.ParameterName):
 
 
 class TypeParameterName(SourceLocalName):
-    pass
+    """A PEP 695 parameter: one runtime type variable per declaration."""
+
+    def __init__(self, environment, name, node):
+        super().__init__(environment, name, node)
+        from rope.base import builtins
+
+        # The ``ast`` node classes carry the names of the ``typing`` classes
+        # the interpreter instantiates: TypeVar, ParamSpec and TypeVarTuple.
+        variable = getattr(typing, type(node).__name__)
+        self._variable = pyobjects.PyObject(builtins._runtime_class(variable))
+
+    def get_object(self, *, branch_context=()):
+        return self._variable
 
 
 class SourceValueName(pynames.PyName):
