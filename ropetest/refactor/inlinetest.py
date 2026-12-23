@@ -1499,6 +1499,27 @@ class InlineTest(unittest.TestCase):
         self.assertEqual(code1, self.mod.read())
         self.assertEqual(expected2, self.mod2.read())
 
+    def test_inlining_functions_in_other_modules_and_keeping_the_definition(self):
+        code1 = dedent("""\
+            def f():
+                return 1
+        """)
+        code2 = dedent("""\
+            import mod
+            print(mod.f())
+        """)
+        self.mod.write(code1)
+        self.mod2.write(code2)
+        self._inline2(self.mod2, code2.rindex("f"), remove=False)
+        self.assertEqual(code1, self.mod.read())
+        self.assertEqual("import mod\nprint(1)\n", self.mod2.read())
+
+    def test_inlining_an_unused_function_and_keeping_the_definition(self):
+        code = "def f():\n    return 1\n"
+        self.mod.write(code)
+        inliner = inline.create_inline(self.project, self.mod, code.index("f():"))
+        self.assertEqual([], inliner.get_changes(remove=False).changes)
+
     def test_inlining_variables_in_other_modules_and_only_current(self):
         code1 = dedent("""\
             var = 1
