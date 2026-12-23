@@ -1121,6 +1121,96 @@ class InlineTest(unittest.TestCase):
             self.mod2.read(),
         )
 
+    def _assert_inlined_in_mod2(self, mod, before, after):
+        self.mod.write(dedent(mod))
+        self.mod2.write(dedent(before))
+        self._inline2(self.mod, self.mod.read().index("f("))
+        self.assertEqual(dedent(after), self.mod2.read())
+
+    def test_adding_imports_needed_by_a_used_default(self):
+        self._assert_inlined_in_mod2(
+            """\
+            import sys
+
+            class A:
+                def f(self, sep=" ", maxsplit=sys.maxsize):
+                    return "a b".split(sep, maxsplit)
+            """,
+            """\
+            from mod import A
+
+            print(A().f())
+            """,
+            """\
+            from mod import A
+            import sys
+
+            print("a b".split(" ", sys.maxsize))
+            """,
+        )
+
+    def test_importing_global_of_the_source_module_used_in_a_default(self):
+        self._assert_inlined_in_mod2(
+            """\
+            LIMIT = 3
+
+            def f(key=lambda x=LIMIT: dict(a=x)):
+                return key
+            """,
+            """\
+            from mod import f
+
+            print(f())
+            """,
+            """\
+            from mod import LIMIT
+
+            print(lambda x=LIMIT: dict(a=x))
+            """,
+        )
+
+    def test_not_adding_imports_for_an_overridden_or_unused_default(self):
+        self._assert_inlined_in_mod2(
+            """\
+            import os
+            import sys
+
+            def f(m=sys.maxsize, unused=os.sep):
+                return m
+            """,
+            """\
+            from mod import f
+
+            print(f(1))
+            print(f(m=2))
+            """,
+            """\
+            print(1)
+            print(2)
+            """,
+        )
+
+    def test_importing_once_for_a_default_and_the_body(self):
+        self._assert_inlined_in_mod2(
+            """\
+            import sys
+
+            def f(m=sys.maxsize):
+                return [m, sys.version]
+            """,
+            """\
+            import mod
+
+            print(mod.f())
+            """,
+            """\
+            import mod
+            import sys
+
+            print([sys.maxsize, sys.version])
+            """,
+        )
+
     def test_inlining_method_keeps_star_imports_in_the_dest_module(self):
         self.mod.write(dedent("""\
             class A:

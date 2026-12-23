@@ -123,6 +123,22 @@ class InlineMethod(_Inliner):
         self.others_generator = _DefinitionGenerator(
             self.project, self.pyfunction, body=body
         )
+        self.default_imports = {}
+        for name, default in self.others_generator.definition_info.args_with_defaults:
+            # The default of a parameter the body never mentions is not inlined.
+            if default is not None and re.search(rf"\b{name}\b", body):
+                default, imports = self._moving_default_with_imports(default)
+                self.others_generator.definition_params[name] = default
+                self.default_imports[name] = imports
+
+    def _moving_default_with_imports(self, default):
+        # Imports are only collected for whole statements.  The parentheses
+        # allow defaults that span multiple lines.
+        prefix = "__rope_default__ = ("
+        moved, imports = move.moving_code_with_imports(
+            self.project, self.resource, f"{prefix}{default})\n"
+        )
+        return moved.rstrip()[len(prefix) : -1], imports
 
     def _get_scope_range(self):
         scope = self.pyfunction.get_scope()
@@ -174,11 +190,16 @@ class InlineMethod(_Inliner):
                 handle = _InlineFunctionCallsForModuleHandle(
                     self.project, file, self.others_generator, aim
                 )
+                self.others_generator.defaulted_params.clear()
                 result = move.ModuleSkipRenamer(
                     self.occurrence_finder, file, handle
                 ).get_changed_module()
                 if result is not None:
-                    result = _add_imports(self.project, result, file, self.imports)
+                    imports = list(self.imports)
+                    for name, default_imports in self.default_imports.items():
+                        if name in self.others_generator.defaulted_params:
+                            imports.extend(default_imports)
+                    result = _add_imports(self.project, result, file, imports)
                     if remove:
                         result = _remove_from(self.project, self.pyname, result, file)
                     changes.add_change(ChangeContents(file, result))
@@ -470,6 +491,8 @@ class _DefinitionGenerator:
         self.resource = self.pymodule.get_resource()
         self.definition_info = self._get_definition_info()
         self.definition_params = self._get_definition_params()
+        # parameters that some inlined call left to their default value
+        self.defaulted_params = set()
         self._calculated_definitions = {}
         if body is not None:
             self.body = body
@@ -516,6 +539,7 @@ class _DefinitionGenerator:
             )
         paramdict = self.definition_params.copy()
         mapping = functionutils.ArgumentMapping(self.definition_info, call_info)
+        self.defaulted_params.update(paramdict.keys() - mapping.param_dict.keys())
         for param_name, value in mapping.param_dict.items():
             paramdict[param_name] = value
         return paramdict
