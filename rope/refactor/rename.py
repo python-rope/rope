@@ -16,7 +16,7 @@ from rope.base import (
     worder,
 )
 from rope.base.change import ChangeContents, ChangeSet, MoveResource
-from rope.refactor import occurrences
+from rope.refactor import occurrences, sourceutils
 
 
 class Rename:
@@ -273,8 +273,13 @@ def rename_in_module(
     reads=True,
     writes=True,
     preserve_imports=None,
+    is_expression=False,
 ):
     """Returns the changed source or `None` if there is no changes
+
+    If `is_expression` is true, `new_name` is the source of an
+    expression.  It's put in parentheses where the surrounding code would
+    otherwise regroup it.
 
     `preserve_imports` is an optional iterable of ``(offset, unaliased)``
     pairs, one for each name in a ``from`` import whose module is outside
@@ -311,6 +316,11 @@ def rename_in_module(
             continue
         if region is None or region[0] <= start < region[1]:
             replacement = new_name
+            quotes = {quote for s, e, quote in fstrings if s <= start < e}
+            if len(quotes) == 1:
+                # Before Python 3.12 an f-string expression cannot reuse its quote.
+                # Requote first: group_expression() has to parse the result.
+                replacement = _requote(replacement, *quotes)
             if preserve_imports is not None and occurrence.is_in_import_statement():
                 if preserved_imports is None:
                     preserved_imports = dict(preserve_imports)
@@ -319,10 +329,10 @@ def rename_in_module(
                         continue
                     if source_code[start:end] != new_name:
                         replacement = source_code[start:end] + " as " + new_name
-            quotes = {quote for s, e, quote in fstrings if s <= start < e}
-            if len(quotes) == 1:
-                # Before Python 3.12 an f-string expression cannot reuse its quote
-                replacement = _requote(replacement, *quotes)
+            elif is_expression:
+                replacement = sourceutils.group_expression(
+                    source_code, start, end, replacement
+                )
             change_collector.add_change(start, end, replacement)
     return change_collector.get_changed()
 

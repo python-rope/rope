@@ -1,3 +1,9 @@
+import ast
+import functools
+import io
+import re
+import tokenize
+
 from rope.base import codeanalyze
 
 
@@ -87,6 +93,112 @@ def get_body_region(defined):
             start += 1
     end = min(lines.get_line_end(scope.end) + 1, len(pymodule.source_code))
     return start, end
+
+
+def group_expression(source, start, end, expression):
+    """Return `expression` as it should be put at ``source[start:end]``
+
+    It's put in parentheses if Python would otherwise group the
+    surrounding code differently, as in ``a * 3`` when ``a`` is replaced
+    with ``1 + 2``.  A comment at its end is dropped if code follows it.
+    """
+    try:
+        value = ast.parse(f"({expression}\n)", mode="eval").body
+    except SyntaxError:
+        return expression
+    code = _strip_trailing_comment(expression)
+    if source[end:].split("\n", 1)[0].strip():
+        expression = code
+    # Most values can't be split by an operator, so skip the check for them.
+    # In an f-string, a value starting with a brace could be read as an escape.
+    if (
+        isinstance(value, _SELF_CONTAINED)
+        and source[end : end + 1] != "."
+        and not code.startswith("{")
+    ):
+        return expression
+
+    grouped = f"({code})"
+    placeholder = "_rope_inlined_"
+    for before, after in _enclosing_statements(source, start, end):
+        template = _dump(before + placeholder + after)
+        if template is None:
+            continue  # e.g. an `elif`, which needs its `if`
+        # Nothing is replaced if the region is in a comment or a string.
+        expected = template.replace(
+            ast.dump(ast.Name(placeholder, ast.Load())), ast.dump(value)
+        )
+        if (
+            expected != template
+            and _dump(before + expression + after) != expected
+            and _dump(before + grouped + after) == expected
+        ):
+            return grouped
+        break
+    return expression
+
+
+_BOM = "\ufeff"
+
+_SELF_CONTAINED = (
+    ast.Attribute,
+    ast.Call,
+    ast.Constant,
+    ast.List,
+    ast.Name,
+    ast.Subscript,
+)
+
+
+def _strip_trailing_comment(expression):
+    code = f"({expression}\n)"
+    tokens = tokenize.generate_tokens(io.StringIO(code).readline)
+    # The last one is the parenthesis added above.
+    *_, last, _ = (token for token in tokens if token.string.strip())
+    if last.type != tokenize.COMMENT:
+        return expression
+    return expression[: expression.rindex(last.string)].rstrip()
+
+
+def _enclosing_statements(source, start, end):
+    """Yield the code before and after a region in each statement around it
+
+    The innermost statement comes first and the whole module last.
+    """
+    line_starts, statements = _statement_lines(source)
+    for first, last in statements:
+        region_start, region_end = line_starts[first - 1], line_starts[last]
+        if region_start <= start and end <= region_end:
+            before = source[region_start:start]
+            if source[region_start].isspace():
+                before = "if True:\n" + before
+            yield before, source[end:region_end]
+    yield source[:start], source[end:]
+
+
+@functools.lru_cache(maxsize=1)
+def _statement_lines(source):
+    """Return the line offsets and each statement's lines, shortest first"""
+    line_starts = [0, *(match.end() for match in re.finditer("\r\n?|\n", source))]
+    line_starts.append(len(source))
+    try:
+        module = ast.parse(source.lstrip(_BOM))
+    except SyntaxError:
+        return line_starts, []
+    statements = set()
+    for node in ast.walk(module):
+        if isinstance(node, ast.stmt):
+            decorators = getattr(node, "decorator_list", [])
+            first = min(item.lineno for item in [node, *decorators])
+            statements.add((first, node.end_lineno))
+    return line_starts, sorted(statements, key=lambda lines: lines[1] - lines[0])
+
+
+def _dump(source):
+    try:
+        return ast.dump(ast.parse(source.lstrip(_BOM)))
+    except SyntaxError:
+        return None
 
 
 def get_indent(project):
