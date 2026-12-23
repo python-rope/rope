@@ -505,6 +505,180 @@ class ChangeSignatureTest(unittest.TestCase):
                 signature.get_changes([change_signature.ArgumentAdder(1, "p1")])
             )
 
+    def _check_kwonly(self, before, after, *changers):
+        """Refactor `a_func`; `before` and `after` are (header, call) pairs
+
+        Return what the call passes to `a_func` before and after the change.
+        """
+
+        def get_code(header, call):
+            return f"def a_func({header}):\n    return locals()\nresult = {call}\n"
+
+        def run(code):
+            namespace = {"x": (1, 2)}
+            exec(code, namespace)
+            return namespace["result"]
+
+        self.mod.write(get_code(*before))
+        signature = change_signature.ChangeSignature(
+            self.project, self.mod, self.mod.read().index("a_func") + 1
+        )
+        self.project.do(signature.get_changes(changers))
+        self.assertEqual(get_code(*after), self.mod.read())
+        return run(get_code(*before)), run(self.mod.read())
+
+    def test_normalizing_keeps_keyword_only_parameters(self):
+        for header, call, expected_call in [
+            ("a, *, b", "a_func(b=2, a=1)", "a_func(1, b=2)"),
+            ("*args, b", "a_func(1, 2, b=3)", "a_func(1, 2, b=3)"),
+            ("*, b=1", "a_func()", "a_func()"),
+            ("*, b=1", "a_func(b=2)", "a_func(b=2)"),
+            ("*, a, b=1, c", "a_func(c=3, a=1)", "a_func(c=3, a=1)"),
+            ("a, b=1, *, c", "a_func(c=3, a=1)", "a_func(1, c=3)"),
+            ("a=1, *, b=2, c", "a_func(c=3)", "a_func(c=3)"),
+            ("a, *args, b=2, **kw", "a_func(1, 2, z=4)", "a_func(1, 2, z=4)"),
+            ("*, b, **kw", "a_func(z=4, b=1)", "a_func(z=4, b=1)"),
+            ("a, c, *, b", "a_func(*x, b=3)", "a_func(b=3, *x)"),
+        ]:
+            with self.subTest(header=header, call=call):
+                old, new = self._check_kwonly(
+                    (header, call),
+                    (header, expected_call),
+                    change_signature.ArgumentNormalizer(),
+                )
+                self.assertEqual(old, new)
+
+    def test_unpacking_keywords_into_keyword_only_parameters(self):
+        code = "def a_func(*, b):\n    pass\na_func(**x)\n"
+        self.mod.write(code)
+        signature = change_signature.ChangeSignature(
+            self.project, self.mod, code.index("a_func")
+        )
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            signature.get_changes([change_signature.ArgumentNormalizer()])
+
+    def test_adding_argument_before_keyword_only_parameters(self):
+        for header, expected in [("a, *, b", "a, c, *, b"), ("*, b", "c, *, b")]:
+            call = "a_func(1, b=2)" if "a" in header else "a_func(b=2)"
+            with self.subTest(header=header):
+                index = header.count("a")
+                old, new = self._check_kwonly(
+                    (header, call),
+                    (expected, call.replace("b=", "0, b=")),
+                    change_signature.ArgumentAdder(index, "c", None, "0"),
+                )
+                self.assertEqual({**old, "c": 0}, new)
+
+    def test_adding_duplicate_of_a_keyword_only_parameter(self):
+        self.mod.write("def a_func(a, *, b):\n    pass\n")
+        signature = change_signature.ChangeSignature(
+            self.project, self.mod, self.mod.read().index("a_func")
+        )
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            signature.get_changes([change_signature.ArgumentAdder(1, "b")])
+
+    def test_removing_arguments_from_functions_with_keyword_only_parameters(self):
+        header = "a, *args, b, c=3, **kw"
+        call = "a_func(1, b=2, c=4)"
+        for index, expected_header, expected_call, removed in [
+            (0, "*args, b, c=3, **kw", "a_func(b=2, c=4)", "a"),
+            (1, "a, *, b, c=3, **kw", call, "args"),
+            (2, "a, *args, c=3, **kw", "a_func(1, c=4)", "b"),
+            (3, "a, *args, b, **kw", "a_func(1, b=2)", "c"),
+            (4, "a, *args, b, c=3", call, "kw"),
+        ]:
+            with self.subTest(index=index):
+                old, new = self._check_kwonly(
+                    (header, call),
+                    (expected_header, expected_call),
+                    change_signature.ArgumentRemover(index),
+                )
+                del old[removed]
+                self.assertEqual(old, new)
+
+    def test_removing_the_last_keyword_only_parameter_removes_the_star(self):
+        old, new = self._check_kwonly(
+            ("a, *, b", "a_func(1, b=2)"),
+            ("a", "a_func(1)"),
+            change_signature.ArgumentRemover(1),
+        )
+        self.assertEqual({"a": 1}, new)
+
+    def test_reordering_arguments_before_keyword_only_parameters(self):
+        old, new = self._check_kwonly(
+            ("a, b, *, c", "a_func(1, 2, c=3)"),
+            ("b, a, *, c", "a_func(2, 1, c=3)"),
+            change_signature.ArgumentReorderer([1, 0]),
+        )
+        self.assertEqual(old, new)
+
+    def test_inlining_default_before_keyword_only_parameters(self):
+        old, new = self._check_kwonly(
+            ("a, b=2, *, c", "a_func(1, c=3)"),
+            ("a, b=2, *, c", "a_func(1, 2, c=3)"),
+            change_signature.ArgumentDefaultInliner(1),
+        )
+        self.assertEqual(old, new)
+
+    def test_reordering_or_inlining_keyword_only_parameters_is_refused(self):
+        self.mod.write("def a_func(a, *, b=1):\n    pass\na_func(1)\n")
+        signature = change_signature.ChangeSignature(
+            self.project, self.mod, self.mod.read().index("a_func")
+        )
+        for changer in [
+            change_signature.ArgumentReorderer([1, 0]),
+            change_signature.ArgumentDefaultInliner(1),
+        ]:
+            with self.subTest(changer=type(changer).__name__):
+                with self.assertRaises(rope.base.exceptions.RefactoringError):
+                    signature.get_changes([changer])
+
+    def test_keyword_only_parameters_of_methods(self):
+        self.mod.write(dedent("""\
+            class A:
+                def __init__(self, p, *, q):
+                    pass
+                def meth(self, p, *, q):
+                    pass
+                @classmethod
+                def cmeth(cls, p, *, q):
+                    pass
+            A(p=1, q=2).meth(p=1, q=2)
+            A.cmeth(p=1, q=2)
+        """))
+        for name in ["__init__", "meth", "cmeth"]:
+            signature = change_signature.ChangeSignature(
+                self.project, self.mod, self.mod.read().index(f"def {name}") + 4
+            )
+            remover = change_signature.ArgumentRemover(1)
+            self.project.do(signature.get_changes([remover]))
+        expected = dedent("""\
+            class A:
+                def __init__(self, *, q):
+                    pass
+                def meth(self, *, q):
+                    pass
+                @classmethod
+                def cmeth(cls, *, q):
+                    pass
+            A(q=2).meth(q=2)
+            A.cmeth(q=2)
+        """)
+        self.assertEqual(expected, self.mod.read())
+
+    def test_calls_to_constructor_without_self_are_refused(self):
+        self.mod.write(dedent("""\
+            class A:
+                def __init__(*args, q):
+                    pass
+            A(q=1)
+        """))
+        signature = change_signature.ChangeSignature(
+            self.project, self.mod, self.mod.read().index("__init__")
+        )
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            signature.get_changes([change_signature.ArgumentNormalizer()])
+
     def test_inlining_default_arguments(self):
         self.mod.write(dedent("""\
             def a_func(p1=0):

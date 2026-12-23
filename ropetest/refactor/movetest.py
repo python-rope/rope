@@ -1097,6 +1097,40 @@ class MoveRefactoringTest(unittest.TestCase):
             mover.get_new_method("new_method"),
         )
 
+    def test_moving_methods_with_keyword_only_parameters(self) -> None:
+        self.mod2.write(dedent("""\
+            class B(object):
+                var = 1
+        """))
+        code = dedent("""\
+            import mod2
+
+            class A(object):
+                attr = mod2.B()
+                def a_method(self, p1, *, p2, p3=3, **kw):
+                    return p1 + p2 + p3 + len(kw)
+        """)
+        self.origin_module.write(code)
+        self._move_to_attr(self.origin_module, code.index("a_method"), "attr", new_name="new_method")
+        expected = dedent("""\
+            import mod2
+
+            class A(object):
+                attr = mod2.B()
+                def a_method(self, p1, *, p2, p3=3, **kw):
+                    return self.attr.new_method(p1, p2=p2, p3=p3, **kw)
+        """)
+        self.assertEqual(expected, self.origin_module.read())
+        expected = dedent("""\
+            class B(object):
+                var = 1
+
+
+                def new_method(self, p1, *, p2, p3=3, **kw):
+                    return p1 + p2 + p3 + len(kw)
+        """)
+        self.assertEqual(expected, self.mod2.read())
+
     def test_moving_methods_gettin_new_method_with_many_kinds_arguments(self) -> None:
         code = dedent("""\
             class A(object):

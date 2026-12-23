@@ -808,6 +808,17 @@ class InlineTest(unittest.TestCase):
             self.mod.read(),
         )
 
+    def test_raising_exception_for_keyword_only_arguments(self):
+        for params in ["param, *, option", "param=1, *, option"]:
+            with self.subTest(params=params):
+                self.mod.write(dedent(f"""\
+                    def a_func({params}):
+                        print(param, option)
+                    a_func(1, option=2)
+                """))
+                with self.assertRaises(rope.base.exceptions.RefactoringError):
+                    self._inline2(self.mod, self.mod.read().index("a_func") + 1)
+
     def test_multiple_returns(self):
         self.mod.write(dedent("""\
             def less_than_five(var):
@@ -1375,6 +1386,20 @@ class InlineTest(unittest.TestCase):
             """),
             mod1.read(),
         )
+
+    def test_inlining_parameters_before_keyword_only_parameters(self):
+        self.mod.write(dedent("""\
+            def a_func(p1=1, *, p2):
+                pass
+            a_func(p2=2)
+        """))
+        self._inline2(self.mod, self.mod.read().index("p1"))
+        expected = dedent("""\
+            def a_func(p1=1, *, p2):
+                pass
+            a_func(1, p2=2)
+        """)
+        self.assertEqual(expected, self.mod.read())
 
     def test_inlining_parameters(self):
         code = dedent("""\
