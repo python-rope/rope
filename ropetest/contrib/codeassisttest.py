@@ -750,6 +750,10 @@ class CodeAssistTest(unittest.TestCase):
         self.assertTrue(get_doc(self.project, src, len(src) - 4).endswith("a function"))
         get_doc(self.project, src, len(src) - 4).index("a_func()")
 
+    def test_get_pydoc_for_functions_with_positional_only_parameters(self):
+        src = "def a_func(p1, /, p2): pass\n"
+        self.assertIn("a_func(p1, /, p2)", get_doc(self.project, src, 5))
+
     def test_get_pydoc_for_classes(self):
         src = dedent("""\
             class AClass(object):
