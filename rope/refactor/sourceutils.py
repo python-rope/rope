@@ -102,11 +102,11 @@ def group_expression(source, start, end, expression):
     surrounding code differently, as in ``a * 3`` when ``a`` is replaced
     with ``1 + 2``.  A comment at its end is dropped if code follows it.
     """
-    code = _strip_trailing_comment(expression)
     try:
-        value = ast.parse(f"({code}\n)", mode="eval").body
+        value = ast.parse(f"({expression}\n)", mode="eval").body
     except SyntaxError:
         return expression
+    code = _strip_trailing_comment(expression)
     if source[end:].split("\n", 1)[0].strip():
         expression = code
     # Most values can't be split by an operator, so skip the check for them.
@@ -124,16 +124,17 @@ def group_expression(source, start, end, expression):
         template = _dump(before + placeholder + after)
         if template is None:
             continue  # e.g. an `elif`, which needs its `if`
+        # Nothing is replaced if the region is in a comment or a string.
         expected = template.replace(
             ast.dump(ast.Name(placeholder, ast.Load())), ast.dump(value)
         )
-        if expected == template:
-            return expression  # in a comment or a string
-        if _dump(before + expression + after) == expected:
-            return expression
-        if _dump(before + grouped + after) == expected:
+        if (
+            expected != template
+            and _dump(before + expression + after) != expected
+            and _dump(before + grouped + after) == expected
+        ):
             return grouped
-        return expression
+        break
     return expression
 
 
@@ -150,22 +151,13 @@ _SELF_CONTAINED = (
 
 
 def _strip_trailing_comment(expression):
-    if "#" not in expression:
+    code = f"({expression}\n)"
+    tokens = tokenize.generate_tokens(io.StringIO(code).readline)
+    # The last one is the parenthesis added above.
+    *_, last, _ = (token for token in tokens if token.string.strip())
+    if last.type != tokenize.COMMENT:
         return expression
-    lines = expression.splitlines(keepends=True)
-    comment = None
-    try:
-        for token in tokenize.generate_tokens(io.StringIO(expression).readline):
-            if token.type == tokenize.COMMENT:
-                comment = token.start
-            elif token.string.strip():
-                comment = None
-    except (tokenize.TokenError, SyntaxError):
-        return expression
-    if comment is None:
-        return expression
-    row, column = comment
-    return ("".join(lines[: row - 1]) + lines[row - 1][:column]).rstrip()
+    return expression[: expression.rindex(last.string)].rstrip()
 
 
 def _enclosing_statements(source, start, end):
