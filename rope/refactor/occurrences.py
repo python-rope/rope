@@ -36,6 +36,7 @@ calling the `create_finder()` function.
 """
 
 import contextlib
+import functools
 import re
 from typing import Iterator
 
@@ -45,10 +46,10 @@ from rope.base import (
     exceptions,
     pynames,
     pyobjects,
+    simplify,
     utils,
     worder,
 )
-
 
 # Only these escapes can spell or join the characters of an identifier inside
 # a string literal, so only they can hide a name from a plain text search.
@@ -65,14 +66,52 @@ def _decode_escape(match):
         return match.group()
 
 
+# Everything Python allows between two adjacent string literals.
+_LITERAL_GAP = re.compile(r"(?:\s|\\\r?\n|#[^\n]*\n)*")
+
+
+def _decode_escapes(text):
+    return _SPELLING_ESCAPE.sub(_decode_escape, text) if "\\" in text else text
+
+
+def _joined_literals(source):
+    """Yield the content of each run of adjacent literals, as Python joins it"""
+    run, end = [], 0
+    for start, stop, groups in simplify.ignored_regions(source):
+        if source[start] == "#":
+            continue
+        if run and not _LITERAL_GAP.fullmatch(source, end, start):
+            yield "".join(run)
+            run = []
+        literal = source[start + len(groups["prefix"]) : stop]
+        quotes = 3 if literal[:3] in ('"""', "'''") and len(literal) > 5 else 1
+        run.append(_decode_escapes(literal[quotes:-quotes]))
+        end = stop
+    yield "".join(run)
+
+
+@functools.lru_cache(maxsize=64)
+def _split_start(name):
+    """Match the first characters of `name` cut by the end of a literal"""
+    cut = ""
+    for character in reversed(name[1:-1]):
+        cut = f"(?:{re.escape(character)}{cut})?"
+    return re.compile(f"{re.escape(name[0])}{cut}['\"]")
+
+
 def may_mention(source, name):
     """Tell whether `source` can hold an occurrence of `name`
 
     The text decides before the module is parsed: a source that spells the
-    name neither plainly nor through string escapes has no occurrence.
+    name neither plainly, nor through string escapes, nor across adjacent
+    string literals has no occurrence.
     """
-    return name in source or (
-        "\\" in source and name in _SPELLING_ESCAPE.sub(_decode_escape, source)
+    if name in source:
+        return True
+    text = _decode_escapes(source)
+    return name in text or (
+        _split_start(name).search(text) is not None
+        and any(name in literal for literal in _joined_literals(source))
     )
 
 
@@ -301,9 +340,7 @@ def check_opaque_references(project, pyname, resources, region=None, name=None):
         # its full source-binding index just to prove that is wasted work.
         if name is not None:
             source = resource.read()
-            if name not in source or not re.search(
-                rf"\b{re.escape(name)}\b", source
-            ):
+            if name not in source or not re.search(rf"\b{re.escape(name)}\b", source):
                 continue
         module = project.get_pymodule(resource)
         index = module.get_source_binding_index()

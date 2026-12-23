@@ -2574,9 +2574,8 @@ class SourceBindingIndex:
         if call not in self._cast_calls:
             environment = self.context_for_node(call).environment
             binding = evaluate.eval_node(environment, call.func)
-            self._cast_calls[call] = (
-                binding is not None
-                and builtins._is_runtime_form(binding.get_object(), typing.cast)
+            self._cast_calls[call] = binding is not None and builtins._is_runtime_form(
+                binding.get_object(), typing.cast
             )
         return self._cast_calls[call]
 

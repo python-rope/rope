@@ -75,3 +75,27 @@ class UnmentionedModuleTest(unittest.TestCase):
                 )
                 self._rename_target()
                 self.assertIn("o.Renamed", self.user.read())
+
+    def test_names_joined_from_adjacent_literals_are_renamed(self):
+        for literals in (
+            '"o.Tar" "get"',
+            '"o.Ta" "r" "get"',
+            '"o.Tar" r"get"',
+            '"o.Tar" \\\n    "get"',
+            r'"o.\x54ar" "get"',
+        ):
+            with self.subTest(literals=literals):
+                self.origin.write("class Target:\n    pass\n")
+                self.user.write(f"import pkg.origin as o\nvalue: {literals} = None\n")
+                self._rename_target()
+                self.assertIn("o.Renamed", self.user.read())
+
+    def test_a_joined_name_without_an_exact_place_is_refused(self):
+        for literals in (
+            '"o.Tar"\'get\'',
+            '(\n    "o.Tar"  # it\'s the first half\n    "get"\n)',
+        ):
+            with self.subTest(literals=literals):
+                self.user.write(f"import pkg.origin as o\nvalue: {literals} = None\n")
+                with self.assertRaises(exceptions.RefactoringError):
+                    self._rename_target()
