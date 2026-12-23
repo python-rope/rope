@@ -24,7 +24,7 @@ def find_minimum_indents(source_code):
 def indent_lines(source_code, amount):
     if amount == 0:
         return source_code
-    lines = source_code.splitlines(True)
+    lines = codeanalyze.SourceLinesAdapter(source_code).get_lines_with_ends()
     result = []
     for line in lines:
         if line.strip() == "":
@@ -34,7 +34,12 @@ def indent_lines(source_code, amount):
             indents = codeanalyze.count_line_indents(line)
             result.append(max(0, indents + amount) * " " + line.lstrip())
         else:
-            result.append(" " * amount + line)
+            # Python only counts the indentation after a form feed.
+            if "\f" in line and (match := re.match(r"\s*\f", line)):
+                start = match.end()
+            else:
+                start = 0
+            result.append(line[:start] + " " * amount + line[start:])
     return "".join(result)
 
 

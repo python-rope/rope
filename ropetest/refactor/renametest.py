@@ -2170,3 +2170,47 @@ class ImplicitInterfacesTest(unittest.TestCase):
             """),
             self.mod2.read(),
         )
+
+
+class RenameWithFormFeedTest(RenameTestMixin, unittest.TestCase):
+    """`str.splitlines()` splits at more characters than Python does"""
+
+    def setUp(self):
+        super().setUp()
+        self.mod = testutils.create_module(self.project, "mod")
+
+    def _assert_renamed(self, code):
+        self.mod.write(code)
+        self._rename(self.mod, code.index("old"), "renamed")
+        self.assertEqual(code.replace("old", "renamed"), self.mod.read())
+
+    def test_form_feed(self):
+        for code in [
+            "\x0c\nold = 1\nprint(old)\n",
+            "import os\n\x0c\nold = 1\n\x0c\n\x0c\nprint('é', old, old)\n",
+            "x = 1\n\x0cold = 1\n\x0c\x0cprint(old)\n",
+            "\x0c\ndef old():\n    pass\n\x0c\nold()\n",
+            "class C:\n\x0c\n    def old(self):\n        pass\n\x0c\nC().old()\n",
+            "\x0c\nold = 1\nprint(f'é{old}', f'{old=}')\n",
+        ]:
+            with self.subTest(code=code):
+                self._assert_renamed(code)
+
+    def test_line_separators_in_strings_and_comments(self):
+        for char in "\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029":
+            for code in [
+                f"# a{char}b\nold = 1\nprint(old)\n",
+                f"x = 'a{char}b'\nold = 1\nprint(old)\n",
+                f"x = '''a{char}\n{char}b'''\nold = 1\nprint(old)\n",
+            ]:
+                with self.subTest(code=code):
+                    self._assert_renamed(code)
+
+    def test_form_feed_with_other_newlines(self):
+        for newline in [b"\r\n", b"\r"]:
+            with self.subTest(newline=newline):
+                mod = testutils.create_module(self.project, f"mod{len(newline)}")
+                code = b"x = 1\n\x0c\nold = 1\nprint(old)\n".replace(b"\n", newline)
+                mod.pathlib.write_bytes(code)
+                self._rename(mod, mod.read().index("old"), "renamed")
+                self.assertEqual(code.replace(b"old", b"renamed"), mod.read_bytes())
