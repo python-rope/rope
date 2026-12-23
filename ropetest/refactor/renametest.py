@@ -1863,6 +1863,244 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
             self._local_rename("a_var = 20\n", 2, "class")
 
 
+class RenameNewTypeTest(RenameTestMixin, unittest.TestCase):
+    def _rename_my_type(self, code, new_name="NewMyType", **kwds):
+        return self._local_rename(code, code.index("MyType"), new_name, **kwds)
+
+    def test_rename_typing_newtype_attribute_call(self):
+        code = dedent("""\
+            import typing
+            MyType = typing.NewType('MyType', int)
+            x = MyType(1)
+        """)
+        self.assertEqual(
+            dedent("""\
+                import typing
+                NewMyType = typing.NewType('NewMyType', int)
+                x = NewMyType(1)
+            """),
+            self._rename_my_type(code),
+        )
+
+    def test_rename_newtype_imported_by_name_with_double_quotes(self):
+        code = dedent("""\
+            from typing import NewType
+            MyType = NewType("MyType", int)
+        """)
+        self.assertEqual(
+            dedent("""\
+                from typing import NewType
+                NewMyType = NewType("NewMyType", int)
+            """),
+            self._rename_my_type(code),
+        )
+
+    def test_rename_newtype_imported_with_alias(self):
+        code = dedent("""\
+            from typing import NewType as NT
+            MyType = NT('MyType', int)
+        """)
+        self.assertEqual(
+            dedent("""\
+                from typing import NewType as NT
+                NewMyType = NT('NewMyType', int)
+            """),
+            self._rename_my_type(code),
+        )
+
+    def test_rename_newtype_from_a_usage_in_another_module(self):
+        defs = testutils.create_module(self.project, "defs")
+        defs.write(
+            dedent("""\
+                from typing import NewType
+                MyType = NewType('MyType', int)
+            """)
+        )
+        user = testutils.create_module(self.project, "user")
+        user.write("from defs import MyType\nx = MyType(1)\n")
+        self._rename(user, user.read().index("MyType"), "NewMyType")
+        self.assertEqual(
+            "from typing import NewType\nNewMyType = NewType('NewMyType', int)\n",
+            defs.read(),
+        )
+        self.assertEqual("from defs import NewMyType\nx = NewMyType(1)\n", user.read())
+
+    def test_rename_newtype_after_non_ascii_text_on_the_same_line(self):
+        code = "from typing import NewType\ns = '\u00e9\u00e9'; MyType = NewType('MyType', int)\n"
+        self.assertEqual(
+            "from typing import NewType\n"
+            "s = '\u00e9\u00e9'; NewMyType = NewType('NewMyType', int)\n",
+            self._rename_my_type(code),
+        )
+
+    def test_rename_newtype_with_docs_enabled(self):
+        code = dedent("""\
+            from typing import NewType
+            MyType = NewType('MyType', int)
+        """)
+        self.assertEqual(
+            dedent("""\
+                from typing import NewType
+                NewMyType = NewType('NewMyType', int)
+            """),
+            self._rename_my_type(code, docs=True),
+        )
+
+    def test_unrelated_strings_are_not_renamed(self):
+        code = dedent("""\
+            from typing import NewType
+            MyType = NewType('MyType', int)
+            s = 'MyType'
+            t = ['MyType']
+        """)
+        self.assertEqual(
+            dedent("""\
+                from typing import NewType
+                NewMyType = NewType('NewMyType', int)
+                s = 'MyType'
+                t = ['MyType']
+            """),
+            self._rename_my_type(code),
+        )
+
+    def test_string_that_differs_from_the_name_is_not_renamed(self):
+        code = dedent("""\
+            from typing import NewType
+            MyType = NewType('Other', int)
+        """)
+        self.assertEqual(
+            dedent("""\
+                from typing import NewType
+                NewMyType = NewType('Other', int)
+            """),
+            self._rename_my_type(code),
+        )
+
+    def test_user_defined_function_named_newtype_is_not_touched(self):
+        code = dedent("""\
+            def NewType(name, tp):
+                return tp
+            MyType = NewType('MyType', int)
+        """)
+        self.assertEqual(
+            dedent("""\
+                def NewType(name, tp):
+                    return tp
+                NewMyType = NewType('MyType', int)
+            """),
+            self._rename_my_type(code),
+        )
+
+    def test_user_defined_class_named_newtype_is_not_touched(self):
+        code = dedent("""\
+            class NewType:
+                def __init__(self, name, tp):
+                    pass
+            MyType = NewType('MyType', int)
+        """)
+        self.assertEqual(
+            dedent("""\
+                class NewType:
+                    def __init__(self, name, tp):
+                        pass
+                NewMyType = NewType('MyType', int)
+            """),
+            self._rename_my_type(code),
+        )
+
+    def test_rename_newtype_through_an_aliased_typing_module(self):
+        code = dedent("""\
+            import typing as t
+            MyType = t.NewType('MyType', int)
+        """)
+        self.assertEqual(
+            dedent("""\
+                import typing as t
+                NewMyType = t.NewType('NewMyType', int)
+            """),
+            self._rename_my_type(code),
+        )
+
+    def _create_local_typing(self, as_package=False):
+        local_newtype = "def NewType(name, tp):\n    return tp\n"
+        if as_package:
+            package = testutils.create_package(self.project, "typing")
+            package.get_child("__init__.py").write(local_newtype)
+        else:
+            testutils.create_module(self.project, "typing").write(local_newtype)
+
+    def test_project_local_typing_module_is_not_the_standard_library(self):
+        self._create_local_typing()
+        code = dedent("""\
+            from typing import NewType
+            MyType = NewType("MyType", int)
+        """)
+        self.assertEqual(
+            dedent("""\
+                from typing import NewType
+                NewMyType = NewType("MyType", int)
+            """),
+            self._rename_my_type(code),
+        )
+
+    def test_project_local_typing_module_used_through_attribute_access(self):
+        self._create_local_typing()
+        code = dedent("""\
+            import typing
+            MyType = typing.NewType('MyType', int)
+        """)
+        self.assertEqual(
+            dedent("""\
+                import typing
+                NewMyType = typing.NewType('MyType', int)
+            """),
+            self._rename_my_type(code),
+        )
+
+    def test_project_local_typing_module_imported_with_alias(self):
+        self._create_local_typing()
+        code = dedent("""\
+            from typing import NewType as NT
+            MyType = NT('MyType', int)
+        """)
+        self.assertEqual(
+            dedent("""\
+                from typing import NewType as NT
+                NewMyType = NT('MyType', int)
+            """),
+            self._rename_my_type(code),
+        )
+
+    def test_project_local_typing_package_is_not_the_standard_library(self):
+        self._create_local_typing(as_package=True)
+        code = dedent("""\
+            from typing import NewType
+            MyType = NewType('MyType', int)
+        """)
+        self.assertEqual(
+            dedent("""\
+                from typing import NewType
+                NewMyType = NewType('MyType', int)
+            """),
+            self._rename_my_type(code),
+        )
+
+    def test_renaming_something_else_leaves_the_newtype_string_alone(self):
+        code = dedent("""\
+            from typing import NewType
+            MyType = NewType('MyType', int)
+            other = 1
+        """)
+        self.assertEqual(
+            dedent("""\
+                from typing import NewType
+                MyType = NewType('MyType', int)
+                renamed = 1
+            """),
+            self._local_rename(code, code.index("other"), "renamed"),
+        )
+
+
 class RenameRefactoringWithSuperclassTest(RenameTestMixin, unittest.TestCase):
     ORIGINAL_CODE = dedent("""\
         class Parent:
