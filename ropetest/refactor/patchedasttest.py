@@ -466,6 +466,11 @@ class PatchedASTTest(unittest.TestCase):
         checker.check_children("Module", ["# \uff58\n", "Assign", "\n"])
         checker.check_children("Assign", ["Name", " ", "=", " ", "Name"])
 
+    def test_token_that_is_not_in_the_source(self):
+        source = patchedast._Source("\uff58 = 1\n")
+        with self.assertRaises(patchedast.MismatchedTokenError):
+            source.consume("y")
+
     def test_complex_number_literals(self):
         source = "1.0e2j + a"
         ast_frag = patchedast.get_patched_ast(source, True)
