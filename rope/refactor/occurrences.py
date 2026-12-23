@@ -50,6 +50,32 @@ from rope.base import (
 )
 
 
+# Only these escapes can spell or join the characters of an identifier inside
+# a string literal, so only they can hide a name from a plain text search.
+_SPELLING_ESCAPE = re.compile(
+    r"\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|N\{[^}]+\}|[0-7]{1,3}|\r?\n)"
+)
+
+
+def _decode_escape(match):
+    escape = match.group().replace("\r", "")
+    try:
+        return escape.encode("ascii").decode("unicode_escape")
+    except UnicodeError:
+        return match.group()
+
+
+def may_mention(source, name):
+    """Tell whether `source` can hold an occurrence of `name`
+
+    The text decides before the module is parsed: a source that spells the
+    name neither plainly nor through string escapes has no occurrence.
+    """
+    return name in source or (
+        "\\" in source and name in _SPELLING_ESCAPE.sub(_decode_escape, source)
+    )
+
+
 class Finder:
     """For finding occurrences of a name
 
@@ -76,19 +102,18 @@ class Finder:
 
     def find_occurrences(self, resource=None, pymodule=None):
         """Generate `Occurrence` instances"""
+        source = resource.read() if pymodule is None else pymodule.source_code
+        if not may_mention(source, self.name):
+            return
         tools = _OccurrenceToolsCreator(
             self.project, resource=resource, pymodule=pymodule, docs=self.docs
         )
-        quoted = (
-            {
-                reference[0]: reference
-                for reference in tools.pymodule.get_source_binding_index().quoted_annotation_references(
-                    self.name
-                )
-            }
-            if self.name in tools.source_code or "\\" in tools.source_code
-            else {}
-        )
+        quoted = {
+            reference[0]: reference
+            for reference in tools.pymodule.get_source_binding_index().quoted_annotation_references(
+                self.name
+            )
+        }
         offsets = set(self._textual_finder.find_offsets(tools.pymodule)) | quoted.keys()
         for offset in sorted(offsets):
             occurrence = Occurrence(tools, offset, quoted.get(offset))
@@ -276,7 +301,9 @@ def check_opaque_references(project, pyname, resources, region=None, name=None):
         # its full source-binding index just to prove that is wasted work.
         if name is not None:
             source = resource.read()
-            if not re.search(rf"\b{re.escape(name)}\b", source):
+            if name not in source or not re.search(
+                rf"\b{re.escape(name)}\b", source
+            ):
                 continue
         module = project.get_pymodule(resource)
         index = module.get_source_binding_index()
