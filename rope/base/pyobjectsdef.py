@@ -199,9 +199,14 @@ class PyModule(pyobjects.PyModule):
                     source_bytes = source_code
             ast_node = ast.parse(source_bytes, filename=filename)
         except SyntaxError as e:
-            raise exceptions.ModuleSyntaxError(filename, e.lineno, e.msg)
+            # tokenize.detect_encoding() raises SyntaxError without a
+            # line number, and ast.parse() reports encoding errors on
+            # line 0; the coding declaration is at the top of the file.
+            raise exceptions.ModuleSyntaxError(filename, e.lineno or 1, e.msg)
         except UnicodeDecodeError as e:
             raise exceptions.ModuleSyntaxError(filename, 1, "%s" % (e.reason))
+        except LookupError as e:
+            raise exceptions.ModuleSyntaxError(filename, 1, str(e)) from e
         return source_code, ast_node
 
     @utils.prevent_recursion(lambda: {})
@@ -371,6 +376,12 @@ class _AssignVisitor(ast.RopeNodeVisitor):
             self.visit(child_node)
         _ExpressionVisitor(self.scope_visitor).visit(node.value)
 
+    def _TypeAlias(self, node):
+        # the alias value is not recorded as an assigned value: a type
+        # alias is a distinct TypeAliasType object whose value is evaluated
+        # lazily, so substituting the value for the alias name is unsafe
+        self.visit(node.name)
+
     def _assigned(self, name, assignment=None):
         self.scope_visitor._assigned(name, assignment)
 
@@ -450,6 +461,9 @@ class _ScopeVisitor(_ExpressionVisitor):
 
     def _AnnAssign(self, node):
         _AnnAssignVisitor(self).visit(node)
+
+    def _TypeAlias(self, node):
+        _AssignVisitor(self).visit(node)
 
     def _AugAssign(self, node):
         pass
@@ -567,6 +581,22 @@ class _ScopeVisitor(_ExpressionVisitor):
                 except exceptions.AttributeNotFoundError:
                     pyname = pynamesdef.AssignedName(node.lineno)
             self.names[name] = pyname
+
+    def _Nonlocal(self, node):
+        for name in node.names:
+            pyname = self._lookup_enclosing_function(name)
+            if pyname is not None:
+                self.names[name] = pyname
+
+    def _lookup_enclosing_function(self, name):
+        enclosing = self.owner_object.parent
+        while isinstance(enclosing, (PyFunction, PyClass)):
+            if isinstance(enclosing, PyFunction):
+                names = enclosing.get_scope().get_names()
+                if name in names:
+                    return names[name]
+            enclosing = enclosing.parent
+        return None
 
 
 class _ComprehensionVisitor(_ScopeVisitor):

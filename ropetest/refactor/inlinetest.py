@@ -1,9 +1,48 @@
+import ast
 import unittest
 from textwrap import dedent
+from unittest.mock import patch
 
 import rope.base.exceptions
 from rope.refactor import inline
 from ropetest import testutils
+
+
+class AssignmentAnalysisTest(unittest.TestCase):
+    def test_outer_scope_includes_defaults_decorators_and_class_bases(self):
+        code = dedent("""\
+            @(decorator := decorate)
+            def inner(arg=(default := 1), *, other):
+                not_local = 1
+            fn = lambda a=(initial := 2): (hidden := a)
+            class Child((base := Parent), metaclass=(meta := Meta)):
+                member = 3
+        """)
+        names, walruses = inline._assigned_names_in_body(ast.parse(code))
+        self.assertEqual({"inner", "fn", "Child"}, names)
+        self.assertEqual({"decorator", "default", "initial", "base", "meta"}, walruses)
+
+    def test_incomplete_argument_does_not_abort_name_collection(self):
+        self.assertEqual(set(), inline._referenced_names("call("))
+
+    def test_local_bindings_and_comprehension_scope(self):
+        code = dedent("""\
+            import os.path
+            from sys import path as paths
+            try:
+                [last := i for i in values]
+                [(lambda: (hidden := i))() for i in values]
+            except ValueError as error:
+                del old
+            match data:
+                case {"key": item, **rest}:
+                    count += 1
+        """)
+        names, walruses = inline._assigned_names_in_body(ast.parse(code))
+        self.assertEqual(
+            {"os", "paths", "error", "old", "item", "rest", "count"}, names
+        )
+        self.assertEqual({"last"}, walruses)
 
 
 class InlineTest(unittest.TestCase):
@@ -75,6 +114,37 @@ class InlineTest(unittest.TestCase):
         code = "a_var = 10\n"
         refactored = self._inline(code, code.index("a_var") + 1)
         self.assertEqual("", refactored)
+
+    @testutils.only_for_versions_higher("3.12")
+    def test_inlining_type_alias_is_refused(self):
+        code = dedent("""\
+            type an_alias = int
+            value = an_alias.__value__
+        """)
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self._inline(code, code.index("an_alias") + 1)
+
+    @testutils.only_for_versions_higher("3.12")
+    def test_inlining_lazily_evaluated_type_alias_is_refused(self):
+        code = dedent("""\
+            type an_alias = Later
+            def a_func(param: an_alias):
+                pass
+            class Later:
+                pass
+        """)
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self._inline(code, code.index("an_alias") + 1)
+
+    @testutils.only_for_versions_higher("3.12")
+    def test_inlining_generic_type_alias(self):
+        code = dedent("""\
+            type an_alias[T] = list[T]
+            def a_func(param: an_alias[int]):
+                pass
+        """)
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self._inline(code, code.index("an_alias") + 1)
 
     def test_long_definition(self):
         code = dedent("""\
@@ -312,6 +382,36 @@ class InlineTest(unittest.TestCase):
             """),
             self.mod.read(),
         )
+
+    def test_inline_method_preserves_caller_self_in_argument(self):
+        code = dedent("""\
+            class Parser:
+                def parse(self, text):
+                    return text.upper()
+
+            class Request:
+                def __init__(self):
+                    self.parser = Parser()
+                    self.text = "caller text"
+
+                def run(self):
+                    return self.parser.parse(self.text)
+        """)
+        refactored = self._inline(code, code.index("def parse") + 4)
+
+        self.assertIn("return self.text.upper()", refactored)
+
+    def test_inline_preserves_swapped_caller_arguments(self):
+        code = dedent("""\
+            def subtract(left, right):
+                return left - right
+
+            def caller(left, right):
+                return subtract(right, left)
+        """)
+        refactored = self._inline(code, code.index("def subtract") + 4)
+
+        self.assertIn("return right - left", refactored)
 
     def test_parameters_with_the_same_name_as_passed(self):
         self.mod.write(dedent("""\
@@ -647,6 +747,51 @@ class InlineTest(unittest.TestCase):
         self._inline2(self.mod, self.mod.read().index("a_func") + 1)
         self.assertEqual("1\n", self.mod.read())
 
+    def test_inlining_bare_return_in_generator_expression(self):
+        code = dedent("""\
+            class Tokenizer:
+                def tokens(self):
+                    return
+
+                def items(self):
+                    return (item for item in self.tokens())
+        """)
+        refactored = self._inline(code, code.index("tokens"))
+        self.assertEqual(
+            dedent("""\
+                class Tokenizer:
+                    def items(self):
+                        return (item for item in None)
+            """),
+            refactored,
+        )
+
+    def test_inlining_bare_return_preserves_list_element(self):
+        expected = dedent("""\
+            print("called")
+            results = [None]
+        """)
+        with_comment = dedent("""\
+            print("called")
+            # no match
+            results = [None]
+        """)
+        for ending, result in (
+            ("", expected),
+            (";", expected),
+            ("  # no match", with_comment),
+            (";  # no match", with_comment),
+        ):
+            with self.subTest(ending=ending):
+                code = dedent(f"""\
+                    def lookup():
+                        print("called")
+                        return{ending}
+                    results = [lookup()]
+                """)
+                refactored = self._inline(code, code.index("lookup"))
+                self.assertEqual(result, refactored)
+
     def test_empty_returns_and_inlining_lonely_functions(self):
         self.mod.write(dedent("""\
             def a_func():
@@ -710,6 +855,29 @@ class InlineTest(unittest.TestCase):
         with self.assertRaises(rope.base.exceptions.RefactoringError):
             self._inline2(self.mod, self.mod.read().index("a_func") + 1)
 
+    def test_inline_call_with_keyword_unpacking(self):
+        code = dedent("""\
+            def target(first, second):
+                return first + second
+
+            def caller(arguments):
+                return target(1, **arguments[0])
+        """)
+        with self.assertRaisesRegex(
+            rope.base.exceptions.RefactoringError, "keyword unpacking"
+        ):
+            self._inline(code, code.index("target"))
+        self.assertEqual(self.mod.read(), code)
+
+    def test_inline_keyword_argument_with_nested_unpacking(self):
+        code = dedent("""\
+            def target(value):
+                return value
+            result = target(value={**options})
+        """)
+        refactored = self._inline(code, code.index("target"))
+        self.assertEqual("result = {**options}\n", refactored)
+
     def test_function_parameters_and_returns_in_other_functions(self):
         code = dedent("""\
             def a_func(param1, param2):
@@ -719,6 +887,31 @@ class InlineTest(unittest.TestCase):
         self.mod.write(code)
         self._inline2(self.mod, self.mod.read().index("a_func") + 1)
         self.assertEqual("range(20 + abs(10))\n", self.mod.read())
+
+    def test_inline_call_with_positional_unpacking(self):
+        for args in ["*args", "1, *args", "*args, 2", "*args, second=2"]:
+            with self.subTest(args=args):
+                code = dedent(f"""\
+                    def target(first, second):
+                        return first + second
+
+                    def caller(args):
+                        return target({args})
+                """)
+                with self.assertRaisesRegex(
+                    rope.base.exceptions.RefactoringError, "argument unpacking"
+                ):
+                    self._inline(code, code.index("target"))
+                self.assertEqual(self.mod.read(), code)
+
+    def test_inline_argument_with_nested_unpacking(self):
+        code = dedent("""\
+            def target(value):
+                return value
+            result = target([*options])
+        """)
+        refactored = self._inline(code, code.index("target"))
+        self.assertEqual("result = [*options]\n", refactored)
 
     def test_function_references_other_than_call(self):
         self.mod.write(dedent("""\
@@ -807,6 +1000,54 @@ class InlineTest(unittest.TestCase):
                     name = 'hey'
                 a = A()
                 name = a.name
+            """),
+            self.mod.read(),
+        )
+
+    def test_inlining_method_keeps_keyword_names_on_name_conflict(self):
+        # Issue #757: when the host scope has a name that is also used
+        # in the inlined body (here ``self``), all names in the body get
+        # a unique prefix; keyword argument names must not be renamed.
+        self.mod.write(dedent("""\
+            class Word(str):
+                def translate_to(self, source, from_lang='auto', to_lang='en'):
+                    pass
+                def translate(self, from_lang='auto', to='en'):
+                    return self.translate_to('string', from_lang=from_lang, to_lang=to)
+        """))
+        self.mod2.write(dedent("""\
+            import mod
+            class WordTest(object):
+                def test_translate(self):
+                    return mod.Word('cat').translate(to='es')
+        """))
+        self._inline2(self.mod, self.mod.read().index("translate(") + 1)
+        self.assertEqual(
+            dedent("""\
+                import mod
+                class WordTest(object):
+                    def test_translate(self):
+                        return mod.Word('cat').translate_to('string', from_lang='auto', to_lang='es')
+            """),
+            self.mod2.read(),
+        )
+
+    def test_inlining_function_keeps_keyword_names_on_name_conflict(self):
+        self.mod.write(dedent("""\
+            def target(lang=None):
+                return lang
+            def a_func(lang):
+                return target(lang=lang)
+            def host(lang):
+                return a_func('en')
+        """))
+        self._inline2(self.mod, self.mod.read().index("a_func") + 1)
+        self.assertEqual(
+            dedent("""\
+                def target(lang=None):
+                    return lang
+                def host(lang):
+                    return target(lang='en')
             """),
             self.mod.read(),
         )
@@ -1614,3 +1855,304 @@ class InlineTest(unittest.TestCase):
         ''')
         refactored = self._inline(code, code.index("s") + 1)
         self.assertEqual(expected, refactored)
+
+    def test_inlining_with_reassigned_parameter_and_name_conflict(self):
+        code = dedent("""\
+            def _calculate_tk(source):
+                def RL(a, b):
+                    for c in range(0, len(b) - 2, 3):
+                        xa = a & ((1 << 32) - 1)
+                        d = ord(b[c + 2]) - 87 if b[c + 2] >= 'a' else int(b[c + 2])
+                        d = xa >> d if b[c + 1] == '+' else xa << d
+                        a = a + d & 4294967295 if b[c] == '+' else a ^ d
+                    return (a & ((1 << (32 - 1)) - 1)) - (a & (1 << (32 - 1)))
+
+                b = 406398
+                d = source.encode('utf-8')
+                a = b
+
+                for di in d:
+                    a = RL(a + di, "+-a^+6")
+
+                a = RL(a, "+-3^+b+-f")
+
+                return '{0:d}.{1:d}'.format(a, a ^ b)
+        """)
+        expected = dedent("""\
+            def _calculate_tk(source):
+                b = 406398
+                d = source.encode('utf-8')
+                a = b
+
+                for di in d:
+                    __0__a = a + di
+                    for __0__c in range(0, len("+-a^+6") - 2, 3):
+                        __0__xa = __0__a & ((1 << 32) - 1)
+                        __0__d = ord("+-a^+6"[__0__c + 2]) - 87 if "+-a^+6"[__0__c + 2] >= 'a' else int("+-a^+6"[__0__c + 2])
+                        __0__d = __0__xa >> __0__d if "+-a^+6"[__0__c + 1] == '+' else __0__xa << __0__d
+                        __0__a = __0__a + __0__d & 4294967295 if "+-a^+6"[__0__c] == '+' else __0__a ^ __0__d
+                    a = (__0__a & ((1 << (32 - 1)) - 1)) - (__0__a & (1 << (32 - 1)))
+
+                __1__a = a
+                for __1__c in range(0, len("+-3^+b+-f") - 2, 3):
+                    __1__xa = __1__a & ((1 << 32) - 1)
+                    __1__d = ord("+-3^+b+-f"[__1__c + 2]) - 87 if "+-3^+b+-f"[__1__c + 2] >= 'a' else int("+-3^+b+-f"[__1__c + 2])
+                    __1__d = __1__xa >> __1__d if "+-3^+b+-f"[__1__c + 1] == '+' else __1__xa << __1__d
+                    __1__a = __1__a + __1__d & 4294967295 if "+-3^+b+-f"[__1__c] == '+' else __1__a ^ __1__d
+                a = (__1__a & ((1 << (32 - 1)) - 1)) - (__1__a & (1 << (32 - 1)))
+
+                return '{0:d}.{1:d}'.format(a, a ^ b)
+        """)
+        with patch.object(
+            inline._DefinitionGenerator, "unique_prefix", inline.unique_prefix()
+        ):
+            refactored = self._inline(code, code.index("def RL") + 4)
+        self.assertEqual(expected, refactored)
+        orig_ns, new_ns = {}, {}
+        exec(code, orig_ns)
+        exec(refactored, new_ns)
+        self.assertEqual(
+            orig_ns["_calculate_tk"]("hello"), new_ns["_calculate_tk"]("hello")
+        )
+
+    def test_inlining_with_reassigned_parameter(self):
+        code = dedent("""\
+            def inc(a):
+                a += 1
+                return a
+            x = inc(5)
+        """)
+        expected = dedent("""\
+            a = 5
+            a += 1
+            x = a
+        """)
+        refactored = self._inline(code, code.index("inc") + 1)
+        self.assertEqual(expected, refactored)
+
+    def test_inlining_walrus_in_comprehension_preserves_caller(self):
+        code = dedent("""\
+            def f(x):
+                [x := i for i in range(3)]
+                return x
+
+            def g(x, y):
+                return f(y) + x
+        """)
+        expected = dedent("""\
+            def g(x, y):
+                __0__x = y
+                [__0__x := i for i in range(3)]
+                return __0__x + x
+        """)
+        with patch.object(
+            inline._DefinitionGenerator, "unique_prefix", inline.unique_prefix()
+        ):
+            refactored = self._inline(code, code.index("f("))
+        self.assertEqual(expected, refactored)
+
+    def test_inlining_walrus_does_not_rename_comprehension_loop_variables(self):
+        code = dedent("""\
+            def f(x):
+                [x := x + i for i in range(3)]
+                [x for x in range(3)]
+                return x
+
+            def g(x, y):
+                return f(y) + x
+        """)
+        expected = dedent("""\
+            def g(x, y):
+                __0__x = y
+                [__0__x := __0__x + i for i in range(3)]
+                [x for x in range(3)]
+                return __0__x + x
+        """)
+        with patch.object(
+            inline._DefinitionGenerator, "unique_prefix", inline.unique_prefix()
+        ):
+            refactored = self._inline(code, code.index("f("))
+        self.assertEqual(expected, refactored)
+
+    def test_inlining_comprehension_assigning_a_local(self):
+        code = dedent("""\
+            def f():
+                [x := i for i in range(3)]
+                return x
+
+            def g(x):
+                return f() + x
+        """)
+        expected = dedent("""\
+            def g(x):
+                [__0__x := i for i in range(3)]
+                return __0__x + x
+        """)
+        with patch.object(
+            inline._DefinitionGenerator, "unique_prefix", inline.unique_prefix()
+        ):
+            refactored = self._inline(code, code.index("f("))
+        self.assertEqual(expected, refactored)
+
+    def test_inlining_rejects_unrenamed_walrus_in_class_base(self):
+        code = dedent("""\
+            def f(x):
+                class Child((x := object)):
+                    pass
+                return int(x is object)
+
+            def g(x, y):
+                return f(y) + x
+        """)
+        with self.assertRaisesRegex(
+            rope.base.exceptions.RefactoringError, "assignment expression"
+        ):
+            self._inline(code, code.index("f("))
+        self.assertEqual(code, self.mod.read())
+
+    def test_inlining_preserves_argument_names_on_body_conflict(self):
+        code = dedent("""\
+            def add(x):
+                d = 10
+                return x + d
+            d = 5
+            res = add(d + 1)
+        """)
+        expected = dedent("""\
+            d = 5
+            __0__d = 10
+            res = d + 1 + __0__d
+        """)
+        with patch.object(
+            inline._DefinitionGenerator, "unique_prefix", inline.unique_prefix()
+        ):
+            refactored = self._inline(code, code.index("add") + 1)
+        self.assertEqual(expected, refactored)
+
+    def test_inlining_with_swapped_argument_names(self):
+        code = dedent("""\
+            def swap(x, y):
+                return y, x
+            x = 1
+            y = 2
+            a, b = swap(y, x)
+        """)
+        expected = dedent("""\
+            x = 1
+            y = 2
+            a, b = x, y
+        """)
+        with patch.object(
+            inline._DefinitionGenerator, "unique_prefix", inline.unique_prefix()
+        ):
+            refactored = self._inline(code, code.index("swap") + 1)
+        self.assertEqual(expected, refactored)
+
+    def test_inlining_variables_keeps_the_grouping_of_operators(self):
+        for value, usage, expected in [
+            ("1 + 2", "var * 3", "(1 + 2) * 3"),
+            ("1 + 2", "-var", "-(1 + 2)"),
+            ("a - b", "c - var", "c - (a - b)"),
+            ("-1", "var ** 2", "(-1) ** 2"),
+            ("a or b", "var and c", "(a or b) and c"),
+            ("a < b", "var == c", "(a < b) == c"),
+            ("a if b else c", "var + 1", "(a if b else c) + 1"),
+            ("lambda: 1", "var()", "(lambda: 1)()"),
+            ("a + b", "var.real", "(a + b).real"),
+            ("1", "var.real", "(1).real"),
+            ("1, 2", "f(var)", "f((1, 2))"),
+            ("{1: 2}", 'f"{var}"', 'f"{({1: 2})}"'),
+            ("{1: 2}[1]", 'f"{var}"', 'f"{({1: 2}[1])}"'),
+            ("yield 1", "var + 1", "(yield 1) + 1"),
+        ]:
+            with self.subTest(value=value, usage=usage):
+                code = f"var = {value}\nresult = {usage}\n"
+                refactored = self._inline(code, code.index("var") + 1)
+                self.assertEqual(f"result = {expected}\n", refactored)
+
+    def test_inlining_variables_adds_no_needless_parentheses(self):
+        for value, usage, expected in [
+            ("1 + 2", "var", "1 + 2"),
+            ("a * b", "var + 1", "a * b + 1"),
+            ("a + b", "var + 1", "a + b + 1"),
+            ("a + b", "f(var, key=var)", "f(a + b, key=a + b)"),
+            ("a + b", "c[var]", "c[a + b]"),
+            ("a + b", 'f"{var}"', 'f"{a + b}"'),
+            ("(a + b)", "var * 2", "(a + b) * 2"),
+            ("a.b(1)[2]", "-var.c", "-a.b(1)[2].c"),
+            ("1, 2", "var", "1, 2"),
+        ]:
+            with self.subTest(value=value, usage=usage):
+                code = f"var = {value}\nresult = {usage}\n"
+                refactored = self._inline(code, code.index("var") + 1)
+                self.assertEqual(f"result = {expected}\n", refactored)
+
+    def test_inlining_adds_no_parentheses_in_strings_and_comments(self):
+        code = 'var = 1 + 2\nresult = "var"  # var\n'
+        refactored = self._inline(code, code.index("var") + 1, docs=True)
+        self.assertEqual('result = "1 + 2"  # 1 + 2\n', refactored)
+
+    def test_inlining_variables_drops_a_comment_that_code_would_follow(self):
+        for value, usage, expected in [
+            ("1 + 2  # three", "var * 3", "(1 + 2) * 3"),
+            ("1  # one", "var * 3", "1 * 3"),
+            ("'#' + a  # hash", "var * 3", "('#' + a) * 3"),
+            ("1 + 2  # three", "var", "1 + 2  # three"),
+        ]:
+            with self.subTest(value=value, usage=usage):
+                code = f"var = {value}\nresult = {usage}\n"
+                refactored = self._inline(code, code.index("var") + 1)
+                self.assertEqual(f"result = {expected}\n", refactored)
+
+    def test_inlining_variables_keeps_the_grouping_in_compound_statements(self):
+        code = dedent("""\
+            var = 1 + 2
+            if a:
+                pass
+            elif var * 3:
+                @decorator(var * 4)
+                def f():
+                    return -var
+            else: b = [var, var * 5]
+        """)
+        expected = dedent("""\
+            if a:
+                pass
+            elif (1 + 2) * 3:
+                @decorator((1 + 2) * 4)
+                def f():
+                    return -(1 + 2)
+            else: b = [1 + 2, (1 + 2) * 5]
+        """)
+        refactored = self._inline(code, code.index("var") + 1)
+        self.assertEqual(expected, refactored)
+
+    def test_inlining_variables_keeps_the_grouping_after_a_byte_order_mark(self):
+        code = "\ufeffvar = 1 + 2\nresult = var * 3\n"
+        refactored = self._inline(code, code.index("var") + 1, remove=False)
+        self.assertEqual("\ufeffvar = 1 + 2\nresult = (1 + 2) * 3\n", refactored)
+
+    def test_inlining_variables_keeps_the_grouping_in_other_modules(self):
+        self.mod.write("var = 1 + 2\n")
+        mod1 = testutils.create_module(self.project, "mod1")
+        mod1.write("import mod\nprint(mod.var * 3)\n")
+        self._inline2(self.mod, self.mod.read().index("var") + 1)
+        self.assertIn("print((1 + 2) * 3)\n", mod1.read())
+
+    def test_inlining_functions_keeps_the_grouping_of_operators(self):
+        code = dedent("""\
+            def add(x, y):
+                return x + y
+            print(add(1, 2) * 3)
+        """)
+        refactored = self._inline(code, code.index("add") + 1)
+        self.assertEqual("print((1 + 2) * 3)\n", refactored)
+
+    def test_inlining_parameters_keeps_the_grouping_of_operators(self):
+        code = dedent("""\
+            def square(x):
+                return x * x
+            print(square(1 + 2))
+        """)
+        refactored = self._inline(code, code.index("square") + 1)
+        self.assertEqual("print((1 + 2) * (1 + 2))\n", refactored)

@@ -30,15 +30,22 @@ class History:
         will not be appended to `self.undo_list`.
 
         """
-        try:
-            self.current_change = changes
-            changes.do(change.create_job_set(task_handle, changes))
-        finally:
-            self.current_change = None
+        self._perform_change(changes, task_handle)
         if self._is_change_interesting(changes):
             self.undo_list.append(changes)
             self._remove_extra_items()
         del self.redo_list[:]
+
+    def _perform_change(
+        self, changes, task_handle=taskhandle.DEFAULT_TASK_HANDLE, *, undo=False
+    ):
+        """Expose the change to observers without modifying undo or redo history."""
+        try:
+            self.current_change = changes
+            action = changes.undo if undo else changes.do
+            action(change.create_job_set(task_handle, changes))
+        finally:
+            self.current_change = None
 
     def _remove_extra_items(self):
         if len(self.undo_list) > self.max_undos:
@@ -105,22 +112,12 @@ class History:
 
     def _perform_undos(self, count, task_handle):
         for i in range(count):
-            self.current_change = self.undo_list[-1]
-            try:
-                job_set = change.create_job_set(task_handle, self.current_change)
-                self.current_change.undo(job_set)
-            finally:
-                self.current_change = None
+            self._perform_change(self.undo_list[-1], task_handle, undo=True)
             self.redo_list.append(self.undo_list.pop())
 
     def _perform_redos(self, count, task_handle):
         for i in range(count):
-            self.current_change = self.redo_list[-1]
-            try:
-                job_set = change.create_job_set(task_handle, self.current_change)
-                self.current_change.do(job_set)
-            finally:
-                self.current_change = None
+            self._perform_change(self.redo_list[-1], task_handle)
             self.undo_list.append(self.redo_list.pop())
 
     def contents_before_current_change(self, file):

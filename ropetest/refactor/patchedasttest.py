@@ -415,6 +415,48 @@ class PatchedASTTest(unittest.TestCase):
         checker.check_children("FormattedValue", ["{", "", "Name", "", "}"])
 
     @testutils.only_for_versions_higher("3.6")
+    def test_handling_format_strings_with_implicit_join_trailing_literal_part(self):
+        source = 'a = f"one {b}" f"two"\n'
+        ast_frag = patchedast.get_patched_ast(source, True)
+        checker = _ResultChecker(self, ast_frag)
+        checker.check_children(
+            "JoinedStr", ['f"', "one ", "FormattedValue", "", '"', ' f"two"']
+        )
+        checker.check_region("JoinedStr", 4, len('a = f"one {b}" f"two"'))
+
+    @testutils.only_for_versions_higher("3.6")
+    def test_handling_format_strings_with_hash_in_joined_trailing_part(self):
+        source = dedent("""\
+            E(
+                f"{a} one "
+                f"#52 two")
+        """)
+        ast_frag = patchedast.get_patched_ast(source, True)
+        checker = _ResultChecker(self, ast_frag)
+        checker.check_children(
+            "JoinedStr", ['f"', "", "FormattedValue", " one ", '"', '\n    f"#52 two"']
+        )
+        checker.check_children("Call", ["Name", "", "(", "\n    ", "JoinedStr", "", ")"])
+
+    @testutils.only_for_versions_higher("3.6")
+    def test_handling_format_strings_with_hash_in_joined_trailing_part_assignment(self):
+        source = 'a = 1\nb = (f"{a} one "\n     f"#52 two")\n'
+        ast_frag = patchedast.get_patched_ast(source, True)
+        checker = _ResultChecker(self, ast_frag)
+        checker.check_children(
+            "JoinedStr",
+            ['f"', "", "FormattedValue", " one ", '"', '\n     f"#52 two"'],
+        )
+
+    @testutils.only_for_versions_higher("3.6")
+    def test_handling_format_strings_followed_by_a_real_comment(self):
+        source = 'a = f"one {b}"  # trailing comment\nc = 1\n'
+        ast_frag = patchedast.get_patched_ast(source, True)
+        checker = _ResultChecker(self, ast_frag)
+        checker.check_children("JoinedStr", ['f"', "one ", "FormattedValue", "", '"'])
+        checker.check_region("JoinedStr", 4, len('a = f"one {b}"'))
+
+    @testutils.only_for_versions_higher("3.6")
     def test_handling_format_strings_with_nested_triple_quoted_string(self):
         source = "f\"{'''abc'''}\"\n"
         ast_frag = patchedast.get_patched_ast(source, True)
@@ -1083,6 +1125,20 @@ class PatchedASTTest(unittest.TestCase):
             "comprehension",
             ["for", " ", "Name", " ", "in", " ", "Call", " ", "if", " ", NameConstant],
         )
+
+    @testutils.only_for_versions_higher("3.15")
+    def test_unpacked_dict_comprehension_preserves_source(self):
+        source = dedent("""\
+            {
+                **(part | defaults)
+                for part in parts if part
+            }
+        """)
+        tree = patchedast.get_patched_ast(source, True)
+        comp = tree.body[0].value
+        self.assertEqual(patchedast.write_ast(comp), source.rstrip())
+        start, end = patchedast.node_region(comp.key)
+        self.assertEqual(source[start:end], "part | defaults")
 
     def test_ext_slice_node(self):
         source = "x = xs[0,:]\n"
@@ -2166,6 +2222,12 @@ class _ResultChecker:
         search = Search()
         ast.call_for_nodes(self.ast, search)
         return search.result
+
+    def check_region(self, text, start, end):
+        node = self._find_node(text)
+        if node is None:
+            self.test_case.fail("Node <%s> cannot be found" % text)
+        self.test_case.assertEqual((start, end), node.region)
 
     def check_children(self, text, children):
         node = self._find_node(text)
