@@ -2550,10 +2550,9 @@ class SourceBindingIndex:
                     known.add(id(node))
         return tuple(self._opaque_references)
 
-    def _cast_annotation(self, call):
-        """Return only the type operand of a resolved typing.cast call."""
-        from rope.base import builtins, evaluate
-
+    @staticmethod
+    def _cast_operand(call):
+        """Return the quoted operand `call` would have if it were a typing.cast."""
         operand = (
             call.args[0]
             if call.args
@@ -2566,13 +2565,19 @@ class SourceBindingIndex:
             for part in ast.walk(operand)
         ):
             return None
-        environment = self.context_for_node(call).environment
-        binding = evaluate.eval_node(environment, call.func)
-        if binding is not None and builtins._is_runtime_form(
-            binding.get_object(), typing.cast
-        ):
-            return operand
-        return None
+        return operand
+
+    def _is_cast(self, call):
+        """Tell whether `call` resolves to typing.cast"""
+        from rope.base import builtins, evaluate
+
+        if call not in self._cast_calls:
+            environment = self.context_for_node(call).environment
+            binding = evaluate.eval_node(environment, call.func)
+            self._cast_calls[call] = binding is not None and builtins._is_runtime_form(
+                binding.get_object(), typing.cast
+            )
+        return self._cast_calls[call]
 
     def quoted_annotation_references(self, name):
         """Index native type operands in quoted annotations, never literal values."""
@@ -2583,9 +2588,7 @@ class SourceBindingIndex:
         if name in cache:
             return cache[name]
         references = []
-        for node, strings in self._annotation_roots():
-            if not any(name in value for value in strings):
-                continue
+        for node, _ in self._annotation_roots(name):
             context = self.context_for_node(node)
             references.extend(
                 self._quoted_type_operands(node, self.source, None, context, name)
@@ -2607,9 +2610,15 @@ class SourceBindingIndex:
             )
         )
 
-    def _annotation_roots(self):
+    def _annotation_roots(self, name=None):
+        """Yield annotation roots with their strings, spelling `name` if given
+
+        A call is resolved only after its strings are selected: the inference
+        costs far more than the text test.
+        """
         roots = getattr(self, "_quoted_annotation_roots", None)
         if roots is None:
+            self._cast_calls = {}
             root_nodes = []
             for node in ast.walk(self.pymodule.get_ast()):
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -2622,20 +2631,20 @@ class SourceBindingIndex:
                         if arg is not None
                     ]
                     root_nodes.extend(
-                        arg.annotation
+                        (arg.annotation, None)
                         for arg in arguments
                         if arg.annotation is not None
                     )
                     if node.returns is not None:
-                        root_nodes.append(node.returns)
+                        root_nodes.append((node.returns, None))
                 elif isinstance(node, ast.Call):
-                    operand = self._cast_annotation(node)
+                    operand = self._cast_operand(node)
                     if operand is not None:
-                        root_nodes.append(operand)
+                        root_nodes.append((operand, node))
                 elif isinstance(node, ast.AnnAssign):
-                    root_nodes.append(node.annotation)
+                    root_nodes.append((node.annotation, None))
                 elif isinstance(node, _TYPE_ALIAS_TYPES):
-                    root_nodes.append(node.value)
+                    root_nodes.append((node.value, None))
             roots = self._quoted_annotation_roots = tuple(
                 (
                     node,
@@ -2645,10 +2654,15 @@ class SourceBindingIndex:
                         if isinstance(part, ast.Constant)
                         and isinstance(part.value, str)
                     ),
+                    call,
                 )
-                for node in root_nodes
+                for node, call in root_nodes
             )
-        return roots
+        for node, strings, call in roots:
+            if name is not None and not any(name in value for value in strings):
+                continue
+            if call is None or self._is_cast(call):
+                yield node, strings
 
     @staticmethod
     def annotation_arguments(node, environment):

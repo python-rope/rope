@@ -37,12 +37,24 @@ class RelativeToAbsoluteVisitor(ImportInfoVisitor):
             if resource is None:
                 new_pairs.append((name, alias))
                 continue
-            absolute_name = libutils.modname(resource)
+            absolute_name = self._absolute_name(name, resource)
             new_pairs.append((absolute_name, alias))
         if not import_info._are_name_and_alias_lists_equal(
             new_pairs, import_info.names_and_aliases
         ):
             import_stmt.import_info = importinfo.NormalImport(new_pairs)
+
+    def _absolute_name(self, name, resource):
+        """Return the absolute name of the module that `name` resolves to
+
+        A name that the import roots resolve to `resource` is absolute already.
+        `modname` can disagree, because it stops at the first folder without an
+        `__init__.py`: `google.protobuf` would become `protobuf`.
+        """
+        absolute_name = libutils.modname(resource)
+        if absolute_name != name and self.project.find_module(name) == resource:
+            return name
+        return absolute_name
 
     def _get_relative_to_absolute_list(self, import_info):
         result = []
@@ -52,7 +64,7 @@ class RelativeToAbsoluteVisitor(ImportInfoVisitor):
             resource = self.project.find_module(name, folder=self.folder)
             if resource is None:
                 continue
-            absolute_name = libutils.modname(resource)
+            absolute_name = self._absolute_name(name, resource)
             if absolute_name != name:
                 result.append((name, absolute_name))
         return result
@@ -61,7 +73,10 @@ class RelativeToAbsoluteVisitor(ImportInfoVisitor):
         resource = import_info.get_imported_resource(self.context)
         if resource is None:
             return None
-        absolute_name = libutils.modname(resource)
+        if import_info.level:
+            absolute_name = libutils.modname(resource)
+        else:
+            absolute_name = self._absolute_name(import_info.module_name, resource)
         if import_info.module_name != absolute_name:
             import_stmt.import_info = importinfo.FromImport(
                 absolute_name, 0, import_info.names_and_aliases

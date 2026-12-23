@@ -120,7 +120,12 @@ class Rename:
             externaldata.check_rename(
                 defining, self.old_name, self.old_pyname, self.old_instance
             )
-        for file_ in resources:
+        mentioning = [
+            file_
+            for file_ in resources
+            if occurrences.may_mention(file_.read(), self.old_name)
+        ]
+        for file_ in mentioning:
             externaldata.check_rename(
                 self.project.get_pymodule(file_),
                 self.old_name,
@@ -137,8 +142,8 @@ class Rename:
             instance=self.old_instance,
             in_hierarchy=in_hierarchy and self.is_method(),
         )
-        job_set = task_handle.create_jobset("Collecting Changes", len(resources))
-        for file_ in resources:
+        job_set = task_handle.create_jobset("Collecting Changes", len(mentioning))
+        for file_ in mentioning:
             job_set.started_job(file_.path)
             new_content = rename_in_module(
                 finder,

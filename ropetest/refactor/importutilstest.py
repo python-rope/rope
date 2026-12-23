@@ -1051,6 +1051,19 @@ class ImportUtilsTest(unittest.TestCase):
             self.import_tools.relatives_to_absolutes(pymod),
         )
 
+    def test_transform_relatives_to_absolute_keeps_a_package_without_init(self):
+        namespace = self.project.root.create_folder("nspkg")
+        inner = testutils.create_package(self.project, "inner", namespace)
+        testutils.create_module(self.project, "leaf", inner)
+        code = dedent("""\
+            import nspkg.inner.leaf
+            from nspkg.inner import leaf
+            from nspkg.inner.leaf import name
+        """)
+        self.mod2.write(code)
+        pymod = self.project.get_pymodule(self.mod2)
+        self.assertEqual(code, self.import_tools.relatives_to_absolutes(pymod))
+
     def test_transform_relatives_to_absolute_imports_for_normal_imports(self):
         self.mod2.write("import mod3\n")
         pymod = self.project.get_pymodule(self.mod2)
