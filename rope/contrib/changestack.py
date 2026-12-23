@@ -26,14 +26,19 @@ class ChangeStack:
         self.project = project
         self.description = description
         self.stack = []
+        self._pending = []
 
     def push(self, changes):
+        # Project history can skip or evict changes before the preview ends.
+        self.project.history._perform_change(changes)
         self.stack.append(changes)
-        self.project.do(changes)
+        self._pending.append(changes)
 
     def pop_all(self):
-        for i in range(len(self.stack)):
-            self.project.history.undo(drop=True)
+        # Keep the full stack for merged(), but undo each preview only once.
+        while self._pending:
+            self.project.history._perform_change(self._pending[-1], undo=True)
+            self._pending.pop()
 
     def merged(self):
         result = change.ChangeSet(self.description)
