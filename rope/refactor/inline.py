@@ -17,7 +17,9 @@
 #  but it should be 200.
 
 import ast
+import io
 import re
+import tokenize
 from typing import List
 
 import rope.base.builtins  # Use fully qualified names for clarity.
@@ -620,28 +622,24 @@ class _DefinitionGenerator:
         result = []
         returned = None
         last_changed = 0
-        for match in _DefinitionGenerator._get_return_pattern().finditer(source):
-            for key, value in match.groupdict().items():
-                if value and key == "return":
-                    result.append(source[last_changed : match.start("return")])
-                    if returns:
-                        self._check_nothing_after_return(source, match.end("return"))
-                        expression = source[match.end("return") :].lstrip()
-                        bare = re.fullmatch(
-                            r";?\s*(?P<comment>#.*)?", expression.rstrip()
-                        )
-                        if bare is None:
-                            returned = _join_lines(expression.splitlines())
-                        elif bare["comment"]:
-                            result.append(bare["comment"] + "\n")
-                        last_changed = len(source)
-                    else:
-                        current = match.end("return")
-                        while current < len(source) and source[current] in " \t":
-                            current += 1
-                        last_changed = current
-                        if current == len(source) or source[current] == "\n":
-                            result.append("pass")
+        for start, end in self._get_return_ranges(source):
+            result.append(source[last_changed:start])
+            if returns:
+                self._check_nothing_after_return(source, end)
+                expression = source[end:].lstrip()
+                bare = re.fullmatch(r";?\s*(?P<comment>#.*)?", expression.rstrip())
+                if bare is None:
+                    returned = _join_lines(expression.splitlines())
+                elif bare["comment"]:
+                    result.append(bare["comment"] + "\n")
+                last_changed = len(source)
+            else:
+                current = end
+                while current < len(source) and source[current] in " \t":
+                    current += 1
+                last_changed = current
+                if current == len(source) or source[current] == "\n":
+                    result.append("pass")
         result.append(source[last_changed:])
         return "".join(result), returned
 
@@ -655,20 +653,25 @@ class _DefinitionGenerator:
                 "Cannot inline functions with statements " + "after return statement."
             )
 
-    @classmethod
-    def _get_return_pattern(cls):
-        if not hasattr(cls, "_return_pattern"):
+    @staticmethod
+    def _get_return_ranges(source):
+        """Yield the start and end offsets of each `return` keyword
 
-            def named_pattern(name, list_):
-                return "(?P<%s>" % name + "|".join(list_) + ")"
-
-            comment_pattern = named_pattern("comment", [r"#[^\n]*"])
-            string_pattern = named_pattern("string", [codeanalyze.get_string_pattern()])
-            return_pattern = r"\b(?P<return>return)\b"
-            cls._return_pattern = re.compile(
-                comment_pattern + "|" + string_pattern + "|" + return_pattern
-            )
-        return cls._return_pattern
+        The tokenizer tells them from the same word in a comment or in any
+        kind of string.
+        """
+        lines = codeanalyze.SourceLinesAdapter(source)
+        try:
+            for token in tokenize.generate_tokens(io.StringIO(source).readline):
+                if token.type == tokenize.NAME and token.string == "return":
+                    start = lines.get_line_start(token.start[0]) + token.start[1]
+                    yield start, start + len("return")
+        except (tokenize.TokenError, SyntaxError) as e:
+            # E.g. before Python 3.12, if an argument inlined into an f-string
+            # contains the quotes of that f-string.
+            raise exceptions.RefactoringError(
+                "Cannot inline functions if the result is not valid Python."
+            ) from e
 
 
 class _InlineFunctionCallsForModuleHandle:
