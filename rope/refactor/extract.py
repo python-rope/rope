@@ -123,6 +123,24 @@ class ExtractVariable(_ExtractRefactoring):
         return cls.kind
 
 
+def _contains_async(node):
+    """Whether a parsed snippet awaits or iterates asynchronously in its own scope
+
+    Nested functions, lambdas and classes run in their own scope, so an
+    ``await`` inside them does not make the extracted piece asynchronous.
+    """
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, (ast.Await, ast.AsyncFor, ast.AsyncWith)):
+            return True
+        if isinstance(
+            child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+        ):
+            continue
+        if _contains_async(child):
+            return True
+    return False
+
+
 class _ExtractInfo:
     """Holds information about the extract to be performed"""
 
@@ -263,6 +281,16 @@ class _ExtractInfo:
             )
 
         return self._returning_generator
+
+
+    _async = None
+
+    @property
+    def async_(self):
+        """Does the extracted piece need an async context (await, async for/with)"""
+        if self._async is None:
+            self._async = _contains_async(self._parsed_extracted)
+        return self._async
 
 
 class _ExtractCollector:
@@ -610,7 +638,8 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
 
         result = []
         self._append_decorators(result)
-        result.append("def %s:\n" % self._get_function_signature(args))
+        prefix = "async " if self.info.async_ else ""
+        result.append("%sdef %s:\n" % (prefix, self._get_function_signature(args)))
         unindented_body = self._get_unindented_function_body(returns)
         indents = sourceutils.get_indent(self.info.project)
         function_body = sourceutils.indent_lines(unindented_body, indents)
@@ -695,7 +724,8 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
             call_prefix = self._get_comma_form(returns) + assignment_operator
         if self.info.returned:
             call_prefix = "return "
-        return call_prefix + self._get_function_call(args)
+        await_prefix = "await " if self.info.async_ else ""
+        return call_prefix + await_prefix + self._get_function_call(args)
 
     def _find_function_arguments(self):
         # if not make_global, do not pass any global names; they are

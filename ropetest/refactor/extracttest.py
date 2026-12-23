@@ -37,6 +37,48 @@ class ExtractMethodTest(unittest.TestCase):
         lines = rope.base.codeanalyze.SourceLinesAdapter(code)
         return lines.get_line_start(start), lines.get_line_end(end)
 
+    def test_extract_method_that_awaits_creates_async_function(self):
+        code = dedent("""\
+            async def a_func(url):
+                resp = await request(url)
+                data = resp.json()
+                return data
+        """)
+        start, end = self._convert_line_range_to_offset(code, 2, 3)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            async def a_func(url):
+                data = await extracted(url)
+                return data
+
+            async def extracted(url):
+                resp = await request(url)
+                data = resp.json()
+                return data
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_method_that_uses_async_with_creates_async_function(self):
+        code = dedent("""\
+            async def a_func(session):
+                async with session.get(url) as resp:
+                    data = resp.json()
+                return data
+        """)
+        start, end = self._convert_line_range_to_offset(code, 2, 3)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            async def a_func(session):
+                data = await extracted(session)
+                return data
+
+            async def extracted(session):
+                async with session.get(url) as resp:
+                    data = resp.json()
+                return data
+        """)
+        self.assertEqual(expected, refactored)
+
     def test_simple_extract_function(self):
         code = dedent("""\
             def a_func():
@@ -2600,10 +2642,10 @@ class ExtractMethodTest(unittest.TestCase):
         refactored = self.do_extract_method(code, start, end, "new_func")
         expected = dedent("""\
             async def my_func(my_list):
-                var = new_func(my_list)
+                var = await new_func(my_list)
                 return var
 
-            def new_func(my_list):
+            async def new_func(my_list):
                 async for x in my_list:
                     var = x + 1
                 return var
@@ -3494,9 +3536,9 @@ class ExtractMethodTest(unittest.TestCase):
         refactored = self.do_extract_method(code, start, end, "extracted", global_=True)
         expected = dedent("""\
             async def afunc():
-                extracted()
+                await extracted()
 
-            def extracted():
+            async def extracted():
                 async with open("test") as file1:
                     print(file1)
         """)
