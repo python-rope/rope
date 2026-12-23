@@ -536,6 +536,8 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
         self._check_constraints()
 
     def _get_kind_by_scope(self):
+        if self.info.make_global:
+            return self.info.kind
         if self._extacting_from_staticmethod():
             return "staticmethod"
         elif self._extracting_from_classmethod():
@@ -587,9 +589,11 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
 
     def get_checks(self):
         if self.info.method and not self.info.make_global:
+            enclosing_class = self.info.scope.parent.pyobject
             if _get_function_kind(self.info.scope) == "method":
-                enclosing_class = self.info.scope.parent.pyobject
                 return {self._get_self_name(): {"type": enclosing_class}}
+            if self._extracting_from_classmethod() and self.info.similar:
+                return {self._get_self_name(): {"object": enclosing_class}}
         return {}
 
     def _create_info_collector(self):
@@ -654,8 +658,14 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
 
     def _get_self_name(self):
         if self._extracting_classmethod():
-            return "cls"
+            return self._get_scope_cls_name() or "cls"
         return self._get_scope_self_name()
+
+    def _get_scope_cls_name(self):
+        if self._extracting_from_classmethod():
+            arguments = self.info.scope.pyobject.get_ast().args
+            for arg in arguments.posonlyargs + arguments.args:
+                return arg.arg
 
     def _get_scope_self_name(self):
         if self.info.scope.pyobject.get_kind() == "staticmethod":
@@ -674,7 +684,12 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
     def _get_function_call_prefix(self, args):
         prefix = ""
         if self.info.method and not self.info.make_global:
-            if self._extracting_staticmethod() or self._extracting_classmethod():
+            cls_name = self._get_scope_cls_name()
+            if cls_name in args:
+                # Not the name of the class: `cls` can be a subclass.
+                args.remove(cls_name)
+                prefix = cls_name + "."
+            elif self._extracting_staticmethod() or self._extracting_classmethod():
                 prefix = self.info.scope.parent.pyobject.get_name() + "."
             else:
                 self_name = self._get_self_name()
