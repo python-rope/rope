@@ -598,10 +598,8 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
     def get_checks(self):
         if self.info.method and not self.info.make_global:
             if _get_function_kind(self.info.scope) == "method":
-                class_name = similarfinder._pydefined_to_str(
-                    self.info.scope.parent.pyobject
-                )
-                return {self._get_self_name(): "type=" + class_name}
+                enclosing_class = self.info.scope.parent.pyobject
+                return {self._get_self_name(): {"type": enclosing_class}}
         return {}
 
     def _create_info_collector(self):
@@ -889,7 +887,7 @@ class _FunctionInformationCollector(ast.RopeNodeVisitor):
         self._FunctionDef(node)
 
     def _Name(self, node):
-        if isinstance(node.ctx, (ast.Store, ast.AugStore)):
+        if isinstance(node.ctx, ast.Store):
             self._written_variable(node.id, node.lineno)
         if not isinstance(node.ctx, ast.Store):
             self._read_variable(node.id, node.lineno)
@@ -1015,7 +1013,7 @@ class _VariableReadsAndWritesFinder(ast.RopeNodeVisitor):
         self.read = set()
 
     def _Name(self, node):
-        if isinstance(node.ctx, (ast.Store, ast.AugStore)):
+        if isinstance(node.ctx, ast.Store):
             self.written.add(node.id)
         if not isinstance(node, ast.Store):
             self.read.add(node.id)

@@ -261,8 +261,7 @@ class _ResourceMatcher:
         for pattern in self.compiled_patterns:
             if pattern.match(resource.path):
                 return True
-        path = os.path.join(resource.project.address, *resource.path.split("/"))
-        return os.path.islink(path)
+        return os.path.islink(resource.real_path)
 
     @property
     def compiled_patterns(self):
