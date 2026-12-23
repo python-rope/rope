@@ -2047,3 +2047,112 @@ class InlineTest(unittest.TestCase):
         ):
             refactored = self._inline(code, code.index("swap") + 1)
         self.assertEqual(expected, refactored)
+
+    def test_inlining_variables_keeps_the_grouping_of_operators(self):
+        for value, usage, expected in [
+            ("1 + 2", "var * 3", "(1 + 2) * 3"),
+            ("1 + 2", "-var", "-(1 + 2)"),
+            ("a - b", "c - var", "c - (a - b)"),
+            ("-1", "var ** 2", "(-1) ** 2"),
+            ("a or b", "var and c", "(a or b) and c"),
+            ("a < b", "var == c", "(a < b) == c"),
+            ("a if b else c", "var + 1", "(a if b else c) + 1"),
+            ("lambda: 1", "var()", "(lambda: 1)()"),
+            ("a + b", "var.real", "(a + b).real"),
+            ("1", "var.real", "(1).real"),
+            ("1, 2", "f(var)", "f((1, 2))"),
+            ("{1: 2}", 'f"{var}"', 'f"{({1: 2})}"'),
+            ("{1: 2}[1]", 'f"{var}"', 'f"{({1: 2}[1])}"'),
+            ("yield 1", "var + 1", "(yield 1) + 1"),
+        ]:
+            with self.subTest(value=value, usage=usage):
+                code = f"var = {value}\nresult = {usage}\n"
+                refactored = self._inline(code, code.index("var") + 1)
+                self.assertEqual(f"result = {expected}\n", refactored)
+
+    def test_inlining_variables_adds_no_needless_parentheses(self):
+        for value, usage, expected in [
+            ("1 + 2", "var", "1 + 2"),
+            ("a * b", "var + 1", "a * b + 1"),
+            ("a + b", "var + 1", "a + b + 1"),
+            ("a + b", "f(var, key=var)", "f(a + b, key=a + b)"),
+            ("a + b", "c[var]", "c[a + b]"),
+            ("a + b", 'f"{var}"', 'f"{a + b}"'),
+            ("(a + b)", "var * 2", "(a + b) * 2"),
+            ("a.b(1)[2]", "-var.c", "-a.b(1)[2].c"),
+            ("1, 2", "var", "1, 2"),
+        ]:
+            with self.subTest(value=value, usage=usage):
+                code = f"var = {value}\nresult = {usage}\n"
+                refactored = self._inline(code, code.index("var") + 1)
+                self.assertEqual(f"result = {expected}\n", refactored)
+
+    def test_inlining_adds_no_parentheses_in_strings_and_comments(self):
+        code = 'var = 1 + 2\nresult = "var"  # var\n'
+        refactored = self._inline(code, code.index("var") + 1, docs=True)
+        self.assertEqual('result = "1 + 2"  # 1 + 2\n', refactored)
+
+    def test_inlining_variables_drops_a_comment_that_code_would_follow(self):
+        for value, usage, expected in [
+            ("1 + 2  # three", "var * 3", "(1 + 2) * 3"),
+            ("1  # one", "var * 3", "1 * 3"),
+            ("'#' + a  # hash", "var * 3", "('#' + a) * 3"),
+            ("1 + 2  # three", "var", "1 + 2  # three"),
+        ]:
+            with self.subTest(value=value, usage=usage):
+                code = f"var = {value}\nresult = {usage}\n"
+                refactored = self._inline(code, code.index("var") + 1)
+                self.assertEqual(f"result = {expected}\n", refactored)
+
+    def test_inlining_variables_keeps_the_grouping_in_compound_statements(self):
+        code = dedent("""\
+            var = 1 + 2
+            if a:
+                pass
+            elif var * 3:
+                @decorator(var * 4)
+                def f():
+                    return -var
+            else: b = [var, var * 5]
+        """)
+        expected = dedent("""\
+            if a:
+                pass
+            elif (1 + 2) * 3:
+                @decorator((1 + 2) * 4)
+                def f():
+                    return -(1 + 2)
+            else: b = [1 + 2, (1 + 2) * 5]
+        """)
+        refactored = self._inline(code, code.index("var") + 1)
+        self.assertEqual(expected, refactored)
+
+    def test_inlining_variables_keeps_the_grouping_after_a_byte_order_mark(self):
+        code = "\ufeffvar = 1 + 2\nresult = var * 3\n"
+        refactored = self._inline(code, code.index("var") + 1, remove=False)
+        self.assertEqual("\ufeffvar = 1 + 2\nresult = (1 + 2) * 3\n", refactored)
+
+    def test_inlining_variables_keeps_the_grouping_in_other_modules(self):
+        self.mod.write("var = 1 + 2\n")
+        mod1 = testutils.create_module(self.project, "mod1")
+        mod1.write("import mod\nprint(mod.var * 3)\n")
+        self._inline2(self.mod, self.mod.read().index("var") + 1)
+        self.assertIn("print((1 + 2) * 3)\n", mod1.read())
+
+    def test_inlining_functions_keeps_the_grouping_of_operators(self):
+        code = dedent("""\
+            def add(x, y):
+                return x + y
+            print(add(1, 2) * 3)
+        """)
+        refactored = self._inline(code, code.index("add") + 1)
+        self.assertEqual("print((1 + 2) * 3)\n", refactored)
+
+    def test_inlining_parameters_keeps_the_grouping_of_operators(self):
+        code = dedent("""\
+            def square(x):
+                return x * x
+            print(square(1 + 2))
+        """)
+        refactored = self._inline(code, code.index("square") + 1)
+        self.assertEqual("print((1 + 2) * (1 + 2))\n", refactored)
