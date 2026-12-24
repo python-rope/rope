@@ -4,7 +4,7 @@ from textwrap import dedent
 
 import pytest
 
-from rope.refactor import restructure, similarfinder
+from rope.refactor import multiproject, restructure, similarfinder
 from ropetest import testutils
 
 
@@ -325,6 +325,90 @@ class RestructureTest(unittest.TestCase):
             similarfinder.BadNameInCheckError, match="f.scope"
         ):
             refactoring.get_changes(checks={"f.scope": None})
+
+    def test_an_instance_constraint_accepts_a_direct_instance(self):
+        self.mod.write(dedent("""\
+            class A:
+                def __call__(self, p=1):
+                    return p
+            a = A()
+            b = A()
+            a()
+            b()
+        """))
+        for constraint in ("name=mod.a,instance=mod.A", "type=mod.A,name=mod.a"):
+            with self.subTest(constraint):
+                changes = restructure.Restructure(
+                    self.project, "${f}()", "${f}(2)", args={"f": constraint}
+                ).get_changes()
+                self.assertEqual(
+                    self.mod.read().replace("\na()\n", "\na(2)\n"),
+                    changes.changes[0].new_contents,
+                )
+
+    def test_checks_apply_in_every_project(self):
+        self.mod.write("def f(*p):\n    pass\nf()\n")
+        other = testutils.sample_project(foldername="otherproject")
+        self.addCleanup(testutils.remove_project, other)
+        use = testutils.create_module(other, "use")
+        use.write("import mod\nfrom mod import f\nf()\nmod.f()\nprint()\n")
+        refactoring = multiproject.MultiProjectRefactoring(
+            restructure.Restructure, [other]
+        )(self.project, "${f}()", "${f}(2)")
+        checks = refactoring.make_checks({"f.object": "mod.f"})
+        with pytest.warns(DeprecationWarning, match="checks parameter"):
+            changes = refactoring.get_all_changes(checks=checks)
+        multiproject.perform(changes)
+        self.assertEqual("def f(*p):\n    pass\nf(2)\n", self.mod.read())
+        self.assertEqual(
+            "import mod\nfrom mod import f\nf(2)\nmod.f(2)\nprint()\n", use.read()
+        )
+
+    def test_checks_stay_valid_after_their_module_changes(self):
+        source = "class A:\n    def __call__(self, *p):\n        pass\na = A()\na()\n"
+        self.mod.write(source)
+        refactoring = restructure.Restructure(self.project, "${f}()", "${f}(2)")
+        checks = refactoring.make_checks({"f": "mod.a", "f.type": "mod.A"})
+        for _ in range(2):
+            with pytest.warns(DeprecationWarning, match="checks parameter"):
+                self.project.do(refactoring.get_changes(checks=checks))
+            self.assertEqual(source.replace("\na()\n", "\na(2)\n"), self.mod.read())
+            self.mod.write(source)
+
+    def test_a_check_keeps_the_validation_of_its_argument(self):
+        self.mod.write("def f(*p):\n    pass\nf()\n")
+        for wrong in ("nmae=mod.f", "object"):
+            refactoring = restructure.Restructure(
+                self.project, "${f}()", "${f}(2)", args={"f": wrong}
+            )
+            checks = refactoring.make_checks({"f": "mod.f"})
+            with self.subTest(wrong), pytest.warns(DeprecationWarning), pytest.raises(
+                ValueError, match="constraint"
+            ):
+                refactoring.get_changes(checks=checks)
+
+    def test_checks_given_as_objects(self):
+        self.mod.write("def f(*p):\n    pass\ng = f\nf()\ng()\nprint()\n")
+        module = self.project.get_pymodule(self.mod)
+        for checks, changed in (
+            ({"f": module["f"]}, "f(2)\ng()"),
+            ({"f": module["f"].get_object()}, "f(2)\ng()"),
+            ({"f.object": module["g"]}, "f(2)\ng(2)"),
+            ({"f.object": module["f"].get_object()}, "f(2)\ng(2)"),
+        ):
+            refactoring = restructure.Restructure(self.project, "${f}()", "${f}(2)")
+            with self.subTest(changed), pytest.warns(DeprecationWarning):
+                changes = refactoring.get_changes(checks=checks)
+            self.assertEqual(
+                self.mod.read().replace("f()\ng()", changed),
+                changes.changes[0].new_contents,
+            )
+        for unnamed in (module["g"], module, None):
+            refactoring = restructure.Restructure(self.project, "${f}()", "${f}(2)")
+            with self.subTest(unnamed), pytest.warns(
+                DeprecationWarning
+            ), pytest.raises(similarfinder.BadNameInCheckError, match="<f>"):
+                refactoring.get_changes(checks={"f": unnamed})
 
     def test_a_check_that_names_nothing_is_refused(self):
         self.mod.write("f = 1\n")

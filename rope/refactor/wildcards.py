@@ -1,6 +1,6 @@
 import re
 
-from rope.base import ast, builtins, evaluate, pynames, pyobjects
+from rope.base import ast, builtins, evaluate, pyobjects
 from rope.refactor import occurrences, patchedast
 
 #: The constraints of the default wildcard that compare with a project object
@@ -243,14 +243,9 @@ class _BuiltinsStub:
 
 class _CheckObject:
     def __init__(self, project, expected, kind="object", unsure=False):
-        """`expected` is a dotted name, a `PyName` or a `PyObject`"""
         self.kind = kind
         self.unsure = unsure
-        if isinstance(expected, str):
-            expected = evaluate_constraint(project, expected)
-        elif isinstance(expected, pyobjects.PyObject):
-            expected = pynames.DefinedName(expected)
-        self.expected = expected
+        self.expected = evaluate_constraint(project, expected)
 
     def __call__(self, pymodule, node):
         pyname = self._evaluate_node(pymodule, node)
@@ -267,9 +262,9 @@ class _CheckObject:
             if self.kind == "type":
                 objects = [pyobject.get_type()]
             if self.kind == "instance":
-                objects = [pyobject]
-                objects.extend(self._get_super_classes(pyobject))
-                objects.extend(self._get_super_classes(pyobject.get_type()))
+                objects = [pyobject, pyobject.get_type()]
+                for candidate in tuple(objects):
+                    objects.extend(self._get_super_classes(candidate))
             for pyobject in objects:
                 if self._same_pyobject(self.expected.get_object(), pyobject):
                     return True
