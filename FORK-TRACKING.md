@@ -17,11 +17,12 @@ Open follow-ups for the `marlon-costa-dc/rope` fork. Update this file whenever a
   [1.15.2+dc.14](https://github.com/marlon-costa-dc/rope/releases/tag/1.15.2%2Bdc.14),
   prepared on 2026-12-24. It contains the pull requests merged into `dc-use`
   since the dc.13 tag, from #97 on, #100 and #110 included (#102 and #104
-  landed through the merge of #103). Rename follows external declarations and modules and the names that
-  another scope writes; restructuring gains wildcard constraints and enforces
-  its deprecated `checks` again; search and rename skip the modules that cannot
-  match; PEP 695 type parameters evaluate; and a closed project is released.
-  `CHANGELOG.md` lists every change that a user can notice.
+  landed through the merge of #103). Rename follows external declarations and
+  modules and the names that another scope writes; restructuring gains wildcard
+  constraints and enforces its deprecated `checks` again; search and rename
+  skip the modules that cannot match; PEP 695 type parameters evaluate; and a
+  closed project is released. `CHANGELOG.md` lists every change that a user can
+  notice.
 - [1.15.2+dc.13](https://github.com/marlon-costa-dc/rope/releases/tag/1.15.2%2Bdc.13)
   was published on 2026-12-11: it versions the benchmark
   harness in `bench/`, caches the annotation roots of quoted annotation
