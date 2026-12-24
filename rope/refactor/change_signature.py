@@ -165,6 +165,7 @@ class ChangeSignature:
                 else None
             ),
         )
+        finder.filters.append(occurrences.VariableCallsFilter(self.pyname))
         if self.others:
             name, pyname = self.others
             constructor_finder = occurrences.create_finder(
@@ -182,6 +183,7 @@ class ChangeSignature:
                     else None
                 ),
             )
+            constructor_finder.filters.append(occurrences.VariableCallsFilter(pyname))
             finder = _MultipleFinders([finder, constructor_finder])
         for file in resources:
             job_set.started_job(file.path)

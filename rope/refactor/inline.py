@@ -258,6 +258,7 @@ class InlineVariable(_Inliner):
             )
         self.pymodule = self.pyname.get_definition_location()[0]
         self.resource = self.pymodule.get_resource()
+        self.pymodule.record_external_writes()
         self._check_exceptional_conditions()
         self._init_imports()
 
@@ -268,6 +269,13 @@ class InlineVariable(_Inliner):
         ):
             raise exceptions.RefactoringError(
                 "Pattern matching captures cannot be inlined."
+            )
+        if any(
+            isinstance(assignment, pynames.BindingValue)
+            for assignment in self.pyname.assignments
+        ):
+            raise exceptions.RefactoringError(
+                "A variable bound by an import or a definition cannot be inlined."
             )
         if len(self.pyname.assignments) != 1:
             raise exceptions.RefactoringError(
@@ -916,6 +924,12 @@ class _InlineFunctionCallsForModuleHandle:
         start, end = occurrence.get_primary_range()
         # we remove out of date imports later
         if occurrence.is_in_import_statement():
+            name = occurrence.get_import_name()
+            if name is not None and name.binds and name.pyname is not name.bound:
+                raise exceptions.RefactoringError(
+                    "Cannot inline a function imported into a variable with other"
+                    " values in <file: %s, offset: %d>" % (self.resource.path, start)
+                )
             return
         # the function is referenced outside an import statement
         if not occurrence.is_called():

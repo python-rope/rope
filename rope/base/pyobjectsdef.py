@@ -617,6 +617,7 @@ class PyModule(pyobjects.PyModule):
                 node = ast.parse("\n")
         self.source_code = source
         self.star_imports = []
+        self._external_writes_recorded = False
         self.visitor_class = _GlobalVisitor
         self.coding = fscommands.read_str_coding(self.source_code)
         super().__init__(pycore, node, resource)
@@ -643,9 +644,29 @@ class PyModule(pyobjects.PyModule):
 
     @utils.prevent_recursion(lambda: {})
     def _create_concluded_attributes(self):
-        result = {}
+        result = dict(self._get_declared_globals())
         for star_import in self.star_imports:
             result.update(star_import.get_names())
+        return result
+
+    @utils.saveit
+    def _get_declared_globals(self):
+        """Return the names that only ``global`` declarations give this module
+
+        Nothing at module level binds them, but each function that declares
+        one shares it with the rest of the module. The module's own names and
+        star imports take precedence, and so does a builtin, because the
+        declaration alone does not prove that the name is written.
+        """
+        if "global" not in self.source_code:
+            return {}
+        result = {}
+        for node in ast.walk(self.get_ast()):
+            if isinstance(node, ast.Global):
+                for name in node.names:
+                    if name not in result and name not in rope.base.builtins.builtins:
+                        result[name] = pynamesdef.AssignedName(module=self)
+                        result[name].binding_scope = self.get_scope()
         return result
 
     def _create_scope(self):
@@ -668,7 +689,27 @@ class PyModule(pyobjects.PyModule):
                 names.add(node.name)
         return frozenset(names)
 
+    def record_external_writes(self):
+        """Give each binding the values that nested scopes assign to it
+
+        A ``global`` or ``nonlocal`` declaration lets a scope write the name
+        of another one. Scopes are read on demand, so without this the owner
+        would know only the writes of the scopes that were read.
+        """
+        if self._external_writes_recorded:
+            return
+        self._get_structural_attributes()
+        if self.defineds is None:
+            # The module is still being read: its scopes are not known yet.
+            return
+        self._external_writes_recorded = True
+        if "global" in self.source_code or "nonlocal" in self.source_code:
+            pending = [self.get_scope()]
+            while pending:
+                pending.extend(pending.pop(0).get_scopes())
+
     def get_source_binding_index(self):
+        self.record_external_writes()
         return self._get_source_binding_index()._complete()
 
     @utils.saveit
@@ -986,7 +1027,9 @@ class _ScopeVisitor(_ExpressionVisitor):
         _ExpressionVisitor.__init__(self, scope_visitor=self)
         self.pycore = pycore
         self.owner_object = owner_object
-        self.external_names = set()
+        # Names that a global or nonlocal declaration gives to another scope,
+        # with the binding of that scope.
+        self.external_names = {}
         self.names = {}
         self.defineds = []
 
@@ -996,15 +1039,40 @@ class _ScopeVisitor(_ExpressionVisitor):
         else:
             return None
 
-    def _bind(self, name, pyname):
-        """Only a local binding may replace a name in this scope."""
-        if name not in self.external_names:
+    def _bind(self, name, pyname, node):
+        """Bind `name` in this scope, or in the scope that owns it."""
+        if name in self.external_names:
+            self._assign_external(name, pynamesdef.BindingValue(node, pyname))
+        else:
             self.names[name] = pyname
+
+    def _assign_external(self, name, assignment):
+        """Record a write in the scope that owns `name`
+
+        The owner keeps the identity of its binding, so that every scope
+        still shares it.
+        """
+        owner = self.external_names[name]
+        if isinstance(owner, pynamesdef.AssignedName) and assignment is not None:
+            owner.assignments.append(assignment)
+            owner.invalidate()
+
+    def _get_earlier_binding(self, name):
+        """Return what `name` is bound to before the statement being visited"""
+        if name not in self.external_names:
+            return self.names.get(name)
+        owner = self.external_names[name]
+        if not isinstance(owner, pynamesdef.AssignedName):
+            return owner
+        # The owner records the statement as one more of its values.
+        earlier = pynamesdef.AssignedName(owner.lineno, owner.module)
+        earlier.assignments.extend(owner.assignments)
+        return earlier
 
     def _ClassDef(self, node):
         pyclass = PyClass(self.pycore, node, self.owner_object)
-        pyclass._base_name_binding = self.names.get(node.name)
-        self._bind(node.name, pynamesdef.DefinedName(pyclass))
+        pyclass._base_name_binding = self._get_earlier_binding(node.name)
+        self._bind(node.name, pynamesdef.DefinedName(pyclass), node)
         self.defineds.append(pyclass)
 
     def _FunctionDef(self, node):
@@ -1029,10 +1097,11 @@ class _ScopeVisitor(_ExpressionVisitor):
                         pynamesdef.EvaluatedName(
                             _eval, module=self.get_module(), lineno=lineno
                         ),
+                        node,
                     )
                     break
         else:
-            self._bind(node.name, pynamesdef.DefinedName(pyfunction))
+            self._bind(node.name, pynamesdef.DefinedName(pyfunction), node)
         self.defineds.append(pyfunction)
 
     def _AsyncFunctionDef(self, node):
@@ -1081,6 +1150,9 @@ class _ScopeVisitor(_ExpressionVisitor):
         return self._For(node)
 
     def _assigned(self, name, assignment):
+        if name in self.external_names:
+            self._assign_external(name, assignment)
+            return
         pyname = self.names.get(name, None)
         if pyname is None or not isinstance(pyname, pynamesdef.AssignedName):
             # Python rebinds the name on assignment: an earlier import
@@ -1095,7 +1167,7 @@ class _ScopeVisitor(_ExpressionVisitor):
         if isinstance(pyname, pynamesdef.AssignedName):
             if assignment is not None:
                 pyname.assignments.append(assignment)
-            self._bind(name, pyname)
+            self.names[name] = pyname
 
     def _update_evaluated(
         self, targets, assigned, evaluation="", eval_type=False, type_hint=None
@@ -1146,7 +1218,7 @@ class _ScopeVisitor(_ExpressionVisitor):
                 self.get_module(), alias.name if alias.asname else name
             )
             if not self._is_ignored_import(imported):
-                self._bind(name, imported)
+                self._bind(name, imported, node)
 
     def _ImportFrom(self, node):
         level = 0
@@ -1165,7 +1237,8 @@ class _ScopeVisitor(_ExpressionVisitor):
         else:
             for alias in node.names:
                 name = alias.asname or alias.name
-                self._bind(name, pynamesdef.ImportedName(imported_module, alias.name))
+                imported = pynamesdef.ImportedName(imported_module, alias.name)
+                self._bind(name, imported, node)
 
     def _is_ignored_import(self, imported_module):
         if not self.pycore.project.prefs.get("ignore_bad_imports", False):
@@ -1177,7 +1250,17 @@ class _ScopeVisitor(_ExpressionVisitor):
     def _Nonlocal(self, node):
         # The enclosing function already owns these bindings. Let normal
         # lexical lookup reach it, including across a class scope.
-        self.external_names.update(node.names)
+        for name in node.names:
+            self.external_names[name] = self._find_nonlocal(name)
+
+    def _find_nonlocal(self, name):
+        """Return the binding of `name` in the nearest function that has it"""
+        scope = self.owner_object.parent.get_scope()
+        while scope is not None:
+            if scope.get_kind() == "Function" and name in scope.get_names():
+                return scope[name]
+            scope = scope.parent
+        return None
 
     def _Global(self, node):
         module = self.get_module()
@@ -1187,9 +1270,9 @@ class _ScopeVisitor(_ExpressionVisitor):
             try:
                 self.names[name] = module[name]
             except exceptions.AttributeNotFoundError:
-                self.names[name] = pynamesdef.AssignedName(node.lineno)
+                self.names[name] = pynamesdef.AssignedName(node.lineno, module=module)
             else:
-                self.external_names.add(name)
+                self.external_names[name] = self.names[name]
 
 
 class _ComprehensionVisitor(_ScopeVisitor):

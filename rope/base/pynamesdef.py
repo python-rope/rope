@@ -87,6 +87,10 @@ class AssignmentValue(pynames.AssignmentValue):
     pass
 
 
+class BindingValue(pynames.BindingValue):
+    pass
+
+
 class EvaluatedName(pynames.EvaluatedName):
     pass
 
