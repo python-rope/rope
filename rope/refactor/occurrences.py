@@ -46,6 +46,7 @@ from rope.base import (
     exceptions,
     pynames,
     pyobjects,
+    pyobjectsdef,
     simplify,
     utils,
     worder,
@@ -449,7 +450,7 @@ class _TextualFinder:
         self.name = name
         self.docs = docs
 
-    def find_offsets(self, pymodule) -> Iterator[int]:
+    def find_offsets(self, pymodule: pyobjectsdef.PyModule) -> Iterator[int]:
         source = pymodule.source_code
         if not self._fast_file_query(source):
             return

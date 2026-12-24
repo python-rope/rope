@@ -390,6 +390,10 @@ It's good to know that:
   has been passed to them.
 * Out of project modules that are imported from a module inside a
   project are handled but never changed by refactorings.
+* A module built from a string without a resource has no folder that a
+  relative import could start from.  ``Project.get_relative_module()``
+  raises ``rope.base.exceptions.ModuleNotFoundError`` for it, and the
+  names that it imports relatively are unknown objects.
 * Rope makes a rope folder inside projects.  By default the name of this
   folder is ``.ropeproject``, but that can be changed using the
   constructor's ``ropefolder`` parameter. Passing ``None`` prevents rope
@@ -1221,6 +1225,14 @@ operator (see ref:`overview:Restructurings`):
   >>> mod1.remove()
   >>> mod2.remove()
   >>> project.close()
+
+``Restructure`` keeps the ``args`` mapping itself, not a copy of it, so the
+mapping stays mutable and shared with its caller.  An argument can also name
+one of the ``wildcards`` passed to the constructor, as a ``(name, payload)``
+tuple.  A custom wildcard receives that payload unchanged; only the default
+wildcard reads it in its own argument format.
+
+Package initializers are restructured like any other source file.
 
 
 See code documentation and test suites for more information.

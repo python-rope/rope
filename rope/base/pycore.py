@@ -229,7 +229,7 @@ class PyCore:
 
     @property
     @utils.cacheit
-    def extension_modules(self):
+    def extension_modules(self) -> set[str]:
         result = set(self.project.prefs.get("extension_modules", []))
         if self.project.prefs.get("import_dynload_stdmods", False):
             result.update(stdmods.dynload_modules())

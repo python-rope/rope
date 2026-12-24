@@ -1422,10 +1422,6 @@ Callable objects:
 
 - (Foo, Bar) -> Baz
 
-Multiple interfaces implementation:
-
-- Foo | Bar
-
 
 Custom Source Folders
 =====================
