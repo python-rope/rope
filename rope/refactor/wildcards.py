@@ -1,7 +1,10 @@
 import re
 
-from rope.base import ast, builtins, evaluate, pyobjects
+from rope.base import ast, builtins, evaluate, pynames, pyobjects
 from rope.refactor import occurrences, patchedast
+
+#: The constraints of the default wildcard that compare with a project object
+OBJECT_CONSTRAINTS = ("name", "object", "type", "instance")
 
 
 class Wildcard:
@@ -178,17 +181,14 @@ class DefaultWildcard:
         return False
 
     def _check_object(self, args, suspect):
-        kind = None
-        expected = None
         unsure = args.get("unsure", False)
-        for check in ["name", "object", "type", "instance"]:
-            if check in args:
-                kind = check
-                expected = args[check]
-            if expected is not None:
-                checker = _CheckObject(self.project, expected, kind, unsure=unsure)
-                return checker(suspect.pymodule, suspect.node)
-        return True
+        return all(
+            _CheckObject(self.project, args[kind], kind, unsure=unsure)(
+                suspect.pymodule, suspect.node
+            )
+            for kind in OBJECT_CONSTRAINTS
+            if kind in args
+        )
 
     def _check_exact(self, args, suspect):
         node = suspect.node
@@ -215,12 +215,42 @@ def parse_arg(arg):
     return result
 
 
+def evaluate_constraint(project, code):
+    """Return the `PyName` that the dotted name `code` refers to
+
+    `code` starts with a module of the project or with ``__builtin__``.  The
+    result is `None` when `code` names only a module.
+
+    """
+    attributes = code.split(".")
+    pyname = None
+    if attributes[0] in ("__builtin__", "__builtins__"):
+        pyobject = _BuiltinsStub()
+    else:
+        pyobject = project.get_module(attributes[0])
+    for attribute in attributes[1:]:
+        pyname = pyobject[attribute]
+        if pyname is None:
+            return None
+        pyobject = pyname.get_object()
+    return pyname
+
+
+class _BuiltinsStub:
+    def __getitem__(self, name):
+        return builtins.builtins[name]
+
+
 class _CheckObject:
     def __init__(self, project, expected, kind="object", unsure=False):
-        self.project = project
+        """`expected` is a dotted name, a `PyName` or a `PyObject`"""
         self.kind = kind
         self.unsure = unsure
-        self.expected = self._evaluate(expected)
+        if isinstance(expected, str):
+            expected = evaluate_constraint(project, expected)
+        elif isinstance(expected, pyobjects.PyObject):
+            expected = pynames.DefinedName(expected)
+        self.expected = expected
 
     def __call__(self, pymodule, node):
         pyname = self._evaluate_node(pymodule, node)
@@ -262,13 +292,6 @@ class _CheckObject:
     def _unsure_pyname(self, pyname, unbound=True):
         return self.unsure and occurrences.unsure_pyname(pyname, unbound)
 
-    def _split_name(self, name):
-        parts = name.split(".")
-        expression, kind = parts[0], parts[-1]
-        if len(parts) == 1:
-            kind = "name"
-        return expression, kind
-
     def _evaluate_node(self, pymodule, node):
         scope = pymodule.get_scope().get_inner_scope_for_line(node.lineno)
         expression = node
@@ -278,28 +301,3 @@ class _CheckObject:
             return evaluate.eval_str(scope, text)
         else:
             return evaluate.eval_node(scope, expression)
-
-    def _evaluate(self, code):
-        attributes = code.split(".")
-        pyname = None
-        if attributes[0] in ("__builtin__", "__builtins__"):
-
-            class _BuiltinsStub:
-                def get_attribute(self, name):
-                    return builtins.builtins[name]
-
-                def __getitem__(self, name):
-                    return builtins.builtins[name]
-
-                def __contains__(self, name):
-                    return name in builtins.builtins
-
-            pyobject = _BuiltinsStub()
-        else:
-            pyobject = self.project.get_module(attributes[0])
-        for attribute in attributes[1:]:
-            pyname = pyobject[attribute]
-            if pyname is None:
-                return None
-            pyobject = pyname.get_object()
-        return pyname

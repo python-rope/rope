@@ -3,10 +3,10 @@ from __future__ import annotations
 import warnings
 from typing import Callable, List, Optional, Sequence
 
-from rope.base import ast, builtins, change, codeanalyze, libutils, taskhandle
+from rope.base import ast, change, codeanalyze, libutils, taskhandle
 from rope.base.pyobjectsdef import PyModule
 from rope.base.resources import File
-from rope.refactor import patchedast, similarfinder, sourceutils
+from rope.refactor import patchedast, similarfinder, sourceutils, wildcards
 from rope.refactor.importutils import module_imports
 
 MatchFilter = Callable[[PyModule, similarfinder.Match], bool]
@@ -145,6 +145,9 @@ class Restructure:
         where obj1, obj2 and obj3 are wildcard names that appear
         in restructuring pattern.
 
+        The checks are added to the constraints given by `args`, and they
+        apply to this call only.
+
         """
         if checks is not None:
             warnings.warn(
@@ -153,8 +156,9 @@ class Restructure:
                 DeprecationWarning,
                 stacklevel=2,
             )
-            for name, value in checks.items():
-                self.args[name] = similarfinder._pydefined_to_str(value)
+            args = self._add_checks(checks)
+        else:
+            args = self.args
         if imports is not None:
             warnings.warn(
                 "The use of imports parameter is deprecated; "
@@ -177,7 +181,7 @@ class Restructure:
             job_set.started_job(resource.path)
             pymodule = self.project.get_pymodule(resource)
             finder = similarfinder.SimilarFinder(pymodule, wildcards=self.wildcards)
-            matches = list(finder.get_matches(self.pattern, self.args))
+            matches = list(finder.get_matches(self.pattern, args))
             if self.match_filter is not None:
                 matches = [
                     match for match in matches if self.match_filter(pymodule, match)
@@ -219,37 +223,55 @@ class Restructure:
         return [imports.import_info for imports in imports.imports]
 
     def make_checks(self, string_checks):
-        """Convert str to str dicts to str to PyObject dicts
+        """Convert str to str dicts to str to `PyName` or `PyObject` dicts
 
         This function is here to ease writing a UI.
 
         """
         checks = {}
         for key, value in string_checks.items():
-            is_pyname = not key.endswith(".object") and not key.endswith(".type")
-            evaluated = self._evaluate(value, is_pyname=is_pyname)
-            if evaluated is not None:
-                checks[key] = evaluated
+            _, kind = self._split_check(key)
+            pyname = wildcards.evaluate_constraint(self.project, value)
+            if pyname is None:
+                raise similarfinder.BadNameInCheckError(
+                    f"Check <{key}> needs a name inside a module, not <{value}>"
+                )
+            checks[key] = pyname if kind == "name" else pyname.get_object()
         return checks
 
-    def _evaluate(self, code, is_pyname=True):
-        attributes = code.split(".")
-        pyname = None
-        if attributes[0] in ("__builtin__", "__builtins__"):
+    def _add_checks(self, checks):
+        """Return `args` with every check added to its wildcard's constraints"""
+        args = dict(self.args)
+        for key, expected in checks.items():
+            name, kind = self._split_check(key)
+            constraints = args.get(name, "")
+            if not isinstance(constraints, (tuple, list)):
+                args[name] = self._constrain(constraints, kind, expected)
+                continue
+            wildcard, constraints = constraints
+            if wildcard != "default":
+                raise similarfinder.BadNameInCheckError(
+                    f"Check <{key}> does not apply to the <{wildcard}> wildcard"
+                )
+            args[name] = wildcard, self._constrain(constraints, kind, expected)
+        return args
 
-            class _BuiltinsStub:
-                def get_attribute(self, name):
-                    return builtins.builtins[name]
+    @staticmethod
+    def _split_check(key):
+        name, dot, kind = key.partition(".")
+        if not dot:
+            return name, "name"
+        if kind not in wildcards.OBJECT_CONSTRAINTS:
+            raise similarfinder.BadNameInCheckError(f"Unknown kind of check <{key}>")
+        return name, kind
 
-            pyobject = _BuiltinsStub()
-        else:
-            pyobject = self.project.get_module(attributes[0])
-        for attribute in attributes[1:]:
-            pyname = pyobject[attribute]
-            if pyname is None:
-                return None
-            pyobject = pyname.get_object()
-        return pyname if is_pyname else pyobject
+    def _constrain(self, constraints, kind, expected):
+        if isinstance(constraints, (str, dict)):
+            parsed = wildcards.parse_arg(constraints) if constraints else {}
+            return {**parsed, kind: expected}
+        return tuple(
+            self._constrain(alternative, kind, expected) for alternative in constraints
+        )
 
 
 def replace(code, pattern, goal):
