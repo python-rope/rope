@@ -2600,10 +2600,10 @@ class ExtractMethodTest(unittest.TestCase):
         refactored = self.do_extract_method(code, start, end, "new_func")
         expected = dedent("""\
             async def my_func(my_list):
-                var = new_func(my_list)
+                var = await new_func(my_list)
                 return var
 
-            def new_func(my_list):
+            async def new_func(my_list):
                 async for x in my_list:
                     var = x + 1
                 return var
@@ -2629,6 +2629,288 @@ class ExtractMethodTest(unittest.TestCase):
 
             def new_func(url):
                 return request(url)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_statements_with_await(self):
+        code = dedent("""\
+            async def main(url):
+                resp = await request(url)
+                data = resp.json()
+                return data
+        """)
+        start, end = self._convert_line_range_to_offset(code, 2, 3)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            async def main(url):
+                data = await extracted(url)
+                return data
+
+            async def extracted(url):
+                resp = await request(url)
+                data = resp.json()
+                return data
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_return_with_await(self):
+        code = dedent("""\
+            async def main(url):
+                resp = await request(url)
+                return await resp.json()
+        """)
+        start, end = self._convert_line_range_to_offset(code, 3, 3)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            async def main(url):
+                resp = await request(url)
+                return await extracted(resp)
+
+            async def extracted(resp):
+                return await resp.json()
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_expression_with_await_in_method(self):
+        code = dedent("""\
+            class Client:
+                async def fetch(self, url):
+                    size = len(await self.get(url)) + 1
+                    return size
+
+                async def fetch_again(self, url):
+                    return len(await self.get(url))
+        """)
+        selected = "len(await self.get(url))"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted", similar=True)
+        expected = dedent("""\
+            class Client:
+                async def fetch(self, url):
+                    size = await self.extracted(url) + 1
+                    return size
+
+                async def extracted(self, url):
+                    return len(await self.get(url))
+
+                async def fetch_again(self, url):
+                    return await self.extracted(url)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_await_in_staticmethod(self):
+        code = dedent("""\
+            class Client:
+                @staticmethod
+                async def fetch(url):
+                    return len(await get(url))
+        """)
+        selected = "await get(url)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            class Client:
+                @staticmethod
+                async def fetch(url):
+                    return len(await Client.extracted(url))
+
+                @staticmethod
+                async def extracted(url):
+                    return await get(url)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_global_function_with_await_adds_needed_parens(self):
+        code = dedent("""\
+            async def main(url):
+                first = read(await get(url)).body
+                second = read(await get(url))[0]
+                third = await read(await get(url))
+                fourth = read(await get(url)) ** 2
+                fifth = (read(await get(url))).body
+                return first, second, third, fourth, fifth
+        """)
+        selected = "read(await get(url))"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(
+            code, start, end, "extracted", similar=True, global_=True
+        )
+        expected = dedent("""\
+            async def main(url):
+                first = (await extracted(url)).body
+                second = (await extracted(url))[0]
+                third = await (await extracted(url))
+                fourth = await extracted(url) ** 2
+                fifth = (await extracted(url)).body
+                return first, second, third, fourth, fifth
+
+            async def extracted(url):
+                return read(await get(url))
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_await_adds_parens_across_lines(self):
+        code = dedent("""\
+            async def main(url):
+                first = read(await get(url)) \\
+                    .body
+                second = await \\
+                    read(await get(url))
+                third = (
+                    read(await get(url))  # The page
+                    .body
+                )
+                fourth = (
+                    await  # Twice
+                    read(await get(url))
+                )
+                return first, second, third, fourth
+        """)
+        selected = "read(await get(url))"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(
+            code, start, end, "extracted", similar=True, global_=True
+        )
+        expected = dedent("""\
+            async def main(url):
+                first = (await extracted(url)) \\
+                    .body
+                second = await \\
+                    (await extracted(url))
+                third = (
+                    (await extracted(url))  # The page
+                    .body
+                )
+                fourth = (
+                    await  # Twice
+                    (await extracted(url))
+                )
+                return first, second, third, fourth
+
+            async def extracted(url):
+                return read(await get(url))
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_async_comprehension(self):
+        code = dedent("""\
+            async def main(urls):
+                pages = [url async for url in urls]
+                return pages
+        """)
+        selected = "[url async for url in urls]"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            async def main(urls):
+                pages = await extracted(urls)
+                return pages
+
+            async def extracted(urls):
+                return [url async for url in urls]
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_async_generator_expression_makes_plain_function(self):
+        code = dedent("""\
+            async def main(urls):
+                pages = (await get(url) async for url in urls)
+                return pages
+        """)
+        selected = "(await get(url) async for url in urls)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            async def main(urls):
+                pages = extracted(urls)
+                return pages
+
+            def extracted(urls):
+                return ((await get(url) async for url in urls))
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_generator_expression_with_await_in_first_iterable(self):
+        code = dedent("""\
+            async def main(url):
+                pages = list(page for page in await get(url))
+                return pages
+        """)
+        selected = "list(page for page in await get(url))"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            async def main(url):
+                pages = await extracted(url)
+                return pages
+
+            async def extracted(url):
+                return list(page for page in await get(url))
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_inner_async_function_makes_plain_function(self):
+        code = dedent("""\
+            async def main():
+                async def inner():
+                    await get()
+                return inner
+        """)
+        start, end = self._convert_line_range_to_offset(code, 2, 3)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            async def main():
+                inner = extracted()
+                return inner
+
+            def extracted():
+                async def inner():
+                    await get()
+                return inner
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_inner_function_with_await_in_default(self):
+        code = dedent("""\
+            async def main():
+                def inner(page=await get()):
+                    return page
+                return inner
+        """)
+        start, end = self._convert_line_range_to_offset(code, 2, 3)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            async def main():
+                inner = await extracted()
+                return inner
+
+            async def extracted():
+                def inner(page=await get()):
+                    return page
+                return inner
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_from_nested_async_function_with_await(self):
+        code = dedent("""\
+            def main():
+                async def inner(url):
+                    page = await get(url)
+                    return page
+                return inner
+        """)
+        selected = "await get(url)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            def main():
+                async def inner(url):
+                    page = await extracted(url)
+                    return page
+
+                async def extracted(url):
+                    return await get(url)
+                return inner
         """)
         self.assertEqual(expected, refactored)
 
@@ -3494,9 +3776,9 @@ class ExtractMethodTest(unittest.TestCase):
         refactored = self.do_extract_method(code, start, end, "extracted", global_=True)
         expected = dedent("""\
             async def afunc():
-                extracted()
+                await extracted()
 
-            def extracted():
+            async def extracted():
                 async with open("test") as file1:
                     print(file1)
         """)
