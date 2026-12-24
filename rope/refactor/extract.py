@@ -719,13 +719,28 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
                 args.remove(cls_name)
                 prefix = cls_name + "."
             elif self._extracting_staticmethod() or self._extracting_classmethod():
-                prefix = self.info.scope.parent.pyobject.get_name() + "."
+                prefix = self._get_qualified_class_name() + "."
             else:
                 self_name = self._get_self_name()
                 if self_name in args:
                     args.remove(self_name)
                 prefix = self_name + "."
         return prefix
+
+    def _get_qualified_class_name(self):
+        """Return an expression for the class that works inside its methods
+
+        The names in a class body are not visible in methods, so a nested
+        class is only reachable through the outermost class.
+        """
+        scope = self.info.scope.parent
+        names = []
+        while scope.parent.get_kind() == "Class":
+            name = scope.pyobject.get_name()
+            names.append(_mangle_private_name(name, scope.parent.pyobject.get_name()))
+            scope = scope.parent
+        names.append(scope.pyobject.get_name())
+        return ".".join(reversed(names))
 
     def _get_comma_form(self, names):
         return ", ".join(names)
@@ -1237,6 +1252,14 @@ class _AwaitFinder(ast.RopeNodeVisitor):
 
 def _get_function_kind(scope):
     return scope.pyobject.get_kind()
+
+
+def _mangle_private_name(name, class_name):
+    """Return the attribute of `class_name` that its body calls `name`"""
+    class_name = class_name.lstrip("_")
+    if class_name and name.startswith("__") and not name.endswith("__"):
+        return f"_{class_name}{name}"
+    return name
 
 
 def _parse_text(body):
