@@ -2383,6 +2383,400 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
+    def _check_extract_selected(self, code, selected, expected, **kwds):
+        start = code.index(selected)
+        refactored = self.do_extract_method(
+            code, start, start + len(selected), "extracted", **kwds
+        )
+        self.assertEqual(expected, refactored)
+
+    def test_extract_after_named_expr(self):
+        code = dedent("""\
+            def f(a):
+                return (y := a) and get(y)
+        """)
+        expected = dedent("""\
+            def f(a):
+                return (y := a) and extracted(y)
+
+            def extracted(y):
+                return get(y)
+        """)
+        self._check_extract_selected(code, "get(y)", expected)
+
+    def test_extract_from_while_condition_after_named_expr(self):
+        code = dedent("""\
+            def f(a):
+                while (y := a()) and get(y):
+                    pass
+        """)
+        expected = dedent("""\
+            def f(a):
+                while (y := a()) and extracted(y):
+                    pass
+
+            def extracted(y):
+                return get(y)
+        """)
+        self._check_extract_selected(code, "get(y)", expected)
+
+    def test_extract_from_brackets_after_named_expr(self):
+        code = dedent("""\
+            def f(a):
+                return g(
+                    (y := a),
+                    get(y),
+                )
+        """)
+        expected = dedent("""\
+            def f(a):
+                return g(
+                    (y := a),
+                    extracted(y),
+                )
+
+            def extracted(y):
+                return get(y)
+        """)
+        self._check_extract_selected(code, "get(y)", expected)
+
+    def test_extract_comprehension_element_with_named_expr_in_condition(self):
+        code = dedent("""\
+            def f(us):
+                return [get(y) for u in us if (y := h(u))]
+        """)
+        expected = dedent("""\
+            def f(us):
+                return [extracted(y) for u in us if (y := h(u))]
+
+            def extracted(y):
+                return get(y)
+        """)
+        self._check_extract_selected(code, "get(y)", expected)
+
+    def test_extract_nested_comprehension_reading_named_expr(self):
+        code = dedent("""\
+            def f(us):
+                return [[get(y, v) for v in u] for u in us if u and (y := h(u))]
+        """)
+        expected = dedent("""\
+            def f(us):
+                return [extracted(u, y) for u in us if u and (y := h(u))]
+
+            def extracted(u, y):
+                return [get(y, v) for v in u]
+        """)
+        self._check_extract_selected(code, "[get(y, v) for v in u]", expected)
+
+    def test_extract_from_conditional_expression_with_named_expr(self):
+        code = dedent("""\
+            def f(a, b):
+                return (b and get(y)) if (y := a) else None
+        """)
+        expected = dedent("""\
+            def f(a, b):
+                return (extracted(b, y)) if (y := a) else None
+
+            def extracted(b, y):
+                return (b and get(y))
+        """)
+        self._check_extract_selected(code, "(b and get(y))", expected)
+
+    def test_extract_reads_named_expr_of_previous_iteration(self):
+        code = dedent("""\
+            def f(a):
+                r = []
+                while (not r or get(y)) and (y := a()):
+                    r.append(1)
+        """)
+        expected = dedent("""\
+            def f(a):
+                r = []
+                while (not r or extracted(y)) and (y := a()):
+                    r.append(1)
+
+            def extracted(y):
+                return get(y)
+        """)
+        self._check_extract_selected(code, "get(y)", expected)
+
+    def test_extract_does_not_pass_named_expr_without_value(self):
+        code = dedent("""\
+            def f(a, b):
+                return b and (y := a), (b and get(y))
+        """)
+        expected = dedent("""\
+            def f(a, b):
+                return b and (y := a), (extracted(b))
+
+            def extracted(b):
+                return (b and get(y))
+        """)
+        self._check_extract_selected(code, "(b and get(y))", expected)
+
+    def test_extract_does_not_pass_later_named_expr(self):
+        code = dedent("""\
+            def f(a, b):
+                return [get(y) for _ in b], (y := a)
+        """)
+        expected = dedent("""\
+            def f(a, b):
+                return extracted(b), (y := a)
+
+            def extracted(b):
+                return [get(y) for _ in b]
+        """)
+        self._check_extract_selected(code, "[get(y) for _ in b]", expected)
+
+    def test_extract_after_named_expr_in_module(self):
+        code = dedent("""\
+            x = (y := 1) and get(y)
+        """)
+        expected = dedent("""\
+
+            def extracted():
+                return get(y)
+
+            x = (y := 1) and extracted()
+        """)
+        self._check_extract_selected(code, "get(y)", expected)
+
+    def test_extract_after_named_expr_in_module_level_lambda(self):
+        code = dedent("""\
+            f = lambda a: (y := a) and get(y)
+        """)
+        expected = dedent("""\
+
+            def extracted(y):
+                return get(y)
+
+            f = lambda a: (y := a) and extracted(y)
+        """)
+        self._check_extract_selected(code, "get(y)", expected)
+
+    def test_extract_global_after_named_expr(self):
+        code = dedent("""\
+            def f(a):
+                return (y := a) and get(y)
+        """)
+        expected = dedent("""\
+            def f(a):
+                return (y := a) and extracted(y)
+
+            def extracted(y):
+                return get(y)
+        """)
+        self._check_extract_selected(code, "get(y)", expected, global_=True)
+
+    def test_extract_after_named_expr_with_global_name(self):
+        code = dedent("""\
+            def f(a):
+                global y
+                return (y := a) and get(y)
+        """)
+        expected = dedent("""\
+            def f(a):
+                global y
+                return (y := a) and extracted()
+
+            def extracted():
+                return get(y)
+        """)
+        self._check_extract_selected(code, "get(y)", expected)
+
+    def test_extract_after_named_expr_with_global_name_written_before(self):
+        code = dedent("""\
+            def f(a):
+                global y
+                y = 1
+                return (y := a) and get(y)
+        """)
+        expected = dedent("""\
+            def f(a):
+                global y
+                y = 1
+                return (y := a) and extracted(y)
+
+            def extracted(y):
+                return get(y)
+        """)
+        self._check_extract_selected(code, "get(y)", expected)
+
+    def test_extract_after_named_expr_with_nonlocal_name(self):
+        code = dedent("""\
+            def f(a):
+                y = 1
+                def g():
+                    nonlocal y
+                    return (y := a) and get(y)
+                return g
+        """)
+        expected = dedent("""\
+            def f(a):
+                y = 1
+                def g():
+                    nonlocal y
+                    return (y := a) and extracted()
+
+                def extracted():
+                    return get(y)
+                return g
+        """)
+        self._check_extract_selected(code, "get(y)", expected)
+
+    def test_extract_global_after_named_expr_with_nonlocal_name(self):
+        code = dedent("""\
+            def f(a):
+                y = 1
+                def g():
+                    nonlocal y
+                    return (y := a) and get(y)
+                return g
+        """)
+        expected = dedent("""\
+            def f(a):
+                y = 1
+                def g():
+                    nonlocal y
+                    return (y := a) and extracted(y)
+                return g
+
+            def extracted(y):
+                return get(y)
+        """)
+        self._check_extract_selected(code, "get(y)", expected, global_=True)
+
+    def test_extract_named_expr_from_lambda_with_nonlocal_name(self):
+        code = dedent("""\
+            def f():
+                y = 1
+                def g():
+                    nonlocal y
+                    return lambda a: (y := a) and (y := get(y))
+                return g
+        """)
+        expected = dedent("""\
+            def f():
+                y = 1
+                def g():
+                    nonlocal y
+                    return lambda a: (y := a) and (extracted())
+
+                def extracted():
+                    nonlocal y
+                    return (y := get(y))
+                return g
+        """)
+        self._check_extract_selected(code, "y := get(y)", expected)
+
+    def test_extract_method_after_named_expr(self):
+        code = dedent("""\
+            class C:
+                def f(self, a):
+                    return (y := a) and self.get(y)
+        """)
+        expected = dedent("""\
+            class C:
+                def f(self, a):
+                    return (y := a) and self.extracted(y)
+
+                def extracted(self, y):
+                    return self.get(y)
+        """)
+        self._check_extract_selected(code, "self.get(y)", expected)
+
+    def test_extract_await_after_named_expr(self):
+        code = dedent("""\
+            async def f(a):
+                return (y := await a) and await get(y)
+        """)
+        expected = dedent("""\
+            async def f(a):
+                return (y := await a) and await extracted(y)
+
+            async def extracted(y):
+                return await get(y)
+        """)
+        self._check_extract_selected(code, "await get(y)", expected)
+
+    def test_extract_similar_after_named_expr(self):
+        code = dedent("""\
+            def f(a):
+                return (y := a) and get(y), (z := a) and get(z)
+        """)
+        expected = dedent("""\
+            def f(a):
+                return (y := a) and extracted(y), (z := a) and extracted(z)
+
+            def extracted(y):
+                return get(y)
+        """)
+        self._check_extract_selected(code, "get(y)", expected, similar=True)
+
+    def test_extract_from_fstring_after_named_expr(self):
+        code = dedent("""\
+            def f(a):
+                return f"{(y := a)} {get(y)}"
+        """)
+        expected = dedent("""\
+            def f(a):
+                return f"{(y := a)} {extracted(y)}"
+
+            def extracted(y):
+                return get(y)
+        """)
+        self._check_extract_selected(code, "get(y)", expected)
+
+    def test_extract_named_expr_after_named_expr(self):
+        code = dedent("""\
+            def f(a):
+                r = (y := a) and (z := get(y))
+                return r, y, z
+        """)
+        expected = dedent("""\
+            def f(a):
+                r = (y := a) and (z := extracted(y))
+                return r, y, z
+
+            def extracted(y):
+                return (z := get(y))
+        """)
+        self._check_extract_selected(code, "z := get(y)", expected)
+
+    def test_extract_named_expr_read_in_same_statement(self):
+        code = dedent("""\
+            def f(us):
+                return [get(y) for u in us if (y := h(u))]
+        """)
+        expected = dedent("""\
+            def f(us):
+                return [get(y) for u in us if (y := extracted(u))]
+
+            def extracted(u):
+                return (y := h(u))
+        """)
+        self._check_extract_selected(code, "y := h(u)", expected)
+
+    def test_extract_named_expr_does_not_pass_its_target(self):
+        code = dedent("""\
+            def f(a):
+                if a:
+                    y = 1
+                if y := get(a):
+                    return y
+        """)
+        expected = dedent("""\
+            def f(a):
+                if a:
+                    y = 1
+                if y := extracted(a):
+                    return y
+
+            def extracted(a):
+                return (y := get(a))
+        """)
+        self._check_extract_selected(code, "y := get(a)", expected)
+
     def test_extract_method_with_list_comprehension(self):
         code = dedent("""\
             def foo():
