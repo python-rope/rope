@@ -3168,6 +3168,78 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
+    def test_extract_global_function_to_staticmethod_or_classmethod_raises(self):
+        code = dedent("""\
+            class A:
+                def method(self, n):
+                    return self.build(n) + 1
+
+                @classmethod
+                def class_method(cls, n):
+                    return cls.build(n) + 1
+
+                @staticmethod
+                def static_method(n):
+                    return abs(n) + 1
+        """)
+        testmod = testutils.create_module(self.project, "testmod")
+        testmod.write(code)
+        for selected in ["self.build(n)", "cls.build(n)", "abs(n)"]:
+            start, end = code.index(selected), code.index(selected) + len(selected)
+            extractor = extract.ExtractMethod(self.project, testmod, start, end)
+            for name, kind in [
+                ("extracted", "classmethod"),
+                ("extracted", "staticmethod"),
+                ("@extracted", None),
+                ("$extracted", None),
+            ]:
+                with self.subTest(selected=selected, name=name, kind=kind):
+                    with self.assertRaisesRegex(
+                        rope.base.exceptions.RefactoringError,
+                        "Cannot extract to staticmethod/classmethod outside class",
+                    ):
+                        extractor.get_changes(name, kind=kind, global_=True)
+
+    def test_extract_global_function_with_kind_function(self):
+        code = dedent("""\
+            class A:
+                def method(self, n):
+                    return self.build(n) + 1
+        """)
+        selected = "self.build(n)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(
+            code, start, end, "extracted", kind="function", global_=True
+        )
+        expected = dedent("""\
+            class A:
+                def method(self, n):
+                    return extracted(self, n) + 1
+
+            def extracted(self, n):
+                return self.build(n)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_global_variable_ignores_kind(self):
+        code = dedent("""\
+            class A:
+                def method(self):
+                    return 1 + 2
+        """)
+        selected = "1 + 2"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_variable(
+            code, start, end, "extracted", kind="classmethod", global_=True
+        )
+        expected = dedent("""\
+            class A:
+                def method(self):
+                    return extracted
+            extracted = 1 + 2
+        """)
+        self.assertEqual(expected, refactored)
+
     def test_extract_from_nested_function_in_classmethods(self):
         code = dedent("""\
             class AClass:
