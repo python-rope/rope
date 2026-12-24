@@ -1,5 +1,7 @@
+import ast
 import unittest
 from textwrap import dedent
+from unittest.mock import patch
 
 from rope.refactor import similarfinder, wildcards
 from ropetest import testutils
@@ -235,6 +237,55 @@ class SimilarFinderTest(unittest.TestCase):
         finder = self._create_finder(source)
         result = [(source.index("False"), source.index("False") + len("False"))]
         self.assertEqual(result, list(finder.get_match_regions("False")))
+
+    def _count_checked_nodes(self, source, pattern, **region):
+        checked = []
+
+        def does_match(node, name):
+            checked.append(node)
+            return isinstance(node, ast.expr)
+
+        finder = similarfinder.RawSimilarFinder(source, does_match=does_match)
+        regions = [m.get_region() for m in finder.get_matches(pattern, **region)]
+        return regions, len(checked)
+
+    def test_searching_a_region_leaves_the_rest_of_the_module_alone(self):
+        source = "".join(f"a{i} = f(b{i})\n" for i in range(50))
+        start = source.index("a20")
+        end = source.index("\n", start)
+        call = start + len("a20 = ")
+        regions, checked = self._count_checked_nodes(
+            source, "${f}(${x})", start=start, end=end
+        )
+        self.assertEqual([(call, end)], regions)
+        self.assertEqual(2, checked)
+
+    def test_searching_a_region_finds_matches_touching_its_ends(self):
+        source = "f(1)\nf(2)\nf(3)\n"
+        regions, _ = self._count_checked_nodes(source, "f(${x})", start=5, end=9)
+        self.assertEqual([(5, 9)], regions)
+        regions, _ = self._count_checked_nodes(source, "f(${x})", start=5, end=8)
+        self.assertEqual([], regions)
+
+    def test_a_name_absent_from_the_module_ends_the_search(self):
+        source = "a = b.c[f(1)]\n"
+        finder = similarfinder.RawSimilarFinder(source)
+        with patch.object(similarfinder, "_ASTMatcher") as matcher:
+            for pattern in ("${x}.missing", "${x} = 'missing'", "${f}(True)"):
+                self.assertEqual([], list(finder.get_matches(pattern)))
+        matcher.assert_not_called()
+
+    def test_fixed_names_are_found_wherever_a_module_can_hold_them(self):
+        for source, pattern in (
+            ("x = f'{a.name}'\n", "${o}.name"),
+            ("def g():\n    global one, two\n", "global one, two"),
+            ("f(key=1)\n", "f(key=${v})"),
+            ("from m import n as k\n", "from m import n as k"),
+            ("x = 'text'\n", '${x} = "text"'),
+        ):
+            with self.subTest(pattern=pattern):
+                regions, _ = self._count_checked_nodes(source, pattern)
+                self.assertEqual(1, len(regions))
 
     def test_simple_addition(self):
         source = "a = 1 + 2\n"
