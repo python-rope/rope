@@ -41,6 +41,7 @@ import re
 from typing import Iterator
 
 from rope.base import (
+    ast,
     codeanalyze,
     evaluate,
     exceptions,
@@ -130,14 +131,19 @@ class Finder:
 
     """
 
-    def __init__(self, project, name, filters=None, docs=False):
+    def __init__(self, project, name, filters=None, docs=False, pynames=()):
         if filters is None:
             filters = [lambda o: True]
         self.project = project
         self.name = name
         self.docs = docs
         self.filters = filters
+        self.pynames = pynames
         self._textual_finder = _TextualFinder(name, docs=docs)
+
+    def refers_to(self, pyname):
+        """Tell whether `pyname` is one that this finder looks for"""
+        return any(same_pyname(expected, pyname) for expected in self.pynames)
 
     def find_occurrences(self, resource=None, pymodule=None):
         """Generate `Occurrence` instances"""
@@ -208,7 +214,7 @@ def create_finder(
             filters.append(InHierarchyFilter(pyname))
     if unsure:
         filters.append(UnsureFilter(unsure))
-    return Finder(project, name, filters=filters, docs=docs)
+    return Finder(project, name, filters=filters, docs=docs, pynames=pynames_)
 
 
 class Occurrence:
@@ -249,6 +255,14 @@ class Occurrence:
             return evaluate.eval_str2(self.quoted[4].environment, self.quoted[5])
         with contextlib.suppress(exceptions.BadIdentifierError):
             return self.tools.name_finder.get_primary_and_pyname_at(self.offset)
+
+    @utils.saveit
+    def get_import_name(self):
+        """Return the `SourceImportName` at this occurrence, or None"""
+        if self.quoted is not None:
+            return None
+        index = self.tools.pymodule.get_source_binding_index()
+        return index.import_name_at(self.offset)
 
     @utils.saveit
     def is_in_import_statement(self):
@@ -364,8 +378,14 @@ class PyNameFilter:
         self.pyname = pyname
 
     def __call__(self, occurrence):
-        if same_pyname(self.pyname, occurrence.get_pyname()):
+        pyname = occurrence.get_pyname()
+        if same_pyname(self.pyname, pyname):
             return True
+        if isinstance(pyname, (pynames.ImportedModule, pynames.ImportedName)):
+            # An import statement also writes the variable that it binds.
+            name = occurrence.get_import_name()
+            if name is not None and same_pyname(self.pyname, name.bound):
+                return True
 
 
 class InHierarchyFilter:
@@ -434,6 +454,40 @@ class CallsFilter:
     def __call__(self, occurrence):
         if not occurrence.is_called():
             return False
+
+
+class VariableCallsFilter:
+    """Calls through a variable whose only value is the function
+
+    An import under a ``global`` or ``nonlocal`` declaration gives the function
+    to a variable of another scope, which may hold ``None`` until then.
+    """
+
+    def __init__(self, pyname):
+        self.pyname = pyname
+
+    def __call__(self, occurrence):
+        if occurrence.is_called() and self._holds_function(occurrence.get_pyname()):
+            return True
+
+    def _holds_function(self, variable):
+        if not isinstance(variable, pynames.AssignedName):
+            return False
+        # An annotation may declare the variable without a value.
+        values = [
+            value
+            for value in variable.assignments
+            if not (
+                value.ast_node is None
+                or isinstance(value.ast_node, ast.Constant)
+                and value.ast_node.value is None
+            )
+        ]
+        return bool(values) and all(
+            isinstance(value, pynames.BindingValue)
+            and same_pyname(self.pyname, value.pyname)
+            for value in values
+        )
 
 
 class NoKeywordsFilter:

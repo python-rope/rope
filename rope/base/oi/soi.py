@@ -309,6 +309,10 @@ def _read_binding(node, pymodule):
 
 
 def _assignment_branch_context(assignment, pymodule):
+    if isinstance(assignment, pynames.BindingValue):
+        # As in the scope that owns the name, an import or a definition binds
+        # it whatever branch holds the statement.
+        return ()
     node = assignment.type_hint or assignment.ast_node
     context = pymodule._get_source_binding_index().context_for_node(node)
     if context is not None:
@@ -402,6 +406,8 @@ def _declared_alias_value(assignment, pymodule):
 
 @_ignore_inferred
 def _infer_assignment(assignment, pymodule, *, branch_context=(), source_epoch=False):
+    if isinstance(assignment, pynames.BindingValue):
+        return assignment.pyname.get_object()
     assignment = _declared_alias_value(assignment, pymodule)
     assign_node = assignment.type_hint or assignment.ast_node
     if isinstance(assign_node, ast.pattern):

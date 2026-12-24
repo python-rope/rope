@@ -5,6 +5,7 @@ only after construction, so looking up a decorator cannot recursively build a
 partially published index.  Source identities never contain call-time values.
 """
 
+import re
 import sys
 import typing
 from dataclasses import dataclass
@@ -43,6 +44,10 @@ _NODE_KINDS = {}
 # they hold ``None`` or an AST (``_visit`` skips other values exactly like
 # ``ast.iter_child_nodes``), list fields keep the per-item AST filter.
 _CHILD_SPECS = {}
+
+# A dotted name may hold blanks and line continuations around its dots.
+_DOTTED_NAME = re.compile(r"\w+(?:[\s\\]*\.[\s\\]*\w+)*")
+_LAST_WORD = re.compile(r"\w+\Z")
 
 
 def _classify_node(node):
@@ -282,6 +287,39 @@ class SourceImportLayout:
     level: int
     aliases: tuple[tuple[str, str | None, tuple[int, int]], ...]
     separators: tuple[tuple[int, int], ...]
+
+
+@dataclass(frozen=True)
+class SourceImportName:
+    """The two roles of a name in an import statement.
+
+    `imported` is what the name reads from another module, None for the name
+    after ``as``. `bound` is the variable that the name writes in the importing
+    scope, None when it does not write one (`binds` is false) or when Rope
+    ignores the import. The two differ when the variable has other values, too.
+    `package` holds the imported module of a dotted name.
+    """
+
+    region: tuple[int, int]
+    imported: pynames.PyName | None = None
+    package: pynames.PyName | None = None
+    binds: bool = False
+    bound: pynames.PyName | None = None
+    # Whether a submodule follows the name that the import binds.
+    dotted: bool = False
+
+    @property
+    def pyname(self):
+        """What the name stands for: the variable only if that is all it is."""
+        from rope.refactor.occurrences import same_pyname
+
+        if self.binds and (
+            self.bound is None
+            or self.imported is None
+            or same_pyname(self.imported, self.bound)
+        ):
+            return self.bound
+        return self.imported
 
 
 @dataclass(frozen=True)
@@ -1108,6 +1146,7 @@ class SourceBindingIndex:
         self._node_ids = None
         self._branch_context = ()
         self.token_bindings = []
+        self._import_aliases = {}
         self.source_callables = {}
         self.comprehensions = {}
         self.environments = []
@@ -2509,6 +2548,66 @@ class SourceBindingIndex:
                 return binding
         return None
 
+    def import_name_at(self, offset):
+        """Return the `SourceImportName` whose text holds `offset`, or None.
+
+        The position after the last character of a name belongs to it, too. The
+        module that a ``from`` statement reads is not such a name: it binds
+        nothing.
+        """
+        from rope.base import pynamesdef
+
+        if not self.source[offset : offset + 1].isidentifier():
+            offset -= 1
+        self._materialize_at(offset)
+        for region, node, alias, environment in self._import_aliases.values():
+            if region[0] <= offset < region[1]:
+                break
+        else:
+            return None
+        start, end = region
+        if alias.asname is not None:
+            local = _LAST_WORD.search(self.source, start, end).start()
+            if offset >= local:
+                return SourceImportName(
+                    region, binds=True, bound=environment.lookup(alias.asname)
+                )
+        written = _DOTTED_NAME.match(self.source, start, end)
+        if offset >= written.end():
+            return None
+        binds = alias.asname is None
+        if isinstance(node, ast.ImportFrom):
+            if alias.name == "*":
+                return None
+            origin = pynamesdef.ImportedModule(
+                self.pymodule, node.module or "", node.level
+            )
+            return SourceImportName(
+                region,
+                imported=pynamesdef.ImportedName(origin, alias.name),
+                binds=binds,
+                bound=environment.lookup(alias.name) if binds else None,
+            )
+        parts = alias.name.split(".")
+        depth = self.source.count(".", start, offset)
+        imported, package = (
+            (
+                pynamesdef.ImportedModule(self.pymodule, ".".join(parts[:count]))
+                if count
+                else None
+            )
+            for count in (depth + 1, depth)
+        )
+        binds = binds and depth == 0
+        return SourceImportName(
+            region,
+            imported=imported,
+            package=package,
+            binds=binds,
+            bound=environment.lookup(parts[0]) if binds else None,
+            dotted=binds and len(parts) > 1,
+        )
+
     def callable_for_node(self, node):
         self.context_for_node(node)
         return self.source_callables.get(id(node))
@@ -3160,6 +3259,14 @@ class SourceBindingIndex:
         if node is None:
             return
         self._record(node, environment, owner, role, depth, annotation)
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                self._import_aliases[id(alias)] = (
+                    self._span(alias),
+                    node,
+                    alias,
+                    environment,
+                )
         if isinstance(node, ast.AnnAssign):
             self._visit(node.target, environment, owner, role, depth + 1)
             self._visit(

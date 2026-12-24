@@ -422,22 +422,22 @@ class ScopeNameFinder:
             try:
                 return (None, class_scope.pyobject[name])
             except rope.base.exceptions.AttributeNotFoundError:
-                return (None, None)
+                # A nonlocal declaration gives the name to an outer function.
+                return (None, class_scope.lookup(name))
         # function header
         if self._is_function_name_in_function_header(structural_scope, offset, lineno):
             name = self.worder.get_primary_at(offset).strip()
-            return (None, structural_scope.parent[name])
-        # module in a from statement or an imported name that is aliased
-        if self.worder.is_from_statement_module(
-            offset
-        ) or self.worder.is_import_statement_aliased_module(offset):
+            # A global or nonlocal declaration gives the name to an outer scope.
+            return (None, structural_scope.parent.lookup(name))
+        # module in a from statement
+        if self.worder.is_from_statement_module(offset):
             module = self.worder.get_primary_at(offset)
             module_pyname = self._find_module(module)
             return (None, module_pyname)
-        if self.worder.is_from_aliased(offset):
-            name = self.worder.get_from_aliased(offset)
-        else:
-            name = self.worder.get_primary_at(offset)
+        import_name = index.import_name_at(offset)
+        if import_name is not None:
+            return import_name.package, import_name.pyname
+        name = self.worder.get_primary_at(offset)
         primary, pyname = eval_str2(holding_scope, name)
         from rope.base.sourcebindings import SourceValueName
 

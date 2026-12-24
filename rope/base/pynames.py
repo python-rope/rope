@@ -88,6 +88,19 @@ class AssignmentValue:
         return self.ast_node.lineno
 
 
+class BindingValue(AssignmentValue):
+    """A value that an import, a class or a function gives to an assigned name
+
+    The statement writes a name that another scope owns, through a ``global``
+    or ``nonlocal`` declaration.  `pyname` is what the statement alone binds.
+
+    """
+
+    def __init__(self, ast_node, pyname):
+        super().__init__(ast_node)
+        self.pyname = pyname
+
+
 class EvaluatedName(PyName):
     """A name whose object will be evaluated later"""
 
