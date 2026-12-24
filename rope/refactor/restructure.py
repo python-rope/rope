@@ -3,7 +3,16 @@ from __future__ import annotations
 import warnings
 from typing import Callable, List, Mapping, Optional, Sequence
 
-from rope.base import ast, change, codeanalyze, libutils, taskhandle
+from rope.base import (
+    ast,
+    builtins,
+    change,
+    codeanalyze,
+    libutils,
+    pynames,
+    pyobjects,
+    taskhandle,
+)
 from rope.base.pyobjectsdef import PyModule
 from rope.base.resources import File
 from rope.refactor import patchedast, similarfinder, sourceutils, wildcards
@@ -223,37 +232,38 @@ class Restructure:
         return [imports.import_info for imports in imports.imports]
 
     def make_checks(self, string_checks):
-        """Convert str to str dicts to str to `PyName` or `PyObject` dicts
+        """Return the `checks` for `get_changes`
 
-        This function is here to ease writing a UI.
+        `string_checks` maps a wildcard, or a wildcard and the kind of its
+        check, to a dotted name.  Every name is looked up in the project now,
+        so that a wrong one is reported here.  This function is here to ease
+        writing a UI.
 
         """
-        checks = {}
-        for key, value in string_checks.items():
-            _, kind = self._split_check(key)
-            pyname = wildcards.evaluate_constraint(self.project, value)
-            if pyname is None:
+        for key, name in string_checks.items():
+            self._split_check(key)
+            if wildcards.evaluate_constraint(self.project, name) is None:
                 raise similarfinder.BadNameInCheckError(
-                    f"Check <{key}> needs a name inside a module, not <{value}>"
+                    f"Check <{key}> needs a name inside a module, not <{name}>"
                 )
-            checks[key] = pyname if kind == "name" else pyname.get_object()
-        return checks
+        return dict(string_checks)
 
     def _add_checks(self, checks):
         """Return `args` with every check added to its wildcard's constraints"""
         args = dict(self.args)
         for key, expected in checks.items():
             name, kind = self._split_check(key)
+            check = kind, self._get_checked_name(key, kind, expected)
             constraints = args.get(name, "")
             if not isinstance(constraints, (tuple, list)):
-                args[name] = self._constrain(constraints, kind, expected)
+                args[name] = self._constrain(constraints, *check)
                 continue
             wildcard, constraints = constraints
             if wildcard != "default":
                 raise similarfinder.BadNameInCheckError(
                     f"Check <{key}> does not apply to the <{wildcard}> wildcard"
                 )
-            args[name] = wildcard, self._constrain(constraints, kind, expected)
+            args[name] = wildcard, self._constrain(constraints, *check)
         return args
 
     @staticmethod
@@ -265,13 +275,35 @@ class Restructure:
             raise similarfinder.BadNameInCheckError(f"Unknown kind of check <{key}>")
         return name, kind
 
-    def _constrain(self, constraints, kind, expected):
-        if isinstance(constraints, (str, dict)):
-            parsed = wildcards.parse_arg(constraints) if constraints else {}
-            return {**parsed, kind: expected}
-        return tuple(
-            self._constrain(alternative, kind, expected) for alternative in constraints
+    @staticmethod
+    def _get_checked_name(key, kind, expected):
+        """Return the dotted name of a check
+
+        A name, unlike an object, means the same in every project of a
+        multi-project refactoring and after the project has changed.
+
+        """
+        if isinstance(expected, str):
+            return expected
+        if isinstance(expected, pynames.PyName) and (
+            kind != "name" or isinstance(expected, pynames.DefinedName)
+        ):
+            expected = expected.get_object()
+        if isinstance(expected, (builtins.BuiltinClass, builtins.BuiltinFunction)) or (
+            isinstance(expected, pyobjects.PyDefinedObject)
+            and expected.parent is not None
+        ):
+            return similarfinder._pydefined_to_str(expected)
+        raise similarfinder.BadNameInCheckError(
+            f"Check <{key}> needs a dotted name, or an object defined by one"
         )
+
+    def _constrain(self, constraints, kind, name):
+        if isinstance(constraints, dict):
+            return {**constraints, kind: name}
+        if isinstance(constraints, str):
+            return ",".join(filter(None, (constraints, f"{kind}={name}")))
+        return tuple(self._constrain(choice, kind, name) for choice in constraints)
 
 
 def replace(code, pattern, goal):

@@ -35,6 +35,7 @@ class Rename:
             self.old_instance, self.old_pyname = evaluate.eval_location2(
                 this_pymodule, offset
             )
+            self._prefer_project_variable(this_pymodule, offset)
             if self.old_pyname is None:
                 raise exceptions.RefactoringError(
                     "Rename refactoring should be performed"
@@ -51,6 +52,25 @@ class Rename:
                 self.old_name = resource.name
             else:
                 self.old_name = resource.name[:-3]
+
+    def _prefer_project_variable(self, pymodule, offset):
+        """Rename the variable that an import writes, not an external object
+
+        A name in an import statement stands for the imported object when the
+        variable has other values, too. Only a declaration of the project can
+        be renamed.
+        """
+        name = pymodule.get_source_binding_index().import_name_at(offset)
+        if name is None or name.bound is None or self.old_pyname is name.bound:
+            return
+        module, _ = name.imported.get_definition_location()
+        resource = None if module is None else module.get_resource()
+        if (
+            resource is None
+            or resource.project != self.project
+            or self.project.is_ignored(resource)
+        ):
+            self.old_pyname = name.bound
 
     def get_old_name(self):
         return self.old_name
@@ -193,7 +213,7 @@ class Rename:
                 continue
             for alias in names:
                 start, _ = lines[alias]
-                yield start, alias.asname is None
+                yield start
 
     def validate_changes(
         self,
@@ -224,7 +244,10 @@ class Rename:
             return resource in resources
 
     def _is_renaming_a_module(self):
-        return isinstance(self.old_pyname.get_object(), pyobjects.AbstractModule)
+        # A variable that holds a module is not the module.
+        return not isinstance(
+            self.old_pyname, (pynames.AssignedName, pynames.ParameterName)
+        ) and isinstance(self.old_pyname.get_object(), pyobjects.AbstractModule)
 
     def is_method(self):
         pyname = self.old_pyname
@@ -324,7 +347,11 @@ def rename_in_module(
     writes=True,
     preserve_imports=None,
 ):
-    """Returns the changed source or `None` if there is no changes"""
+    """Returns the changed source or `None` if there is no changes
+
+    `preserve_imports` holds the offsets of the imported names whose
+    declarations keep the old name.
+    """
     if resource is not None:
         source_code = resource.read()
     else:
@@ -343,17 +370,52 @@ def rename_in_module(
         ):
             continue
         if region is None or region[0] <= start < region[1]:
-            replacement = new_name
-            if preserve_imports is not None and occurrence.is_in_import_statement():
-                if preserved_imports is None:
-                    preserved_imports = dict(preserve_imports)
-                if start in preserved_imports:
-                    if not preserved_imports[start]:
-                        continue
-                    if source_code[start:end] != new_name:
-                        replacement = source_code[start:end] + " as " + new_name
-            change_collector.add_change(start, end, replacement)
+            name = occurrence.get_import_name()
+            if name is None or (replace_primary and name.pyname is name.bound):
+                change_collector.add_change(start, end, new_name)
+                continue
+            if preserved_imports is None:
+                preserved_imports = frozenset(preserve_imports or ())
+            for change in _rename_import_name(
+                name,
+                (start, end),
+                source_code[start:end],
+                new_name,
+                occurrences_finder,
+                start in preserved_imports,
+            ):
+                change_collector.add_change(*change)
     return change_collector.get_changed()
+
+
+def _rename_import_name(name, region, old_name, new_name, finder, preserved):
+    """Yield the changes that rename one name of an import statement
+
+    The name stands for the imported object and for the variable that the
+    import writes. When only one of them gets the new name, an ``as`` clause
+    keeps the two apart.
+    """
+    imported = name.imported is not None and finder.refers_to(name.imported)
+    bound = name.binds and finder.refers_to(name.bound)
+    if not imported and not bound:
+        # The caller accepted an occurrence whose target is not certain.
+        imported, bound = name.imported is not None, name.binds
+    if preserved:
+        imported = False
+    provider = new_name if imported else old_name
+    variable = new_name if bound else old_name
+    if name.imported is None:
+        yield (*region, variable)
+    elif not name.binds or provider == variable:
+        yield (*region, provider)
+    elif name.dotted:
+        # ``import a.b as c`` binds the submodule, so the package needs a
+        # clause of its own.
+        end = name.region[1]
+        yield (*region, provider)
+        yield end, end, f", {provider} as {variable}"
+    else:
+        yield (*region, f"{provider} as {variable}")
 
 
 def _is_local(pyname):
