@@ -33,6 +33,10 @@ Open follow-ups for the `marlon-costa-dc/rope` fork. Update this file whenever a
   2026-12-01 (lane `sync/upstream-1.16.0-20261201`), then upstream master at
   `3ca750b8` on 2026-12-11 (merge commit `92917598` of the fork). The fork
   version is 1.15.2+dc.14.
+- Rename gate, run on 2026-12-24 with 1.15.2+dc.14:
+  `python -W error bench/bench_rope.py --corpus stdlib` over the 5,365 files of
+  the Python 3.13.18 standard library returned 0, and `rename_email` and
+  `rename_all` reported zero errors.
 
 ## Fork CI execution
 
