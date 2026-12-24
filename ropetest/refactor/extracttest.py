@@ -27,7 +27,10 @@ class ExtractMethodTest(unittest.TestCase):
         return testmod.read()
 
     def do_extract_variable(self, source_code, start, end, extracted, **kwds):
-        testmod = testutils.create_module(self.project, "testmod")
+        testmod = self.project.get_file("testmod.py")
+        if not testmod.exists():
+            # A test can call this for several sources.
+            testmod.create()
         testmod.write(source_code)
         extractor = extract.ExtractVariable(self.project, testmod, start, end)
         self.project.do(extractor.get_changes(extracted, **kwds))
@@ -1121,6 +1124,169 @@ class ExtractMethodTest(unittest.TestCase):
                 a_var = {}
                 new_var = a_var
                 new_var.keys()
+        """)
+        self.assertEqual(expected, refactored)
+
+    def _assert_extract_variable_refused(self, code, selected, message, **kwds):
+        start = code.index(selected)
+        with self.assertRaisesRegex(rope.base.exceptions.RefactoringError, message):
+            self.do_extract_variable(
+                code, start, start + len(selected), "new_var", **kwds
+            )
+
+    def test_extract_variable_using_a_name_of_the_comprehension_around(self):
+        for expression, selected, name in [
+            ("[get(u) for u in us]", "get(u)", "u"),
+            ("[u + 1 for u in us]", "u + 1", "u"),
+            ("sum(get(u) for u in us)", "get(u)", "u"),
+            ("{get(u) for u in us}", "get(u)", "u"),
+            ("{get(u): 1 for u in us}", "get(u)", "u"),
+            ("{1: get(u) for u in us}", "get(u)", "u"),
+            ("[1 for u in us if get(u)]", "get(u)", "u"),
+            ("[v for u in us for v in get(u)]", "get(u)", "u"),
+            ("[get(b, c) for a, (b, *c) in us]", "get(b, c)", "b, c"),
+            ("[[get(u) for v in us] for u in us]", "get(u)", "u"),
+            ("[[v for v in get(u)] for u in us]", "get(u)", "u"),
+            ("[[u + v for v in us] for u in us]", "[u + v for v in us]", "u"),
+            ("[[u for u in get(u)] for u in us]", "[u for u in get(u)]", "u"),
+            ("[f'{get(u)}' for u in us]", "get(u)", "u"),
+            ("[\n    get(u)\n    for u in us\n]", "get(u)", "u"),
+        ]:
+            with self.subTest(expression=expression, selected=selected):
+                self._assert_extract_variable_refused(
+                    f"us = [1, 2]\nresult = {expression}\n",
+                    selected,
+                    f"comprehension or lambda around it: {name}\\.$",
+                )
+
+    def test_extract_variable_using_a_parameter_of_the_lambda_around(self):
+        for expression, selected, name in [
+            ("lambda u: get(u)", "get(u)", "u"),
+            ("lambda *us, **ks: get(us, ks)", "get(us, ks)", "us, ks"),
+            ("lambda u: [get(u) for v in us]", "get(u)", "u"),
+            ("[lambda: get(u) for u in us]", "get(u)", "u"),
+        ]:
+            with self.subTest(expression=expression, selected=selected):
+                self._assert_extract_variable_refused(
+                    f"us = [1, 2]\nresult = {expression}\n",
+                    selected,
+                    f"comprehension or lambda around it: {name}\\.$",
+                )
+
+    def test_extract_variable_using_a_comprehension_name_in_other_scopes(self):
+        message = "comprehension or lambda around it: u\\.$"
+        function = dedent("""\
+            def f(us, u):
+                return [get(u) for u in us]
+        """)
+        self._assert_extract_variable_refused(function, "get(u)", message)
+        self._assert_extract_variable_refused(
+            function, "get(u)", message, global_=True
+        )
+        class_body = dedent("""\
+            class C:
+                attr = [get(u) for u in us]
+        """)
+        self._assert_extract_variable_refused(class_body, "get(u)", message)
+        coroutine = dedent("""\
+            async def f(us):
+                return [await get(u) for u in us]
+        """)
+        self._assert_extract_variable_refused(coroutine, "await get(u)", message)
+
+    def test_extract_variable_using_a_name_assigned_earlier_in_the_statement(self):
+        message = "earlier in the same statement \\(:= operator\\): y\\.$"
+        for statement in [
+            "return (y := us) and get(y)",
+            "return call(y := us, get(y))",
+            "if (y := us) and get(y): pass",
+            "return (\n        (y := us)\n        and get(y)\n    )",
+            "return lambda: (y := us) and get(y)",
+        ]:
+            with self.subTest(statement=statement):
+                self._assert_extract_variable_refused(
+                    f"def f(us):\n    {statement}\n", "get(y)", message
+                )
+
+    def test_extract_variable_not_using_names_bound_in_the_statement(self):
+        for expression, selected in [
+            ("[get(us) for u in us]", "get(us)"),
+            ("[a.u for u in us]", "a.u"),
+            ("[get(u=1) for u in us]", "get(u=1)"),
+            ("[u for u in get(u)]", "get(u)"),
+            ("[u for u in us] + get(u)", "get(u)"),
+            ("get([u for u in us])", "[u for u in us]"),
+            ("[[u for u in range(3)] for u in us]", "[u for u in range(3)]"),
+            ("[(lambda u: u)(u) for u in us]", "lambda u: u"),
+            ("[\n    u\n    for u in\n    get(u)\n]", "get(u)"),
+            ("lambda u=get(u): u", "get(u)"),
+            ("lambda u: get(us)", "get(us)"),
+            ("get(lambda u: u)", "lambda u: u"),
+            ("(y := us) and get(us)", "get(us)"),
+            ("(y := get(y))", "get(y)"),
+            ("get(y) + (y := 1)", "get(y)"),
+            ("(lambda: (y := 1))() + get(y)", "get(y)"),
+        ]:
+            with self.subTest(expression=expression, selected=selected):
+                code = f"result = {expression}\n"
+                start = code.index(selected)
+                end = start + len(selected)
+                refactored = self.do_extract_variable(code, start, end, "new_var")
+                expected = (
+                    f"new_var = {selected}\n{code[:start]}new_var{code[end:]}"
+                )
+                self.assertEqual(expected, refactored)
+
+    def test_extract_variable_using_a_name_assigned_in_the_statement_before(self):
+        code = dedent("""\
+            def f(us):
+                if (y := us):
+                    return get(y)
+        """)
+        start = code.index("get(y)")
+        refactored = self.do_extract_variable(code, start, start + 6, "new_var")
+        expected = dedent("""\
+            def f(us):
+                if (y := us):
+                    new_var = get(y)
+                    return new_var
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_variable_and_similar_expressions_with_rebound_names(self):
+        code = dedent("""\
+            def f(us, u):
+                a = [get(u) for u in us]
+                b = get(u)
+                c = [u for u in get(u)]
+                d = lambda u: get(u)
+                e = [get(u) for v in us]
+        """)
+        start = code.index("b = get(u)") + 4
+        refactored = self.do_extract_variable(
+            code, start, start + 6, "new_var", similar=True
+        )
+        expected = dedent("""\
+            def f(us, u):
+                a = [get(u) for u in us]
+                new_var = get(u)
+                b = new_var
+                c = [u for u in new_var]
+                d = lambda u: get(u)
+                e = [new_var for v in us]
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_variable_and_similar_names_keeps_comprehension_targets(self):
+        code = dedent("""\
+            a = u
+            b = [u for u in us]
+        """)
+        refactored = self.do_extract_variable(code, 4, 5, "new_var", similar=True)
+        expected = dedent("""\
+            new_var = u
+            a = new_var
+            b = [u for u in us]
         """)
         self.assertEqual(expected, refactored)
 
