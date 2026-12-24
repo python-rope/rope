@@ -2792,6 +2792,27 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
+    def test_extract_await_adds_no_parens_for_the_next_statement(self):
+        code = dedent("""\
+            async def main(url):
+                page = read(await get(url))
+                (head, body) = page
+                return head
+        """)
+        selected = "read(await get(url))"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            async def main(url):
+                page = await extracted(url)
+                (head, body) = page
+                return head
+
+            async def extracted(url):
+                return read(await get(url))
+        """)
+        self.assertEqual(expected, refactored)
+
     def test_extract_async_comprehension(self):
         code = dedent("""\
             async def main(urls):

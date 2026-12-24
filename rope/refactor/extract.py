@@ -323,6 +323,11 @@ class _ExtractPerformer:
     def _needs_parens(self, start, end):
         """Would the code around the call be read as a part of its ``await``"""
         source = self.info.source
+        # The next statement can start with a bracket too.
+        last_line = self.info.logical_lines.logical_line_in(
+            self.info.lines.get_line_number(end)
+        )[1]
+        statement_end = self.info.lines.get_line_end(last_line)
         # Inside brackets there can be comments and new lines as well.
         space = r"(?:\s|\\\r?\n|#[^\n]*\n)"
         return (
@@ -330,7 +335,7 @@ class _ExtractPerformer:
             and self.info.one_line
             and self.info.awaiting
             and (
-                re.match(space + r"*[.(\[]", source[end:])
+                re.match(space + r"*[.(\[]", source[end:statement_end])
                 or re.search(r"\bawait" + space + "+$", source[:start])
             )
         )
