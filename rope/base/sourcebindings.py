@@ -2970,8 +2970,11 @@ class SourceBindingIndex:
 
     def _class_lexical_symbols(self, node):
         cached = self._class_symbols.get(id(node))
-        if cached is not None:
-            return cached
+        if cached is None:
+            cached = self._class_symbols[id(node)] = self._lexical_symbols(node.body)
+        return cached
+
+    def _lexical_symbols(self, statements):
         names, globals_, nonlocals = set(), set(), set()
 
         def visit(expression):
@@ -3044,11 +3047,9 @@ class SourceBindingIndex:
             for child in ast.iter_child_nodes(expression):
                 visit(child)
 
-        for statement in node.body:
+        for statement in statements:
             visit(statement)
-        result = names, globals_, nonlocals
-        self._class_symbols[id(node)] = result
-        return result
+        return names, globals_, nonlocals
 
     def _class_binding_before(self, node, name, expression):
         status = "absent"
@@ -3134,19 +3135,7 @@ class SourceBindingIndex:
                 ):
                     status = "absent"
                 continue
-            if any(
-                (
-                    isinstance(child, ast.Name)
-                    and child.id == name
-                    and isinstance(child.ctx, (ast.Store, ast.Del))
-                )
-                or (
-                    isinstance(child, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar))
-                    and child.name == name
-                )
-                or (isinstance(child, ast.MatchMapping) and child.rest == name)
-                for child in ast.walk(statement)
-            ):
+            if name in self._lexical_symbols([statement])[0]:
                 status = "ambiguous"
         return status
 
