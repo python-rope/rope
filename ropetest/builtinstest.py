@@ -1,9 +1,52 @@
+import gc
 import unittest
+import weakref
 from textwrap import dedent
 
 from rope.base import builtins, libutils, pyobjects
 from rope.base.builtins import Dict
 from ropetest import testutils
+
+
+class GeneratedBuiltinLifetimeTest(unittest.TestCase):
+    SOURCE = dedent("""\
+        class Item:
+            pass
+
+        items = [Item()]
+        pairs = {"key": Item()}
+        couple = (Item(), Item())
+        unique = {Item()}
+        walked = iter(items)
+        made = (item for item in items)
+        for item in items:
+            chosen = item
+    """)
+
+    def test_closed_project_is_released(self):
+        project = testutils.sample_project()
+        try:
+            mod = testutils.create_module(project, "mod")
+            mod.write(self.SOURCE)
+            pymod = project.get_pymodule(mod)
+            item = pymod["Item"].get_object()
+            self.assertIs(item, pymod["chosen"].get_object().get_type())
+            for name in ("items", "pairs", "couple", "unique", "walked", "made"):
+                pymod[name].get_object().get_type().get_attributes()
+            released = weakref.ref(project)
+        finally:
+            testutils.remove_project(project)
+        del project, mod, pymod, item
+        gc.collect()
+        self.assertIsNone(released())
+
+    def test_builtin_in_use_keeps_its_identity(self):
+        holding = pyobjects.PyObject(builtins.get_str_type())
+        held = builtins.get_list_type(holding)
+        gc.collect()
+        self.assertIs(held, builtins.get_list_type(holding))
+        other = pyobjects.PyObject(builtins.get_str_type())
+        self.assertIsNot(held, builtins.get_list_type(other))
 
 
 class BuiltinTypesTest(unittest.TestCase):

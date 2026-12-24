@@ -6,6 +6,7 @@ import io
 import sys
 import types
 import typing
+import weakref
 from functools import partial
 
 import rope.base.evaluate
@@ -466,16 +467,19 @@ def _object_attributes(obj, parent):
 def _create_builtin_type_getter(cls):
     def _get_builtin(*args):
         if not hasattr(cls, "_generated"):
-            cls._generated = {}
+            cls._generated = weakref.WeakValueDictionary()
         # Identity-keyed: plain ``PyObject``s hash and compare by type,
         # so a value-keyed cache collapses distinct inferred objects
         # (each module's own ``TypeVar``/``TypeVarTuple``) onto one
         # cached builtin.  The cached instance holds its arguments
         # strongly, so an id cannot be reused while its entry lives.
+        # The cache holds the instance weakly: through its arguments it
+        # reaches their whole project, which must die with its last user.
         key = tuple(id(arg) for arg in args)
-        if key not in cls._generated:
-            cls._generated[key] = cls(*args)
-        return cls._generated[key]
+        generated = cls._generated.get(key)
+        if generated is None:
+            generated = cls._generated[key] = cls(*args)
+        return generated
 
     return _get_builtin
 
