@@ -193,6 +193,18 @@ class SuiteTest(unittest.TestCase):
         """))
         self.assertEqual(3, suites.find_visible_for_suite(root, [2, 3]))
 
+    def test_not_ignoring_class_bodies(self):
+        root = source_suite_tree(dedent("""\
+            @deco
+            class C():
+                b = 1
+                def f():
+                    pass
+            a = 1
+        """))
+        self.assertEqual(1, suites.find_visible_for_suite(root, [3, 6]))
+        self.assertEqual(6, suites.find_visible_for_suite(root, [5, 6]))
+
     def test_ignoring_classes(self):
         root = source_suite_tree(dedent("""\
             a = 1
