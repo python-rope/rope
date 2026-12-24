@@ -46,6 +46,32 @@ class MultiProjectRefactoringTest(unittest.TestCase):
             self.mod2.read(),
         )
 
+    def test_renaming_a_module_keeps_sibling_imports_valid(self):
+        for resource_name in ("owner.py", "owner"):
+            with self.subTest(resource_name=resource_name):
+                name = f"pkg_{resource_name.partition('.')[2] or 'folder'}"
+                package = testutils.create_package(self.project1, name)
+                if resource_name.endswith(".py"):
+                    resource = testutils.create_module(self.project1, "owner", package)
+                else:
+                    resource = testutils.create_package(
+                        self.project1, "owner", package
+                    ).get_child("__init__.py")
+                self.project2.prefs.add("python_path", self.project1.address)
+                self.mod2.write(f"from {name} import owner\nvalue = owner\n")
+                renamer = multiproject.MultiProjectRefactoring(
+                    rename.Rename, [self.project2]
+                )(self.project1, resource)
+                multiproject.perform(renamer.get_all_changes("meaningful"))
+                self.assertFalse(package.has_child(resource_name))
+                self.assertTrue(
+                    package.has_child(resource_name.replace("owner", "meaningful"))
+                )
+                self.assertEqual(
+                    f"from {name} import meaningful\nvalue = meaningful\n",
+                    self.mod2.read(),
+                )
+
     def test_move(self):
         self.mod1.write(dedent("""\
             def a_func():
