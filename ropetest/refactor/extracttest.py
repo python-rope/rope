@@ -3005,6 +3005,201 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
+    def test_extract_method_in_classmethods_using_cls(self):
+        code = dedent("""\
+            class AClass:
+                @classmethod
+                def create(cls, name):
+                    return cls.build(name) + 1
+        """)
+        selected = "cls.build(name)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            class AClass:
+                @classmethod
+                def create(cls, name):
+                    return cls.extracted(name) + 1
+
+                @classmethod
+                def extracted(cls, name):
+                    return cls.build(name)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_statements_in_classmethods_using_cls(self):
+        code = dedent("""\
+            class AClass:
+                @classmethod
+                def create(cls, name):
+                    result = cls(name)
+                    result.save()
+                    return result
+        """)
+        start, end = self._convert_line_range_to_offset(code, 4, 5)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            class AClass:
+                @classmethod
+                def create(cls, name):
+                    result = cls.extracted(name)
+                    return result
+
+                @classmethod
+                def extracted(cls, name):
+                    result = cls(name)
+                    result.save()
+                    return result
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_method_in_classmethods_with_another_name_for_cls(self):
+        code = dedent("""\
+            class AClass:
+                @classmethod
+                def create(klass, /, name):
+                    return klass.build(name) + 1
+        """)
+        selected = "klass.build(name)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            class AClass:
+                @classmethod
+                def create(klass, /, name):
+                    return klass.extracted(name) + 1
+
+                @classmethod
+                def extracted(klass, name):
+                    return klass.build(name)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_method_in_classmethods_with_only_star_args(self):
+        code = dedent("""\
+            class AClass:
+                @classmethod
+                def create(*args):
+                    return len(args) + 1
+        """)
+        selected = "len(args)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            class AClass:
+                @classmethod
+                def create(*args):
+                    return AClass.extracted(args) + 1
+
+                @classmethod
+                def extracted(cls, args):
+                    return len(args)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_similar_in_classmethods_only_replaces_the_same_class(self):
+        code = dedent("""\
+            class AClass:
+                @classmethod
+                def create(cls, name):
+                    return cls.build(name) + 1
+
+                @classmethod
+                def create_all(cls, name, other):
+                    return [cls.build(name), other.build(name)]
+
+                def create_again(self, name):
+                    return [AClass.build(name), self.build(name)]
+        """)
+        selected = "cls.build(name)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted", similar=True)
+        expected = dedent("""\
+            class AClass:
+                @classmethod
+                def create(cls, name):
+                    return cls.extracted(name) + 1
+
+                @classmethod
+                def extracted(cls, name):
+                    return cls.build(name)
+
+                @classmethod
+                def create_all(cls, name, other):
+                    return [cls.extracted(name), other.build(name)]
+
+                def create_again(self, name):
+                    return [AClass.extracted(name), self.build(name)]
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_global_function_from_classmethods(self):
+        code = dedent("""\
+            class AClass:
+                @classmethod
+                def create(cls, name):
+                    return cls.build(name) + 1
+        """)
+        selected = "cls.build(name)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted", global_=True)
+        expected = dedent("""\
+            class AClass:
+                @classmethod
+                def create(cls, name):
+                    return extracted(cls, name) + 1
+
+            def extracted(cls, name):
+                return cls.build(name)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_global_function_from_staticmethods(self):
+        code = dedent("""\
+            class AClass:
+                @staticmethod
+                def add(number):
+                    return number + 1
+        """)
+        selected = "number + 1"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted", global_=True)
+        expected = dedent("""\
+            class AClass:
+                @staticmethod
+                def add(number):
+                    return extracted(number)
+
+            def extracted(number):
+                return number + 1
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_from_nested_function_in_classmethods(self):
+        code = dedent("""\
+            class AClass:
+                @classmethod
+                def create(cls):
+                    def build(name):
+                        return cls(name) + 1
+                    return build
+        """)
+        selected = "cls(name)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            class AClass:
+                @classmethod
+                def create(cls):
+                    def build(name):
+                        return extracted(name) + 1
+
+                    def extracted(name):
+                        return cls(name)
+                    return build
+        """)
+        self.assertEqual(expected, refactored)
+
     def test_extract_from_function_to_classmethod_raises_exception(self):
         code = dedent("""\
             def first_method():
