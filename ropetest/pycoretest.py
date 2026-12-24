@@ -1063,6 +1063,39 @@ class PyCoreInProjectsTest(unittest.TestCase):
         c_class = scope["C"].get_object()
         self.assertTrue("var" in c_class)
 
+    def test_kind_of_methods_with_aliased_decorators(self):
+        code = dedent("""\
+            cm = classmethod
+            class AClass:
+                sm = staticmethod
+                @cm
+                def a_classmethod(cls):
+                    pass
+                @sm
+                def a_staticmethod():
+                    pass
+                @unknown
+                def a_method(self):
+                    pass
+                def __new__(cls):
+                    pass
+        """)
+        a_class = libutils.get_string_module(self.project, code)["AClass"].get_object()
+        kinds = {
+            name: a_class[name].get_object().get_kind()
+            for name in ("a_classmethod", "a_staticmethod", "a_method", "__new__")
+        }
+        self.assertEqual(
+            {
+                "a_classmethod": "classmethod",
+                "a_staticmethod": "staticmethod",
+                "a_method": "method",
+                # The callers of `__new__` pass the class explicitly.
+                "__new__": "method",
+            },
+            kinds,
+        )
+
     def test_self_in_methods_with_decorators(self):
         code = dedent("""\
             class Sample(object):

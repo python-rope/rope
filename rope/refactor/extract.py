@@ -3,11 +3,18 @@ from contextlib import contextmanager
 from itertools import chain
 from typing import Dict
 
-from rope.base import ast, codeanalyze
+from rope.base import ast, codeanalyze, pynamesdef
 from rope.base.change import ChangeContents, ChangeSet
 from rope.base.exceptions import RefactoringError
 from rope.base.utils.datastructures import OrderedSet
-from rope.refactor import patchedast, similarfinder, sourceutils, suites, usefunction
+from rope.refactor import (
+    patchedast,
+    similarfinder,
+    sourceutils,
+    suites,
+    usefunction,
+    wildcards,
+)
 
 
 # Extract refactoring has lots of special cases.  I tried to split it
@@ -273,6 +280,14 @@ class _ExtractInfo:
             self._awaiting = _AwaitFinder.has_await(self._parsed_extracted)
         return self._awaiting
 
+    @property
+    def using_super(self):
+        """Can the extracted piece use the first argument through ``super()``"""
+        return any(
+            isinstance(node, ast.Name) and node.id == "super"
+            for node in ast.walk(self._parsed_extracted)
+        )
+
 
 class _ExtractCollector:
     """Collects information needed for performing the extract"""
@@ -344,7 +359,10 @@ class _ExtractPerformer:
 
     def _find_matches(self, collector):
         regions = self._where_to_search()
-        finder = similarfinder.SimilarFinder(self.info.pymodule)
+        wildcard = _ClassWildcard(self.info.project)
+        finder = similarfinder.SimilarFinder(
+            self.info.pymodule, {wildcard.get_name(): wildcard}
+        )
         matches = []
         for start, end in regions:
             region_matches = finder.get_matches(
@@ -375,6 +393,9 @@ class _ExtractPerformer:
                 class_scope = self.info.scope.parent
                 regions = []
                 method_kind = _get_function_kind(self.info.scope)
+                if method_kind == "classmethod" and self.info.using_super:
+                    # In other methods, `super()` can be bound to something else.
+                    return [self.info.scope_region]
                 for scope in class_scope.get_scopes():
                     if (
                         method_kind == "method"
@@ -567,7 +588,9 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
             return self.info.kind
         if self._extacting_from_staticmethod():
             return "staticmethod"
-        elif self._extracting_from_classmethod():
+        elif (
+            self._extracting_from_classmethod() and not self._extracting_staticmethod()
+        ):
             return "classmethod"
         return self.info.kind
 
@@ -620,7 +643,7 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
             if _get_function_kind(self.info.scope) == "method":
                 return {self._get_self_name(): {"type": enclosing_class}}
             if self._extracting_from_classmethod() and self.info.similar:
-                return {self._get_self_name(): {"object": enclosing_class}}
+                return {self._get_scope_cls_name(): {"object": enclosing_class}}
         return {}
 
     def _create_info_collector(self):
@@ -692,9 +715,7 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
 
     def _get_scope_cls_name(self):
         if self._extracting_from_classmethod():
-            arguments = self.info.scope.pyobject.get_ast().args
-            for arg in arguments.posonlyargs + arguments.args:
-                return arg.arg
+            return _get_first_parameter(self.info.scope.pyobject)
 
     def _get_scope_self_name(self):
         if self.info.scope.pyobject.get_kind() == "staticmethod":
@@ -714,9 +735,14 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
         prefix = ""
         if self.info.method and not self.info.make_global:
             cls_name = self._get_scope_cls_name()
-            if cls_name in args:
+            if (
+                cls_name
+                and self._extracting_classmethod()
+                and (cls_name in args or self.info.using_super)
+            ):
                 # Not the name of the class: `cls` can be a subclass.
-                args.remove(cls_name)
+                if cls_name in args:
+                    args.remove(cls_name)
                 prefix = cls_name + "."
             elif self._extracting_staticmethod() or self._extracting_classmethod():
                 prefix = self.info.scope.parent.pyobject.get_name() + "."
@@ -1235,8 +1261,48 @@ class _AwaitFinder(ast.RopeNodeVisitor):
         self._FunctionDef(node)
 
 
+class _ClassWildcard(wildcards.DefaultWildcard):
+    """Finds the class also in the first argument of methods like `__new__`
+
+    It is inferred to be an instance there.
+    """
+
+    def matches(self, suspect, arg=""):
+        if "object" in arg and self._is_cls(suspect, arg["object"]):
+            return True
+        return super().matches(suspect, arg)
+
+    def _is_cls(self, suspect, pyclass):
+        node = suspect.node
+        if not isinstance(node, ast.Name):
+            return False
+        scope = suspect.pymodule.get_scope().get_inner_scope_for_line(node.lineno)
+        pyname = scope.lookup(node.id)
+        return (
+            isinstance(pyname, pynamesdef.ParameterName)
+            and pyname.pyfunction.parent == pyclass
+            and _get_function_kind(pyname.pyfunction.get_scope()) == "classmethod"
+            and _get_first_parameter(pyname.pyfunction) == node.id
+        )
+
+
+# Python passes the class to these methods even if they have no decorator.
+_IMPLICIT_CLASSMETHODS = ("__new__", "__init_subclass__", "__class_getitem__")
+
+
 def _get_function_kind(scope):
-    return scope.pyobject.get_kind()
+    kind = scope.pyobject.get_kind()
+    # `get_kind()` does not do this, as `__new__` is a static method for its
+    # callers: they have to pass the class, like in `super().__new__(cls)`.
+    if kind == "method" and scope.pyobject.get_name() in _IMPLICIT_CLASSMETHODS:
+        return "classmethod"
+    return kind
+
+
+def _get_first_parameter(pyfunction):
+    arguments = pyfunction.get_ast().args
+    for arg in arguments.posonlyargs + arguments.args:
+        return arg.arg
 
 
 def _parse_text(body):
