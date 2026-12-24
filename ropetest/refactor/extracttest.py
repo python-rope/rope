@@ -2209,6 +2209,97 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
+    def test_extract_augmented_assignment_in_class_body(self):
+        code = dedent("""\
+            class A:
+                x = 1
+                x += 2
+        """)
+        selected = "x += 2"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+
+            def extracted(x):
+                x += 2
+                return x
+
+            class A:
+                x = 1
+                x = extracted(x)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_definitions_in_class_body_returns_them(self):
+        code = dedent("""\
+            class A:
+                y = 1
+                def f(self, a=y):
+                    b = y
+                async def g(self):
+                    pass
+                class B:
+                    c = 1
+                z = 2
+        """)
+        start, end = code.index("def f"), code.index("    z = 2")
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+
+            def extracted(y):
+                def f(self, a=y):
+                    b = y
+                async def g(self):
+                    pass
+                class B:
+                    c = 1
+                return f, g, B
+
+            class A:
+                y = 1
+                f, g, B = extracted(y)
+                z = 2
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_match_in_class_body_returns_captured_names(self):
+        code = dedent("""\
+            class A:
+                a = b = c = d = 0
+                match get(1):
+                    case {1: 2, **a}:
+                        pass
+                    case [1, *b]:
+                        pass
+                    case [2, _] as c:
+                        pass
+                    case d:
+                        pass
+                z = 2
+        """)
+        start, end = code.index("match"), code.index("    z = 2")
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+
+            def extracted(a, b, c, d):
+                match get(1):
+                    case {1: 2, **a}:
+                        pass
+                    case [1, *b]:
+                        pass
+                    case [2, _] as c:
+                        pass
+                    case d:
+                        pass
+                return a, b, c, d
+
+            class A:
+                a = b = c = d = 0
+                a, b, c, d = extracted(a, b, c, d)
+                z = 2
+        """)
+        self.assertEqual(expected, refactored)
+
     def test_extract_similar_in_class_body_and_before_the_class(self):
         code = dedent("""\
             @deco
