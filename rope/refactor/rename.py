@@ -28,6 +28,7 @@ class Rename:
         """If `offset` is None, the `resource` itself will be renamed"""
         self.project = project
         self.resource = resource
+        self._declaring = resource
         if offset is not None:
             self.old_name = worder.get_name_at(self.resource, offset)
             this_pymodule = self.project.get_pymodule(self.resource)
@@ -42,6 +43,7 @@ class Rename:
         else:
             if not resource.is_folder() and resource.name == "__init__.py":
                 resource = resource.parent
+            self._declaring = resource.parent
             dummy_pymodule = libutils.get_string_module(self.project, "")
             self.old_instance = None
             self.old_pyname = pynames.ImportedModule(dummy_pymodule, resource=resource)
@@ -179,14 +181,15 @@ class Rename:
                 else None
             )
             if imported_resource is not None and (
-                imported_resource == self.resource
+                imported_resource == self._declaring
                 or (
                     imported_resource.project == self.project
                     and not self.project.is_ignored(imported_resource)
                 )
             ):
-                # The rename starts at the declaration this import names, so
-                # the import follows it even when that module is external.
+                # The rename starts at the declaration this import names (for a
+                # module, its package), so the import follows it even when that
+                # declaration is external.
                 continue
             for alias in names:
                 start, _ = lines[alias]

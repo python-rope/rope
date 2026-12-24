@@ -1008,6 +1008,54 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
             mod.read(),
         )
 
+    def test_renaming_external_module_follows_its_imports(self):
+        external_project = testutils.sample_project()
+        self.addCleanup(testutils.remove_project, external_project)
+        package = testutils.create_package(external_project, "external")
+        testutils.create_module(external_project, "owner", package)
+        self.project.prefs.add("python_path", external_project.address)
+        mod = testutils.create_module(self.project, "mod")
+        mod.write("from external import owner\nvalue = owner\n")
+        changes = Rename(
+            self.project, self.project.find_module("external.owner")
+        ).get_changes("meaningful", resources=[mod])
+        self.project.do(changes)
+        self.assertEqual(
+            "from external import meaningful\nvalue = meaningful\n",
+            mod.read(),
+        )
+
+    def test_renaming_external_package_follows_its_imports(self):
+        external_project = testutils.sample_project()
+        self.addCleanup(testutils.remove_project, external_project)
+        package = testutils.create_package(external_project, "external")
+        owner = testutils.create_package(external_project, "owner", package)
+        self.project.prefs.add("python_path", external_project.address)
+        mod = testutils.create_module(self.project, "mod")
+        mod.write("from external import owner\nvalue = owner\n")
+        initializer = self.project.get_pymodule(mod)["owner"].get_object()
+        self.assertEqual(owner.real_path, initializer.get_resource().real_path)
+        changes = Rename(self.project, initializer.get_resource()).get_changes(
+            "meaningful", resources=[mod]
+        )
+        self.project.do(changes)
+        self.assertEqual(
+            "from external import meaningful\nvalue = meaningful\n",
+            mod.read(),
+        )
+
+    def test_renaming_external_module_from_its_usage_keeps_the_import(self):
+        external_project = testutils.sample_project()
+        self.addCleanup(testutils.remove_project, external_project)
+        package = testutils.create_package(external_project, "external")
+        testutils.create_module(external_project, "owner", package)
+        self.project.prefs.add("python_path", external_project.address)
+        code = "from external import owner\nvalue = owner\n"
+        refactored = self._local_rename(code, code.rindex("owner"), "local")
+        self.assertEqual(
+            "from external import owner as local\nvalue = local\n", refactored
+        )
+
     def test_renaming_external_import_does_not_resolve_unrelated_import(self):
         invalid = testutils.create_module(self.project, "invalid")
         invalid.write("def broken(:\n")
