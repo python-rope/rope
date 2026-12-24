@@ -9,6 +9,7 @@ from unittest.mock import patch
 from rope.base.exceptions import ResourceNotFoundError, RopeError
 from rope.base.fscommands import FileSystemCommands
 from rope.base.libutils import (
+    is_python_file,
     modname,
     path_relative_to_project_root,
     path_to_resource,
@@ -84,6 +85,23 @@ class ProjectTest(unittest.TestCase):
 
             assert project_root.exists()
             assert project_root.is_dir()
+
+    def test_fscommands_receive_a_path_like_project_root_as_text(self):
+        class RecordingCommands(FileSystemCommands):
+            def __init__(self):
+                self.paths = []
+
+            def realpath(self, path):
+                self.paths.append(path)
+                return super().realpath(path)
+
+        commands = RecordingCommands()
+        project = Project(
+            pathlib.Path(self.project_root), fscommands=commands, ropefolder=None
+        )
+        self.addCleanup(project.close)
+        self.assertEqual([self.project_root], commands.paths)
+        self.assertEqual(self.project.address, project.address)
 
     def test_failure_when_project_root_exists_and_is_a_file(self):
         with tempfile.TemporaryDirectory(dir=testutils.RUN_TMP_DIR) as tmpdir:
@@ -972,6 +990,16 @@ class OutOfProjectTest(unittest.TestCase):
         sample_file.close()
         sample_resource = self.no_project.get_resource(sample_file_path)
         self.assertEqual("sample content\n", sample_resource.read())
+
+    def test_recognizing_an_out_of_project_python_file(self):
+        module_path = os.path.join(self.test_directory, "module.py")
+        open(module_path, "w").close()
+        text_path = os.path.join(self.test_directory, "text.txt")
+        open(text_path, "w").close()
+        module = self.no_project.get_resource(module_path)
+        text = self.no_project.get_resource(text_path)
+        self.assertTrue(is_python_file(self.no_project, module))
+        self.assertFalse(is_python_file(self.no_project, text))
 
     def test_simple_out_of_project_folder(self):
         sample_folder_path = os.path.join(self.test_directory, "sample_folder")
