@@ -772,6 +772,18 @@ def test_restructure_preserves_custom_wildcard_payloads(alias_project):
     assert resource.read() == declarations + "renamed()\nrenamed()\nthird()\n"
 
 
+def test_restructure_shares_the_argument_mapping_with_its_caller(alias_project):
+    resource = alias_project.root.create_file("consumer.py")
+    resource.write("first = 1\nsecond = 2\nprint(first)\nprint(second)\n")
+    arguments = {"name": "name=consumer.first"}
+    refactoring = restructure.Restructure(
+        alias_project, "print(${name})", "${name}", args=arguments
+    )
+    arguments["name"] = "name=consumer.second"
+    alias_project.do(refactoring.get_changes(resources=[resource]))
+    assert resource.read() == "first = 1\nsecond = 2\nprint(first)\nsecond\n"
+
+
 def test_restructure_transforms_a_package_initializer_as_a_source_file(alias_project):
     package = alias_project.root.create_folder("package")
     initializer = package.create_file("__init__.py")

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import warnings
-from typing import Callable, List, Mapping, MutableMapping, Optional, Sequence
+from typing import Callable, List, Mapping, Optional, Sequence
 
 from rope.base import ast, change, codeanalyze, libutils, taskhandle
 from rope.base.pyobjectsdef import PyModule
@@ -84,7 +84,7 @@ class Restructure:
         project,
         pattern: str,
         goal: str,
-        args: Optional[MutableMapping[str, object]] = None,
+        args: Optional[Mapping[str, object]] = None,
         imports: Optional[Sequence[str]] = None,
         wildcards: Optional[Mapping[str, object]] = None,
         match_filter: Optional[MatchFilter] = None,

@@ -1226,11 +1226,11 @@ operator (see ref:`overview:Restructurings`):
   >>> mod2.remove()
   >>> project.close()
 
-``Restructure`` keeps the ``args`` mapping itself, not a copy of it, so the
-mapping stays mutable and shared with its caller.  An argument can also name
-one of the ``wildcards`` passed to the constructor, as a ``(name, payload)``
-tuple.  A custom wildcard receives that payload unchanged; only the default
-wildcard reads it in its own argument format.
+``Restructure`` keeps the ``args`` mapping itself, not a copy of it: a change
+that the caller makes to the mapping applies to the next ``get_changes()``.
+An argument can also name one of the ``wildcards`` passed to the constructor,
+as a ``(name, payload)`` tuple.  A custom wildcard receives that payload
+unchanged; only the default wildcard reads it in its own argument format.
 
 Package initializers are restructured like any other source file.
 
