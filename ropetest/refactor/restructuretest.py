@@ -2,7 +2,9 @@ import typing
 import unittest
 from textwrap import dedent
 
-from rope.refactor import restructure
+import pytest
+
+from rope.refactor import restructure, similarfinder
 from ropetest import testutils
 
 
@@ -149,6 +151,197 @@ class RestructureTest(unittest.TestCase):
             """),
             self.mod.read(),
         )
+
+    def _restructure_with_checks(self, source, string_checks, args=None, pattern=None):
+        self.mod.write(dedent(source))
+        refactoring = restructure.Restructure(
+            self.project, pattern or "${f}()", "${f}(2)", args=args
+        )
+        checks = refactoring.make_checks(string_checks)
+        with pytest.warns(DeprecationWarning, match="checks parameter"):
+            changes = refactoring.get_changes(checks=checks)
+        self.project.do(changes)
+        return self.mod.read()
+
+    def test_a_name_check_changes_only_that_name(self):
+        source = """\
+            def f(p=1):
+                return p
+            def other(p=1):
+                return p
+            g = f
+            f()
+            g()
+            other()
+        """
+        self.assertEqual(
+            dedent(source).replace("\nf()\n", "\nf(2)\n"),
+            self._restructure_with_checks(source, {"f": "mod.f"}),
+        )
+
+    def test_a_name_check_accepts_an_assigned_name(self):
+        source = """\
+            def f(p=1):
+                return p
+            g = f
+            f()
+            g()
+        """
+        self.assertEqual(
+            dedent(source).replace("\ng()\n", "\ng(2)\n"),
+            self._restructure_with_checks(source, {"f": "mod.g"}),
+        )
+
+    def test_an_object_check_changes_every_name_of_the_object(self):
+        source = """\
+            def f(p=1):
+                return p
+            def other(p=1):
+                return p
+            g = f
+            f()
+            g()
+            other()
+        """
+        self.assertEqual(
+            dedent(source)
+            .replace("\nf()\n", "\nf(2)\n")
+            .replace("\ng()\n", "\ng(2)\n"),
+            self._restructure_with_checks(source, {"f.object": "mod.f"}),
+        )
+
+    def test_a_type_check_changes_only_that_type(self):
+        source = """\
+            class A:
+                def __call__(self, p=1):
+                    return p
+            class B:
+                def __call__(self, p=1):
+                    return p
+            a = A()
+            b = B()
+            a()
+            b()
+        """
+        self.assertEqual(
+            dedent(source).replace("\na()\n", "\na(2)\n"),
+            self._restructure_with_checks(source, {"f.type": "mod.A"}),
+        )
+
+    def test_an_instance_check_reads_the_bases(self):
+        source = """\
+            class A:
+                def __call__(self, p=1):
+                    return p
+            class B(A):
+                pass
+            class C:
+                def __call__(self, p=1):
+                    return p
+            b = B()
+            c = C()
+            b(1)
+            c(1)
+        """
+        self.assertEqual(
+            dedent(source).replace("\nb(1)\n", "\nb(2)\n"),
+            self._restructure_with_checks(source, {"f.instance": "mod.A"}, pattern="${f}(1)"),
+        )
+
+    def test_checks_of_one_wildcard_all_apply(self):
+        source = """\
+            class A:
+                def __call__(self, p=1):
+                    return p
+            a = A()
+            b = A()
+            a()
+            b()
+        """
+        self.assertEqual(
+            dedent(source).replace("\nb()\n", "\nb(2)\n"),
+            self._restructure_with_checks(source, {"f.type": "mod.A", "f": "mod.b"}),
+        )
+
+    def test_constraints_of_one_argument_all_apply(self):
+        self.mod.write(dedent("""\
+            class A:
+                def __call__(self, p=1):
+                    return p
+            def f(p=1):
+                return p
+            f()
+        """))
+        refactoring = restructure.Restructure(
+            self.project, "${f}()", "${f}(2)", args={"f": "name=mod.f,type=mod.A"}
+        )
+        self.assertEqual([], refactoring.get_changes().changes)
+
+    def test_checks_keep_the_constraints_of_the_constructor(self):
+        source = """\
+            def f(p=1):
+                return p
+            g = f
+            f()
+            g()
+        """
+        args = {"f": "exact"}
+        self.assertEqual(
+            dedent(source).replace("\nf()\n", "\nf(2)\n"),
+            self._restructure_with_checks(source, {"f.object": "mod.f"}, args=args),
+        )
+        self.assertEqual({"f": "exact"}, args)
+
+    def test_checks_apply_to_every_alternative_of_a_wildcard(self):
+        source = """\
+            def f(p=1):
+                return p
+            def g(p=1):
+                return p
+            h = f
+            f()
+            g()
+            h()
+        """
+        args = {"f": ("default", ("name=mod.f", "name=mod.g"))}
+        self.assertEqual(
+            dedent(source).replace("\nf()\n", "\nf(2)\n"),
+            self._restructure_with_checks(source, {"f.object": "mod.f"}, args=args),
+        )
+
+    def test_checks_of_builtin_types(self):
+        self.mod.write("a = 1 + 1\nb = 'x' + 'x'\n")
+        refactoring = restructure.Restructure(self.project, "${i} + ${i}", "${i} * 2")
+        checks = refactoring.make_checks({"i.type": "__builtin__.int"})
+        with pytest.warns(DeprecationWarning, match="checks parameter"):
+            self.project.do(refactoring.get_changes(checks=checks))
+        self.assertEqual("a = 1 * 2\nb = 'x' + 'x'\n", self.mod.read())
+
+    def test_an_unknown_kind_of_check_is_refused(self):
+        refactoring = restructure.Restructure(self.project, "${f}()", "${f}(2)")
+        with pytest.raises(similarfinder.BadNameInCheckError, match="f.scope"):
+            refactoring.make_checks({"f.scope": "mod.f"})
+        with pytest.warns(DeprecationWarning), pytest.raises(
+            similarfinder.BadNameInCheckError, match="f.scope"
+        ):
+            refactoring.get_changes(checks={"f.scope": None})
+
+    def test_a_check_that_names_nothing_is_refused(self):
+        self.mod.write("f = 1\n")
+        refactoring = restructure.Restructure(self.project, "${f}()", "${f}(2)")
+        with pytest.raises(similarfinder.BadNameInCheckError, match="mod"):
+            refactoring.make_checks({"f": "mod"})
+
+    def test_checks_on_another_wildcard_kind_are_refused(self):
+        self.mod.write("def f(): pass\nf()\n")
+        refactoring = restructure.Restructure(
+            self.project, "${f}()", "${f}(2)", args={"f": ("custom", "payload")}
+        )
+        checks = refactoring.make_checks({"f.object": "mod.f"})
+        with pytest.warns(DeprecationWarning), pytest.raises(
+            similarfinder.BadNameInCheckError, match="custom"
+        ):
+            refactoring.get_changes(checks=checks)
 
     def test_using_make_checking_builtin_types(self):
         self.mod.write("a = 1 + 1\n")
