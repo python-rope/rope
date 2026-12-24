@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import warnings
-from typing import Callable, List, Optional, Sequence
+from typing import Callable, List, Mapping, Optional, Sequence
 
 from rope.base import (
     ast,
@@ -91,14 +91,14 @@ class Restructure:
     def __init__(
         self,
         project,
-        pattern,
-        goal,
-        args=None,
-        imports=None,
-        wildcards=None,
+        pattern: str,
+        goal: str,
+        args: Optional[Mapping[str, object]] = None,
+        imports: Optional[Sequence[str]] = None,
+        wildcards: Optional[Mapping[str, object]] = None,
         match_filter: Optional[MatchFilter] = None,
         import_filter: Optional[ImportFilter] = None,
-    ):
+    ) -> None:
         """Construct a restructuring
 
         See class pydoc for more info about the arguments.
@@ -308,9 +308,10 @@ class Restructure:
 
 def replace(code, pattern, goal):
     """used by other refactorings"""
-    finder = similarfinder.RawSimilarFinder(code)
-    matches = list(finder.get_matches(pattern))
     ast = patchedast.get_patched_ast(code)
+    # The change computer looks up the matched nodes in this same tree.
+    finder = similarfinder.RawSimilarFinder(code, ast)
+    matches = list(finder.get_matches(pattern))
     lines = codeanalyze.SourceLinesAdapter(code)
     template = similarfinder.CodeTemplate(goal)
     computer = _ChangeComputer(code, ast, lines, template, matches)

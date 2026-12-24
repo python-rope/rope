@@ -653,3 +653,24 @@ class RestructureTest(unittest.TestCase):
             """),
             self.mod.read(),
         )
+
+
+@pytest.mark.parametrize(
+    "source, pattern, goal, expected",
+    [
+        ("value = 1 + 1\n", "1 + 1", "2", "value = 2\n"),
+        ("x = f(f(a))\n", "f(${p})", "g(${p})", "x = g(g(a))\n"),
+        ("value = 1\n", "value = 1", "value = 2", "value = 2\n"),
+        ("value = 1\n", "other = 1", "other = 2", "value = 1\n"),
+    ],
+    ids=["expression", "nested expression", "statement", "no match"],
+)
+def test_replace_source_text(source, pattern, goal, expected):
+    assert restructure.replace(source, pattern, goal) == expected
+
+
+def test_replace_rejects_an_unknown_wildcard_in_the_goal():
+    with pytest.raises(
+        similarfinder.BadNameInCheckError, match="Unknown name <missing>"
+    ):
+        restructure.replace("value = 1\n", "value = ${number}", "value = ${missing}")

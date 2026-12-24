@@ -10,11 +10,11 @@ from textwrap import dedent, indent
 
 import pytest
 
-from rope.base import change, evaluate, exceptions, pyobjects
+from rope.base import change, evaluate, exceptions, libutils, pyobjects
 from rope.base.fscommands import FileSystemCommands
 from rope.base.project import NoProject, Project, get_no_project
 from rope.base.sourcebindings import SourceBindingIndex
-from rope.refactor import patchedast, rename, similarfinder
+from rope.refactor import patchedast, rename, restructure, similarfinder, wildcards
 
 
 @pytest.fixture
@@ -782,3 +782,135 @@ def test_native_relative_namespace_and_stub_resources_use_captured_inputs(tmp_pa
         assert not external.exists()
     finally:
         project.close()
+
+
+@pytest.mark.parametrize("level", [1, 2])
+@pytest.mark.parametrize("name", ["", "owner"])
+def test_relative_module_without_a_folder_is_not_found(alias_project, name, level):
+    alias_project.root.create_file("owner.py").write("class Owner:\n    pass\n")
+    with pytest.raises(exceptions.ModuleNotFoundError):
+        alias_project.get_relative_module(name, None, level)
+
+
+def test_relative_import_in_a_module_without_a_resource_is_unknown(alias_project):
+    alias_project.root.create_file("owner.py").write("class Owner:\n    pass\n")
+    module = libutils.get_string_module(alias_project, "from .owner import Owner\n")
+    assert module["Owner"].get_object() is pyobjects.get_unknown()
+
+
+def test_relative_star_import_in_a_module_without_a_resource_adds_no_names(
+    alias_project,
+):
+    alias_project.root.create_file("owner.py").write("class Owner:\n    pass\n")
+    module = libutils.get_string_module(
+        alias_project, "from .owner import *\nvalue = 1\n"
+    )
+    assert set(module.get_attributes()) == {"value"}
+
+
+def test_restructure_preserves_custom_wildcard_payloads(alias_project):
+    default = wildcards.DefaultWildcard(alias_project)
+
+    class Alternatives:
+        def matches(self, suspect, arguments):
+            return any(default.matches(suspect, argument) for argument in arguments)
+
+    declarations = dedent("""\
+        def first():
+            pass
+        def second():
+            pass
+        def third():
+            pass
+    """)
+    resource = alias_project.root.create_file("consumer.py")
+    resource.write(declarations + "first()\nsecond()\nthird()\n")
+    refactoring = restructure.Restructure(
+        alias_project,
+        "${call}()",
+        "renamed()",
+        args={
+            "call": (
+                "alternatives",
+                ("name=consumer.first", "name=consumer.second"),
+            )
+        },
+        wildcards={"default": default, "alternatives": Alternatives()},
+    )
+    alias_project.do(refactoring.get_changes(resources=[resource]))
+    assert resource.read() == declarations + "renamed()\nrenamed()\nthird()\n"
+
+
+def test_restructure_shares_the_argument_mapping_with_its_caller(alias_project):
+    resource = alias_project.root.create_file("consumer.py")
+    resource.write("first = 1\nsecond = 2\nprint(first)\nprint(second)\n")
+    arguments = {"name": "name=consumer.first"}
+    refactoring = restructure.Restructure(
+        alias_project, "print(${name})", "${name}", args=arguments
+    )
+    arguments["name"] = "name=consumer.second"
+    alias_project.do(refactoring.get_changes(resources=[resource]))
+    assert resource.read() == "first = 1\nsecond = 2\nprint(first)\nsecond\n"
+
+
+def test_restructure_transforms_a_package_initializer_as_a_source_file(alias_project):
+    package = alias_project.root.create_folder("package")
+    initializer = package.create_file("__init__.py")
+    initializer.write("value = 1 + 1\n")
+    refactoring = restructure.Restructure(alias_project, "1 + 1", "2")
+    alias_project.do(refactoring.get_changes(resources=[initializer]))
+    assert initializer.read() == "value = 2\n"
+
+
+def test_source_module_created_after_stdlib_lookup_takes_precedence(tmp_path):
+    with closing(
+        Project(
+            str(tmp_path),
+            ropefolder=None,
+            source_folders=[""],
+            extension_modules=["builtins"],
+            import_dynload_stdmods=True,
+            save_objectdb=False,
+            save_history=False,
+        )
+    ) as project:
+        project.get_module("collections.abc")["Mapping"].get_object()
+        package = project.root.create_folder("collections")
+        package.create_file("__init__.py")
+        source = package.create_file("abc.py")
+        source.write("class OwnedSource:\n    pass\n")
+        resolved = project.get_module("collections.abc")
+        assert resolved.get_resource() == source
+        assert resolved["OwnedSource"].get_object().get_name() == "OwnedSource"
+
+
+def test_explicit_folder_source_precedes_loaded_stdlib_alias(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    external = tmp_path / "external"
+    package = external / "collections"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    source = package / "abc.py"
+    source.write_text("class OwnedSource:\n    pass\n", encoding="utf-8")
+    captured = CapturedFileSystem((str(root), str(external)))
+    outside = NoProject(fscommands=captured)
+    with closing(
+        Project(
+            str(root),
+            fscommands=captured,
+            external_project=outside,
+            ropefolder=None,
+            source_folders=[""],
+            extension_modules=["builtins"],
+            import_dynload_stdmods=True,
+            save_objectdb=False,
+            save_history=False,
+        )
+    ) as project:
+        folder = outside.get_resource(str(external))
+        found = project.find_module("collections.abc", folder)
+        assert found.real_path == str(source)
+        resolved = project.get_module("collections.abc", folder)
+        assert resolved.get_resource().real_path == str(source)
+        assert resolved["OwnedSource"].get_object().get_name() == "OwnedSource"

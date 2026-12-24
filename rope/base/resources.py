@@ -26,18 +26,24 @@ getting the path relative to the project's root (via `path`), reading
 from and writing to the resource, moving the resource, etc.
 """
 
+from __future__ import annotations
+
 import os
 import re
 import warnings
 from pathlib import Path
+from typing import TYPE_CHECKING, Optional
 
 from rope.base import change, exceptions, fscommands
+
+if TYPE_CHECKING:
+    from rope.base.project import _Project
 
 
 class Resource(os.PathLike):
     """Represents files and folders in a project"""
 
-    def __init__(self, project, path):
+    def __init__(self, project: _Project, path: str) -> None:
         self.project = project
         self._path = path
 
@@ -68,7 +74,7 @@ class Resource(os.PathLike):
         """Alias for `is_folder()`"""
         return self.is_folder()
 
-    def is_folder(self):
+    def is_folder(self) -> Optional[bool]:
         """Return True if the resource is a Folder"""
 
     def create(self):
@@ -78,7 +84,7 @@ class Resource(os.PathLike):
         return self.project.fscommands.exists(self.real_path)
 
     @property
-    def parent(self):
+    def parent(self) -> Folder:
         parent = "/".join(self.path.split("/")[0:-1])
         return self.project.get_folder(parent)
 
@@ -156,7 +162,7 @@ class File(Resource):
             change.ChangeContents(self, contents), "Writing file <%s>" % self.path
         )
 
-    def is_folder(self):
+    def is_folder(self) -> bool:
         return False
 
     def create(self):
@@ -166,7 +172,7 @@ class File(Resource):
 class Folder(Resource):
     """Represents a folder"""
 
-    def is_folder(self):
+    def is_folder(self) -> bool:
         return True
 
     def get_children(self):
@@ -199,10 +205,10 @@ class Folder(Resource):
         else:
             return name
 
-    def get_child(self, name):
+    def get_child(self, name: str) -> File | Folder:
         return self.project.get_resource(self._get_child_path(name))
 
-    def has_child(self, name):
+    def has_child(self, name: str) -> bool:
         try:
             self.get_child(name)
             return True
@@ -251,12 +257,11 @@ class _ResourceMatcher:
         re_pattern = "^(.*/)?" + re_pattern + "(/.*)?$"
         self.compiled_patterns.append(re.compile(re_pattern))
 
-    def does_match(self, resource: Resource):
+    def does_match(self, resource: Resource) -> bool:
         for pattern in self.compiled_patterns:
             if pattern.match(resource.path):
                 return True
-        path = os.path.join(resource.project.address, *resource.path.split("/"))
-        return os.path.islink(path)
+        return os.path.islink(resource.real_path)
 
     @property
     def compiled_patterns(self):

@@ -9,7 +9,7 @@ import types
 import warnings
 from abc import ABC, abstractmethod
 from contextlib import ExitStack
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 import rope.base.fscommands  # Use full qualification for clarity.
 import rope.base.resourceobserver as resourceobserver
@@ -29,6 +29,7 @@ except ImportError:
 
 if TYPE_CHECKING:
     from rope.base import pyobjects, pyobjectsdef
+    from rope.base.pycore import PyCore
 
 
 class _Project(ABC):
@@ -44,7 +45,7 @@ class _Project(ABC):
         self.data_files = _DataFiles(self)
         self._custom_source_folders = []
 
-    def get_resource(self, resource_name: str) -> Resource:
+    def get_resource(self, resource_name: str) -> File | Folder:
         """Get a resource in a project.
 
         `resource_name` is the path of a resource in a project.  It is
@@ -188,10 +189,12 @@ class _Project(ABC):
         """
         self.history.do(changes, task_handle=task_handle)
 
-    def get_pymodule(self, resource, force_errors=False):
+    def get_pymodule(
+        self, resource: Resource, force_errors: bool = False
+    ) -> pyobjectsdef.PyModule | pyobjectsdef.PyPackage:
         return self.pycore.resource_to_pyobject(resource, force_errors)
 
-    def get_pycore(self):
+    def get_pycore(self) -> PyCore:
         return self.pycore
 
     def get_file(self, path: str) -> File:
@@ -208,7 +211,7 @@ class _Project(ABC):
     def get_relative_module(
         self,
         name: str,
-        folder: Folder,
+        folder: Optional[Folder],
         level: int,
     ) -> pyobjectsdef.PyPackage | pyobjectsdef.PyModule:
         module = self.find_relative_module(name, folder, level)
@@ -235,9 +238,18 @@ class _Project(ABC):
     def find_relative_module(
         self,
         modname: str,
-        folder: Folder,
+        folder: Optional[Folder],
         level: int,
     ) -> Optional[Resource]:
+        """Returns a resource corresponding to the given relative module
+
+        `folder` is the folder of the importing module, or `None` when that
+        module has no resource and so nothing to be relative to.
+
+        returns None if it can not be found
+        """
+        if folder is None:
+            return None
         for i in range(level - 1):
             folder = folder.parent
         if modname == "":
@@ -287,14 +299,14 @@ class Project(_Project):
 
     def __init__(
         self,
-        projectroot,
-        fscommands=None,
-        ropefolder=".ropeproject",
-        external_project=None,
+        projectroot: str | os.PathLike[str],
+        fscommands: Any = None,
+        ropefolder: Optional[str] = ".ropeproject",
+        external_project: Any = None,
         *,
-        config_files=True,
-        **prefs,
-    ):
+        config_files: bool = True,
+        **prefs: Any,
+    ) -> None:
         """A rope project
 
         :parameters:
@@ -314,6 +326,7 @@ class Project(_Project):
               overwrite config file preferences.
 
         """
+        projectroot = os.fspath(projectroot)
         if projectroot != "/":
             projectroot = (
                 _realpath(projectroot)
@@ -459,7 +472,7 @@ class NoProject(_Project):
         real_name = name.replace("/", os.path.sep)
         return self.fscommands.realpath(real_name)
 
-    def get_resource(self, name: str) -> Resource:
+    def get_resource(self, name: str) -> File | Folder:
         universal_name = self.fscommands.realpath(name).replace(os.path.sep, "/")
         return super().get_resource(universal_name)
 
