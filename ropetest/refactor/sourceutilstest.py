@@ -17,6 +17,18 @@ class IndentLinesTest(unittest.TestCase):
             sourceutils.indent_lines("def f():\n\x0c\n\x0c    pass\n", 4),
         )
 
+    def test_dedents_after_a_form_feed(self):
+        self.assertEqual(
+            "    if x:\n\x0c        pass\n",
+            sourceutils.indent_lines("        if x:\n\x0c            pass\n", -4),
+        )
+
+    def test_fixing_indentation_after_a_form_feed(self):
+        self.assertEqual(
+            "if x:\n\x0c    pass\n",
+            sourceutils.fix_indentation("    if x:\n\x0c        pass\n", 0),
+        )
+
 
 class GroupExpressionTest(unittest.TestCase):
     def _group(self, source, expression):
