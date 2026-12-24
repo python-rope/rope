@@ -94,6 +94,7 @@ class RawSimilarFinder:
     def _init_using_ast(self, node, source):
         self.source = source
         self._patterns = {}
+        self._fixed_parts = None
         if not hasattr(node, "region"):
             patchedast.patch_ast(node, source)
         self.ast = node
@@ -110,9 +111,19 @@ class RawSimilarFinder:
         if end is None:
             end = len(self.source)
         if code not in self._patterns:
-            self._patterns[code] = self._create_pattern(code)
+            pattern = self._create_pattern(code)
+            self._patterns[code] = pattern, _fixed_parts(pattern)
+        pattern, required = self._patterns[code]
+        if required:
+            if self._fixed_parts is None:
+                self._fixed_parts = _fixed_parts(self.ast)
+            if not required <= self._fixed_parts:
+                return
         matcher = _ASTMatcher(
-            self.ast, self._patterns[code], does_match or self.does_match
+            self.ast,
+            pattern,
+            does_match or self.does_match,
+            region=(start, end),
         )
         for match in matcher.find_matches():
             match_start, match_end = match.get_region()
@@ -140,14 +151,37 @@ class RawSimilarFinder:
         return template.substitute(mapping)
 
 
+def _fixed_parts(tree):
+    """Return the plain values, such as names, that a match has to repeat.
+
+    Wildcards are left out: what they match is decided by their constraints.
+    """
+    ropevar = _RopeVariable()
+    parts = set()
+    pending = list(tree) if isinstance(tree, list) else [tree]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, ast.Name) and ropevar.is_var(node.id):
+            continue
+        for _field, value in ast.iter_fields(node):
+            for child in value if isinstance(value, list) else (value,):
+                if isinstance(child, ast.AST):
+                    pending.append(child)
+                elif child is not None:
+                    parts.add((type(child), child))
+    return parts
+
+
 class _ASTMatcher:
-    def __init__(self, body, pattern, does_match):
+    def __init__(self, body, pattern, does_match, region=None):
         """Searches the given pattern in the body AST.
 
         body is an AST node and pattern can be either an AST node or
-        a list of ASTs nodes
+        a list of ASTs nodes.  Subtrees that lie wholly outside the source
+        region are not searched.
         """
         self.body = body
+        self.region = region
         self.pattern = pattern
         self.matches = None
         self.ropevar = _RopeVariable()
@@ -162,6 +196,8 @@ class _ASTMatcher:
         return self.matches
 
     def _check_node(self, node):
+        if self._is_outside_region(node):
+            return True
         if isinstance(self.pattern, list):
             self._check_statements(node)
         else:
@@ -170,6 +206,15 @@ class _ASTMatcher:
             self._check_replacement_fields(node)
             return True
         return False
+
+    def _is_outside_region(self, node):
+        # A node's region encloses those of its descendants, so no match in
+        # the searched region can be found below a node outside of it.
+        if self.region is None or not hasattr(node, "region"):
+            return False
+        start, end = self.region
+        node_start, node_end = node.region
+        return node_end < start or end < node_start
 
     def _check_replacement_fields(self, node):
         # The literal pieces and format specs of an f-string are fragments of
