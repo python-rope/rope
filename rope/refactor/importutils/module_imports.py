@@ -448,16 +448,30 @@ class _UnboundNameFinder(ast.RopeNodeVisitor):
             if argument is not None:
                 self._visit_annotation(argument.annotation)
         self._visit_annotation(node.returns)
+        self._visit_type_params(node)
         self._visit_child_scope(node)
 
     _AsyncFunctionDef = _FunctionDef
 
     def _ClassDef(self, node):
+        self._visit_type_params(node)
         self._visit_child_scope(node)
 
     def _AnnAssign(self, node):
         self._visit_annotation(node.annotation)
         self.generic_visit(node)
+
+    def _TypeAlias(self, node):
+        self._visit_type_params(node)
+        self._visit_annotation(node.value)
+        self.generic_visit(node)
+
+    def _visit_type_params(self, node):
+        # PEP 695 bounds, constraints and (PEP 696) defaults are
+        # annotation expressions, so they may be quoted, too.
+        for type_param in getattr(node, "type_params", []):
+            self._visit_annotation(getattr(type_param, "bound", None))
+            self._visit_annotation(getattr(type_param, "default_value", None))
 
     def _visit_annotation(self, node):
         if node is None:
