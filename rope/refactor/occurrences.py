@@ -276,7 +276,8 @@ class Occurrence:
             primary, pyname = evaluate.eval_str2(
                 self.quoted[4].environment, self.quoted[5]
             )
-            if pyname is None and self.exported:
+            if self.exported and self.quoted[5] not in self.tools.pymodule:
+                # A builtin of that name is no attribute of the module.
                 pyname = self._get_submodule(self.quoted[5])
             return primary, pyname
         with contextlib.suppress(exceptions.BadIdentifierError):
@@ -287,6 +288,9 @@ class Occurrence:
         pymodule = self.tools.pymodule
         resource = pymodule.get_resource()
         if resource is None or resource.name != "__init__.py":
+            return None
+        if "__getattr__" in pymodule:
+            # The package itself decides which object the name gives.
             return None
         package = pymodule.pycore.project.get_pymodule(resource.parent)
         with contextlib.suppress(exceptions.AttributeNotFoundError):

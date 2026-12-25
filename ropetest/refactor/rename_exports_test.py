@@ -120,6 +120,30 @@ def test_a_package_entry_follows_its_submodule_without_a_binding(project, bindin
     assert init.read() == f'{binding.replace("old", "new")}__all__ = ["new"]\n'
 
 
+def test_a_package_entry_follows_a_submodule_named_like_a_builtin(project):
+    package = project.root.create_folder("pkg")
+    init = package.create_file("__init__.py")
+    init.write('__all__ = ["input"]\n')
+    module = package.create_file("input.py")
+    project.do(Rename(project, module).get_changes("new"))
+    assert init.read() == '__all__ = ["new"]\n'
+
+
+def test_a_module_rename_keeps_an_entry_that_getattr_provides(project):
+    package = project.root.create_folder("pkg")
+    init = package.create_file("__init__.py")
+    code = """__all__ = ["solve"]
+def __getattr__(name):
+    from .{} import solve
+    return solve
+"""
+    init.write(code.format("solve"))
+    module = package.create_file("solve.py")
+    module.write("def solve():\n    pass\n")
+    project.do(Rename(project, module).get_changes("new"))
+    assert init.read() == code.format("new")
+
+
 def test_a_split_entry_of_another_object_does_not_stop_a_rename(project):
     owner = _write(project, "owner.py", "class Old:\n    pass\n")
     code = """Old = 1\n__all__ = ["O" 'ld']\n"""
