@@ -1,6 +1,9 @@
+import io
+import tokenize
+
 import rope.base.change  # Use fully qualified names for clarity.
 from rope.base import codeanalyze, evaluate, exceptions, worder
-from rope.refactor import functionutils, occurrences, sourceutils
+from rope.refactor import occurrences, sourceutils
 
 
 class IntroduceParameter:
@@ -62,12 +65,11 @@ class IntroduceParameter:
         )
 
     def get_changes(self, new_parameter):
-        definition_info = functionutils.DefinitionInfo.read(self.pyfunction)
-        definition_info.args_with_defaults.append((new_parameter, self._get_primary()))
         collector = codeanalyze.ChangeCollector(self.resource.read())
-        header_start, header_end = self._get_header_offsets()
+        parameter = f"{new_parameter}={self._get_primary()}"
+        offset, text = self._parameter_insertion(parameter)
+        collector.add_change(offset, offset, text)
         body_start, body_end = sourceutils.get_body_region(self.pyfunction)
-        collector.add_change(header_start, header_end, definition_info.to_string())
         self._change_function_occurrences(
             collector, body_start, body_end, new_parameter
         )
@@ -76,15 +78,45 @@ class IntroduceParameter:
         changes.add_change(change)
         return changes
 
-    def _get_header_offsets(self):
+    def _parameter_insertion(self, parameter):
+        # Insert into the original signature instead of rebuilding it without
+        # annotations, comments or positional-only separators.
+        node = self.pyfunction.get_ast()
         lines = self.pymodule.lines
-        start_line = self.pyfunction.get_scope().get_start()
-        end_line = self.pymodule.logical_lines.logical_line_in(start_line)[1]
-        start = lines.get_line_start(start_line)
-        end = lines.get_line_end(end_line)
-        start = self.pymodule.source_code.find("def", start) + 4
-        end = self.pymodule.source_code.rfind(":", start, end)
-        return start, end
+        start = lines.get_line_start(node.lineno)
+        source = self.pymodule.source_code
+        # A default such as "lambda x, *args: x" can have its own star.
+        defaults = node.args.defaults
+        after_defaults = (
+            codeanalyze.ASTLinesAdapter(source)[defaults[-1]][1] if defaults else start
+        )
+        brackets = []
+        comma = None
+        previous = None
+        for token in tokenize.generate_tokens(io.StringIO(source[start:]).readline):
+            if token.type in (tokenize.COMMENT, tokenize.NL):
+                continue
+            row, column = token.start
+            offset = lines.get_line_start(node.lineno + row - 1) + column
+            if brackets == ["("] and token.string == ")":
+                if previous == ",":
+                    return comma, ", " + parameter
+                return offset, parameter if previous == "(" else ", " + parameter
+            if (
+                brackets == ["("]
+                and token.string in ("*", "**")
+                and previous in ("(", ",")
+                and offset >= after_defaults
+            ):
+                return offset, parameter + ", "
+            if token.string in ("(", "[", "{"):
+                brackets.append(token.string)
+            elif token.string in (")", "]", "}"):
+                brackets.pop()
+            elif token.string == ",":
+                comma = offset
+            previous = token.string
+        raise exceptions.RefactoringError("Cannot find the function parameter list")
 
     def _change_function_occurrences(
         self, collector, function_start, function_end, new_name

@@ -970,6 +970,48 @@ class IntroduceParameterTest(unittest.TestCase):
         """)
         self.assertEqual(expected, self.mod.read())
 
+    def test_preserving_annotations(self):
+        code = dedent("""\
+            scale = 2
+            def f(x: int, y: int = 1) -> int:
+                return x * scale + y
+        """)
+        self.mod.write(code)
+        self._introduce_parameter(code.rindex("scale"), "factor")
+        expected = dedent("""\
+            scale = 2
+            def f(x: int, y: int = 1, factor=scale) -> int:
+                return x * factor + y
+        """)
+        self.assertEqual(expected, self.mod.read())
+
+    def test_preserving_multiline_signature(self):
+        code = dedent("""\
+            scale = 2
+            def f(
+                x: tuple[int, int],  # coordinates
+                *args: str,
+                **kwargs: int,
+            ) -> "tuple[int, int]":
+                return x * scale
+        """)
+        self.mod.write(code)
+        self._introduce_parameter(code.rindex("scale"), "factor")
+        expected = code.replace("*args: str", "factor=scale, *args: str").replace(
+            "x * scale", "x * factor"
+        )
+        self.assertEqual(expected, self.mod.read())
+
+    def test_preserving_default_with_starred_lambda_parameter(self):
+        code = "scale = 2\ndef f(x: int, /, fn=lambda y, *args: y,):\n    return fn(scale)\n"
+        self.mod.write(code)
+        self._introduce_parameter(code.rindex("scale"), "factor")
+        self.assertEqual(
+            "scale = 2\ndef f(x: int, /, fn=lambda y, *args: y, factor=scale,):\n"
+            "    return fn(factor)\n",
+            self.mod.read(),
+        )
+
     def test_changing_function_body(self):
         code = dedent("""\
             var = 1
