@@ -2161,6 +2161,228 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
+    def test_extract_from_list_comprehension_element(self):
+        code = dedent("""\
+            def f(xs, k):
+                return [g(x, k) for x in xs]
+        """)
+        selected = "g(x, k)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            def f(xs, k):
+                return [extracted(k, x) for x in xs]
+
+            def extracted(k, x):
+                return g(x, k)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_from_dict_comprehension_value(self):
+        code = dedent("""\
+            def f(xs, k):
+                return {x: g(x) for x in xs}
+        """)
+        selected = "g(x)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            def f(xs, k):
+                return {x: extracted(x) for x in xs}
+
+            def extracted(x):
+                return g(x)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_from_generator_expression_element(self):
+        code = dedent("""\
+            def f(xs, k):
+                return sum(g(x) for x in xs)
+        """)
+        selected = "g(x)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            def f(xs, k):
+                return sum(extracted(x) for x in xs)
+
+            def extracted(x):
+                return g(x)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_from_comprehension_condition(self):
+        code = dedent("""\
+            def f(xs, k):
+                return {x for x in xs if g(x)}
+        """)
+        selected = "g(x)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            def f(xs, k):
+                return {x for x in xs if extracted(x)}
+
+            def extracted(x):
+                return g(x)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_from_second_iterable_of_comprehension(self):
+        code = dedent("""\
+            def f(xs, k):
+                return [y for x in xs for y in g(x)]
+        """)
+        selected = "g(x)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            def f(xs, k):
+                return [y for x in xs for y in extracted(x)]
+
+            def extracted(x):
+                return g(x)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_from_nested_comprehension(self):
+        code = dedent("""\
+            def f(xs, k):
+                return [[g(x, y) for y in x] for x in xs]
+        """)
+        selected = "g(x, y)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            def f(xs, k):
+                return [[extracted(x, y) for y in x] for x in xs]
+
+            def extracted(x, y):
+                return g(x, y)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_from_comprehension_with_unpacking(self):
+        code = dedent("""\
+            def f(xs, k):
+                return [g(a, b, c) for a, (b, *c) in xs]
+        """)
+        selected = "g(a, b, c)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            def f(xs, k):
+                return [extracted(a, b, c) for a, (b, *c) in xs]
+
+            def extracted(a, b, c):
+                return g(a, b, c)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_first_iterable_of_comprehension_ignores_its_target(self):
+        code = dedent("""\
+            def f():
+                return [x for x in g(x)]
+        """)
+        selected = "g(x)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            def f():
+                return [x for x in extracted()]
+
+            def extracted():
+                return g(x)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_whole_comprehension_does_not_pass_its_target(self):
+        code = dedent("""\
+            def f(xs, k):
+                return h([g(x) for x in xs])
+        """)
+        selected = "[g(x) for x in xs]"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            def f(xs, k):
+                return h(extracted(xs))
+
+            def extracted(xs):
+                return [g(x) for x in xs]
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_from_lambda_body(self):
+        code = dedent("""\
+            def f(xs, k):
+                return lambda x, *args, y=1: g(x, args, y, k)
+        """)
+        selected = "g(x, args, y, k)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            def f(xs, k):
+                return lambda x, *args, y=1: extracted(k, x, args, y)
+
+            def extracted(k, x, args, y):
+                return g(x, args, y, k)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_lambda_default_ignores_its_parameter(self):
+        code = dedent("""\
+            def f():
+                return lambda x=g(x): x
+        """)
+        selected = "g(x)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            def f():
+                return lambda x=extracted(): x
+
+            def extracted():
+                return g(x)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_from_module_level_comprehension(self):
+        code = dedent("""\
+            xs = [1, 2]
+            ys = [g(x, xs) for x in xs]
+        """)
+        selected = "g(x, xs)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            xs = [1, 2]
+
+            def extracted(x):
+                return g(x, xs)
+
+            ys = [extracted(x) for x in xs]
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_similar_from_comprehensions(self):
+        code = dedent("""\
+            def f(xs):
+                return [g(x) for x in xs] + [g(y) for y in xs]
+        """)
+        selected = "g(x)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted", similar=True)
+        expected = dedent("""\
+            def f(xs):
+                return [extracted(x) for x in xs] + [extracted(y) for y in xs]
+
+            def extracted(x):
+                return g(x)
+        """)
+        self.assertEqual(expected, refactored)
+
     def test_extract_method_with_list_comprehension(self):
         code = dedent("""\
             def foo():
@@ -2785,6 +3007,27 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
+    def test_extract_await_adds_no_parens_for_the_next_statement(self):
+        code = dedent("""\
+            async def main(url):
+                page = read(await get(url))
+                (head, body) = page
+                return head
+        """)
+        selected = "read(await get(url))"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            async def main(url):
+                page = await extracted(url)
+                (head, body) = page
+                return head
+
+            async def extracted(url):
+                return read(await get(url))
+        """)
+        self.assertEqual(expected, refactored)
+
     def test_extract_async_comprehension(self):
         code = dedent("""\
             async def main(urls):
@@ -2801,6 +3044,23 @@ class ExtractMethodTest(unittest.TestCase):
 
             async def extracted(urls):
                 return [url async for url in urls]
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_await_from_comprehension_element(self):
+        code = dedent("""\
+            async def main(urls):
+                return [await get(url) for url in urls]
+        """)
+        selected = "await get(url)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            async def main(urls):
+                return [await extracted(url) for url in urls]
+
+            async def extracted(url):
+                return await get(url)
         """)
         self.assertEqual(expected, refactored)
 

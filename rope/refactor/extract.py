@@ -323,6 +323,11 @@ class _ExtractPerformer:
     def _needs_parens(self, start, end):
         """Would the code around the call be read as a part of its ``await``"""
         source = self.info.source
+        # The next statement can start with a bracket too.
+        last_line = self.info.logical_lines.logical_line_in(
+            self.info.lines.get_line_number(end)
+        )[1]
+        statement_end = self.info.lines.get_line_end(last_line)
         # Inside brackets there can be comments and new lines as well.
         space = r"(?:\s|\\\r?\n|#[^\n]*\n)"
         return (
@@ -330,7 +335,7 @@ class _ExtractPerformer:
             and self.info.one_line
             and self.info.awaiting
             and (
-                re.match(space + r"*[.(\[]", source[end:])
+                re.match(space + r"*[.(\[]", source[end:statement_end])
                 or re.search(r"\bawait" + space + "+$", source[:start])
             )
         )
@@ -747,11 +752,16 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
         # if not make_global, do not pass any global names; they are
         # all visible.
         if self.info.global_ and not self.info.make_global:
-            return list(
+            result = (
                 self.info_collector.read
                 & self.info_collector.postread
                 & self.info_collector.written
             )
+            if self.info.one_line:
+                result |= self._find_enclosing_names().intersection(
+                    self._find_one_line_reads()
+                )
+            return list(result)
         if not self.info.one_line:
             result = self.info_collector.prewritten & self.info_collector.read
             result |= (
@@ -760,14 +770,21 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
                 & (self.info_collector.maybe_written - self.info_collector.written)
             )
             return list(result)
+        available = self.info_collector.prewritten | self._find_enclosing_names()
+        return list(available.intersection(self._find_one_line_reads()))
+
+    def _find_one_line_reads(self):
         start = self.info.region[0]
         if start == self.info.lines_region[0]:
             start = start + re.search("\\S", self.info.extracted).start()
         function_definition = self.info.source[start : self.info.region[1]]
-        read = _VariableReadsAndWritesFinder.find_reads_for_one_liners(
+        return _VariableReadsAndWritesFinder.find_reads_for_one_liners(
             function_definition
         )
-        return list(self.info_collector.prewritten.intersection(read))
+
+    def _find_enclosing_names(self):
+        node = patchedast.patch_ast(self.info.pymodule.get_ast(), self.info.source)
+        return _EnclosingNamesFinder.find_names(node, *self.info.region)
 
     def _find_function_returns(self):
         if self.info.one_line:
@@ -972,22 +989,12 @@ class _FunctionInformationCollector(ast.RopeNodeVisitor):
 
         comp_names = list(
             chain.from_iterable(
-                self._flatten_nested_tuple_of_names(generator.target)
-                for generator in node.generators
+                _get_target_names(generator.target) for generator in node.generators
             )
         )
         self.read = self.read - comp_names | read
         self.written = self.written - comp_names | written
         self.maybe_written = self.maybe_written - comp_names | maybe_written
-
-    def _flatten_nested_tuple_of_names(self, node):
-        if isinstance(node, ast.Tuple):
-            for elt in node.elts:
-                yield self._flatten_nested_tuple_of_names(elt)
-        elif isinstance(node, ast.Name):
-            yield node.id
-        else:
-            assert False, f"Unexpected node type in list comprehension target: {node!r}"
 
     def _If(self, node):
         self._handle_conditional_node(node)
@@ -1041,6 +1048,77 @@ def _get_argnames(arguments):
         result.append(arguments.kwarg.arg)
     result.extend(node.arg for node in arguments.kwonlyargs)
     return result
+
+
+def _get_target_names(target):
+    """Return the names bound by the target of a comprehension"""
+    return [
+        node.id
+        for node in ast.walk(target)
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+    ]
+
+
+class _EnclosingNamesFinder(ast.RopeNodeVisitor):
+    """Find names which only exist in the comprehensions and lambdas around a region
+
+    The visited node has to be patched by `patchedast`.
+    """
+
+    def __init__(self, start, end):
+        self.start = start
+        self.end = end
+        self.names = OrderedSet()
+
+    @classmethod
+    def find_names(cls, node, start, end):
+        visitor = cls(start, end)
+        visitor.visit(node)
+        return visitor.names
+
+    def _is_around_region(self, node):
+        if not hasattr(node, "region"):
+            # `patchedast` does not know the node which contains this one.
+            return False
+        start, end = patchedast.node_region(node)
+        return start <= self.start < end
+
+    def _ListComp(self, node):
+        self._comp_exp(node)
+
+    def _GeneratorExp(self, node):
+        self._comp_exp(node)
+
+    def _SetComp(self, node):
+        self._comp_exp(node)
+
+    def _DictComp(self, node):
+        self._comp_exp(node)
+
+    def _comp_exp(self, node):
+        if not self._is_around_region(node):
+            return
+        first_target = patchedast.node_region(node.generators[0].target)
+        in_element = self.end <= first_target[0]
+        for generator in node.generators:
+            # The iterable is evaluated before its target is assigned.
+            if in_element or patchedast.node_region(generator.iter)[1] <= self.start:
+                for name in _get_target_names(generator.target):
+                    self.names.add(name)
+        self.generic_visit(node)
+
+    def _Lambda(self, node):
+        if not self._is_around_region(node):
+            return
+        # The default values are evaluated outside of the lambda.
+        in_body = (
+            patchedast.node_region(node)[0] < self.start
+            and patchedast.node_region(node.body)[0] < self.end
+        )
+        if in_body:
+            for name in _get_argnames(node.args):
+                self.names.add(name)
+        self.generic_visit(node)
 
 
 class _VariableReadsAndWritesFinder(ast.RopeNodeVisitor):
