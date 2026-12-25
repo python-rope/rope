@@ -50,6 +50,19 @@ class SimilarFinderTest(unittest.TestCase):
     def test_matching_try_star_else_with_finally(self):
         self._assert_try_else_with_finally_regions("except*")
 
+    @testutils.only_for_versions_higher("3.14")
+    def test_matching_name_inside_template_string(self):
+        source = dedent("""\
+            label = t"café {target:>{width}}"
+            next_label = target
+            """)
+        finder = self._create_finder(source)
+        positions = (source.index("target"), source.rindex("target"))
+        self.assertEqual(
+            [(start, start + len("target")) for start in positions],
+            sorted(finder.get_match_regions("target")),
+        )
+
     def test_trivial_case(self):
         finder = self._create_finder("")
         self.assertEqual([], list(finder.get_match_regions("10")))
