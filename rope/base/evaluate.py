@@ -84,6 +84,21 @@ class ScopeNameFinder:
             and self.worder.is_a_class_or_function_name_in_header(offset)
         )
 
+    def _is_in_default_value(self, scope, offset, lineno):
+        if scope.get_kind() != "Function" or lineno > scope.get_body_start():
+            return False
+        args = scope.pyobject.get_ast().args
+        # AST columns count UTF-8 bytes, while rope offsets count characters.
+        prefix = self.lines.code[self.lines.get_line_start(lineno) : offset]
+        position = (lineno, len(prefix.encode("utf-8")))
+        return any(
+            (default.lineno, default.col_offset)
+            <= position
+            < (default.end_lineno, default.end_col_offset)
+            for default in (*args.defaults, *args.kw_defaults)
+            if default is not None
+        )
+
     def get_pyname_at(self, offset):
         return self.get_primary_and_pyname_at(offset)[1]
 
@@ -128,6 +143,9 @@ class ScopeNameFinder:
             name = self.worder.get_from_aliased(offset)
         else:
             name = self.worder.get_primary_at(offset)
+        # Default expressions are evaluated in the defining scope.
+        if self._is_in_default_value(holding_scope, offset, lineno):
+            holding_scope = holding_scope.parent
         return eval_str2(holding_scope, name)
 
     def get_enclosing_function(self, offset):
