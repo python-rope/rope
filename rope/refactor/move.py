@@ -226,12 +226,18 @@ class MoveMethod:
         if self._is_host_used():
             result = "self"
         definition_info = functionutils.DefinitionInfo.read(self.pyfunction)
+        kwonly_args = definition_info.kwonly_args_with_defaults
+        keywords_arg = definition_info.keywords_arg
+        definition_info.kwonly_args_with_defaults = []
+        definition_info.keywords_arg = None
         others = definition_info.arguments_to_string(1)
-        if others:
-            if result:
-                result += ", "
-            result += others
-        return result
+        passed = [
+            result,
+            others,
+            *(f"{name}={name}" for name, _ in kwonly_args),
+            f"**{keywords_arg}" if keywords_arg else "",
+        ]
+        return ", ".join(filter(None, passed))
 
     def _is_host_used(self):
         return self._get_body("__old_self") != self._get_unchanged_body()

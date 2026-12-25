@@ -4,6 +4,7 @@ from textwrap import dedent
 
 from rope.base import exceptions
 from rope.contrib.codeassist import (
+    NamedParamProposal,
     code_assist,
     get_calltip,
     get_canonical_path,
@@ -740,6 +741,20 @@ class CodeAssistTest(unittest.TestCase):
         doc = get_doc(self.project, src, src.index("foo") + 1)
         self.assertTrue(isinstance(doc, str))
         self.assertTrue("байтстринг" in doc)
+
+    def test_default_of_named_parameters_with_keyword_only_parameters(self):
+        self.mod = testutils.create_module(self.project, "mod")
+        self.mod.write("def a_func(p1=1, *, p2, p3=3): pass\n")
+        function = self.project.get_pymodule(self.mod)["a_func"].get_object()
+        defaults = [
+            NamedParamProposal(name, function).get_default()
+            for name in ["p1", "p2", "p3"]
+        ]
+        self.assertEqual(["1", None, "3"], defaults)
+
+    def test_get_pydoc_for_functions_with_keyword_only_parameters(self):
+        src = "def a_func(p1, *, p2, p3=3): pass\n"
+        self.assertIn("a_func(p1, *, p2, p3=3)", get_doc(self.project, src, 5))
 
     def test_get_pydoc_for_functions(self):
         src = dedent('''\

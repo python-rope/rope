@@ -1,4 +1,4 @@
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 from rope.base import ast, exceptions, pyobjects, worder
 from rope.base.builtins import Lambda
@@ -7,11 +7,18 @@ from rope.base.codeanalyze import ASTLinesAdapter
 
 class DefinitionInfo:
     def __init__(
-        self, function_name, is_method, args_with_defaults, args_arg, keywords_arg
+        self,
+        function_name,
+        is_method,
+        args_with_defaults,
+        args_arg,
+        keywords_arg,
+        kwonly_args_with_defaults=(),
     ):
         self.function_name = function_name
         self.is_method = is_method
         self.args_with_defaults = args_with_defaults
+        self.kwonly_args_with_defaults = list(kwonly_args_with_defaults)
         self.args_arg = args_arg
         self.keywords_arg = keywords_arg
 
@@ -19,17 +26,22 @@ class DefinitionInfo:
         return f"{self.function_name}({self.arguments_to_string()})"
 
     def arguments_to_string(self, from_index=0):
-        params = []
-        for arg, default in self.args_with_defaults:
-            if default is not None:
-                params.append(f"{arg}={default}")
-            else:
-                params.append(arg)
+        params = self._params_to_strings(self.args_with_defaults)
         if self.args_arg is not None:
             params.append("*" + self.args_arg)
+        elif self.kwonly_args_with_defaults:
+            params.append("*")
+        params.extend(self._params_to_strings(self.kwonly_args_with_defaults))
         if self.keywords_arg:
             params.append("**" + self.keywords_arg)
         return ", ".join(params[from_index:])
+
+    @staticmethod
+    def _params_to_strings(params_with_defaults):
+        return [
+            name if default is None else f"{name}={default}"
+            for name, default in params_with_defaults
+        ]
 
     @staticmethod
     def _read(pyfunction, code):
@@ -54,6 +66,7 @@ class DefinitionInfo:
             args_with_defaults,
             args_arg,
             keywords_arg,
+            info.get_kwonly_args(),
         )
 
     @staticmethod
@@ -122,6 +135,10 @@ class CallInfo:
             args_arg = args[-1][1:]
             del args[-1]
         if is_constructor:
+            if not definition_info.args_with_defaults:
+                raise exceptions.RefactoringError(
+                    "Cannot change calls to a constructor without a <self> parameter."
+                )
             args.insert(0, definition_info.args_with_defaults[0][0])
         return CallInfo(
             info.get_function_name(),
@@ -246,8 +263,8 @@ class _FunctionDefParser(_BaseFunctionParser):
     def get_parameters(self) -> Tuple[List[str], List[Tuple[str, str]]]:
         # FIXME: the weird parsing here is because we're replicating what
         # _FunctionParser originally did, which was designed before the
-        # existence of posonlyargs and kwonlyargs, we'll want to rewrite this
-        # properly to handle them properly at some point
+        # existence of posonlyargs, we'll want to rewrite this properly to
+        # handle them properly at some point
         args = []
         kwargs = []
         args += [arg.arg for arg in self.ast.args.posonlyargs]
@@ -263,16 +280,14 @@ class _FunctionDefParser(_BaseFunctionParser):
             del args[-len(self.ast.args.defaults) :]
         if self.ast.args.kwarg is not None:
             args += ["**" + self.ast.args.kwarg.arg]
-        if self.ast.args.kwonlyargs:
-            args += ["*"] + [arg.arg for arg in self.ast.args.kwonlyargs]
-        if len(self.ast.args.kw_defaults) > 0:
-            kw_defaults = self.ast.args.kw_defaults
-            kwargs += [
-                (name, self._get_source_range(value))
-                for name, value in zip(kwargs[-len(kw_defaults) :], kw_defaults)
-            ]
-            del args[-len(self.ast.args.kw_defaults) :]
         return args, kwargs
+
+    def get_kwonly_args(self) -> List[Tuple[str, Optional[str]]]:
+        arguments = self.ast.args
+        return [
+            (arg.arg, None if default is None else self._get_source_range(default))
+            for arg, default in zip(arguments.kwonlyargs, arguments.kw_defaults)
+        ]
 
 
 class _FunctionCallParser(_BaseFunctionParser):

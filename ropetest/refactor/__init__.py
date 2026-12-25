@@ -954,6 +954,21 @@ class IntroduceParameterTest(unittest.TestCase):
             self.project, self.mod, offset
         ).get_changes(name).do()
 
+    def test_function_with_keyword_only_parameters(self):
+        code = dedent("""\
+            var = 1
+            def f(a, *, b, c=2):
+                return var
+        """)
+        self.mod.write(code)
+        self._introduce_parameter(code.rindex("var"), "p")
+        expected = dedent("""\
+            var = 1
+            def f(a, p=var, *, b, c=2):
+                return p
+        """)
+        self.assertEqual(expected, self.mod.read())
+
     def test_simple_case(self):
         code = dedent("""\
             var = 1
