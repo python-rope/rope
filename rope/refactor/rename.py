@@ -1,4 +1,7 @@
+import io
+import tokenize
 import warnings
+from itertools import accumulate
 from keyword import iskeyword
 
 from rope.base import (
@@ -306,6 +309,9 @@ def rename_in_module(
     else:
         source_code = pymodule.source_code
     change_collector = codeanalyze.ChangeCollector(source_code)
+    fstrings = []
+    if "'" in new_name or '"' in new_name:
+        fstrings = [f for f in _fstring_spans(source_code) if len(f[2]) == 1]
     preserved_imports = None
     for occurrence in occurrences_finder.find_occurrences(resource, pymodule):
         if replace_primary and occurrence.is_a_fixed_primary():
@@ -320,6 +326,11 @@ def rename_in_module(
             continue
         if region is None or region[0] <= start < region[1]:
             replacement = new_name
+            quotes = {quote for s, e, quote in fstrings if s <= start < e}
+            if len(quotes) == 1:
+                # Before Python 3.12 an f-string expression cannot reuse its quote.
+                # Requote first: group_expression() has to parse the result.
+                replacement = _requote(replacement, *quotes)
             if preserve_imports is not None and occurrence.is_in_import_statement():
                 if preserved_imports is None:
                     preserved_imports = dict(preserve_imports)
@@ -330,10 +341,57 @@ def rename_in_module(
                         replacement = source_code[start:end] + " as " + new_name
             elif is_expression:
                 replacement = sourceutils.group_expression(
-                    source_code, start, end, new_name
+                    source_code, start, end, replacement
                 )
             change_collector.add_change(start, end, replacement)
     return change_collector.get_changed()
+
+
+def _string_tokens(source):
+    # Split on "\n" only, as tokenize does; str.splitlines() also splits on "\x0c"
+    line_starts = [0, *accumulate(map(len, io.StringIO(source).readlines()))]
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        start = line_starts[token.start[0] - 1] + token.start[1]
+        end = line_starts[token.end[0] - 1] + token.end[1]
+        prefix = token.string[
+            : len(token.string) - len(token.string.lstrip("rRbBuUfFtT"))
+        ]
+        quote = token.string[len(prefix) : len(prefix) + 3]
+        if quote not in ('"""', "'''"):
+            quote = quote[:1]
+        yield token.type, start, end, prefix, quote
+
+
+def _fstring_spans(source):
+    """Yield `(start, end, quote)` of every f-string in `source`"""
+    fstring_start = getattr(tokenize, "FSTRING_START", None)  # Python 3.12+
+    fstring_end = getattr(tokenize, "FSTRING_END", None)
+    opened = []
+    for kind, start, end, prefix, quote in _string_tokens(source):
+        if kind == tokenize.STRING and "f" in prefix.lower():
+            yield start, end, quote
+        elif kind == fstring_start:
+            opened.append((start, quote))
+        elif kind == fstring_end:
+            start, quote = opened.pop()
+            yield start, end, quote
+
+
+def _requote(code, quote):
+    """Switch string literals in `code` that use `quote` to the other quote"""
+    other = "'" if quote == '"' else '"'
+    collector = codeanalyze.ChangeCollector(code)
+    for kind, start, end, prefix, token_quote in _string_tokens(code):
+        body = code[start + len(prefix) + 1 : end - 1]
+        # Literals containing both quotes and nested f-strings are left as they are
+        if (
+            kind == tokenize.STRING
+            and token_quote == quote
+            and "f" not in prefix.lower()
+            and other not in body
+        ):
+            collector.add_change(start, end, prefix + other + body + other)
+    return collector.get_changed() or code
 
 
 def _is_local(pyname):

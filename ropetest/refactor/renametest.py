@@ -1151,6 +1151,14 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
             refactored,
         )
 
+    def test_fstring_spans_after_form_feed(self):
+        # str.splitlines() also breaks lines on "\x0c", tokenize does not
+        code = 'x = "a\x0cb"\nmsg = "hello"\ns = f"foo: {msg}"\n'
+        start = code.index('f"')
+        self.assertEqual(
+            [(start, len(code) - 1, '"')], list(rename._fstring_spans(code))
+        )
+
     def test_renaming_for_loop_variable(self):
         code = dedent("""\
             for var in range(10):
