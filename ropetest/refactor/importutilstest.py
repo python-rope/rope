@@ -2215,6 +2215,136 @@ class ImportUtilsTest(unittest.TestCase):
         self.assertEqual(1, len(imports))
 
 
+class ImportsSharingALineTest(unittest.TestCase):
+    """Imports on one line with other statements, separated by ``;``"""
+
+    def setUp(self):
+        super().setUp()
+        self.project = testutils.sample_project()
+        self.import_tools = ImportTools(self.project)
+        self.mod = testutils.create_module(self.project, "mod")
+        testutils.create_module(self.project, "mod1").write(dedent("""\
+            def f():
+                pass
+            def g():
+                pass
+        """))
+
+    def tearDown(self):
+        testutils.remove_project(self.project)
+        super().tearDown()
+
+    def _run(self, name, code):
+        self.mod.write(dedent(code))
+        pymod = self.project.get_pymodule(self.mod)
+        return getattr(self.import_tools, name)(pymod)
+
+    def _assert_organized(self, code, expected):
+        for pull_imports_to_top in (True, False):
+            with self.subTest(pull_imports_to_top=pull_imports_to_top):
+                self.project.prefs["pull_imports_to_top"] = pull_imports_to_top
+                result = self._run("organize_imports", code)
+                self.assertEqual(dedent(expected), result)
+
+    def test_removing_an_unused_import_keeps_the_other_statement(self):
+        self._assert_organized("import os; print(1)\n", "print(1)\n")
+        self._assert_organized("x = 1; import os\nprint(x)\n", "x = 1\nprint(x)\n")
+
+    def test_removing_one_of_the_imports(self):
+        self._assert_organized(
+            "import os; from mod1 import f, g; f()  # comment\n",
+            "from mod1 import f; f()  # comment\n",
+        )
+
+    def test_removing_all_statements_of_a_line(self):
+        self._assert_organized("import os; import sys\nprint(1)\n", "print(1)\n")
+
+    def test_used_imports_are_not_repeated(self):
+        code = "import os; from mod1 import f; f(os.sep)\n"
+        self._assert_organized(code, code)
+
+    def test_sorting_keeps_the_statements_together(self):
+        self._assert_organized(
+            """\
+            import sys; sys.path.insert(0, "lib")
+            import mod1
+            import os
+
+
+            print(mod1, os)
+            """,
+            """\
+            import os
+            import sys; sys.path.insert(0, "lib")
+
+            import mod1
+
+
+            print(mod1, os)
+            """,
+        )
+
+    def test_line_after_other_code_is_not_pulled_to_the_top(self):
+        self.assertEqual(
+            dedent("""\
+                import sys
+
+
+                x = 1
+
+                print(x); import os
+                print(os, sys)
+            """),
+            self._run(
+                "organize_imports",
+                """\
+                x = 1
+
+                print(x); import os
+                import sys
+                print(os, sys)
+                """,
+            ),
+        )
+
+    def test_statements_on_several_lines(self):
+        code = '''\
+            x = """
+            """; import os; import \\
+                sys
+
+
+            print(x, os, sys)
+        '''
+        self._assert_organized(code, code)
+
+    def test_non_ascii_source_code(self):
+        self._assert_organized(
+            "é = 'ü'; import os; import sys; print(é, sys)  # ö\n",
+            "é = 'ü'; import sys; print(é, sys)  # ö\n",
+        )
+
+    def test_expanding_star_imports(self):
+        self.assertEqual(
+            "import os; from mod1 import f; f(os)\n",
+            self._run("expand_stars", "import os; from mod1 import *; f(os)\n"),
+        )
+
+    def test_froms_to_imports(self):
+        self.assertEqual(
+            "import os; import mod1; mod1.f(os)\n",
+            self._run("froms_to_imports", "import os; from mod1 import f; f(os)\n"),
+        )
+
+    def test_adding_imports(self):
+        self.mod.write("import os; print(os)\n")
+        pymod = self.project.get_pymodule(self.mod)
+        self.assertEqual(
+            "import os; print(os)\nimport mod1\n",
+            add_import(self.project, pymod, "mod1")[0],
+        )
+
+
 class AddImportTest(unittest.TestCase):
     def setUp(self):
         super().setUp()
