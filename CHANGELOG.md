@@ -5,6 +5,118 @@ instead, see changelog.d/README.md.
 
 # __Upcoming release__
 
+# Release 1.15.2+dc.14
+
+- #100 Renaming a declaration in a module outside the project now
+  renames the `from <module> import <name>` statements that import it;
+  external names stay preserved only when the rename starts at a local
+  usage. (@marlon-costa-dc)
+- #101 A form feed, or another character that Python does not treat as the end
+  of a line, no longer shifts the offsets of the names after it. Rename used
+  to miss those names. A form feed between `def` and the function name no
+  longer makes Rope select the next function. (@marlon-costa-dc)
+- #102 An import under a `global` or `nonlocal` declaration now belongs to the
+  scope that owns the name. Renaming a module variable that a function fills
+  with `global np` and `import numpy as np` also changes that function; before,
+  the function kept the old name. `SourceBindingIndex` gains
+  `import_bindings()`, `name_references()` and `accessed_names()`, and
+  `import_layouts()` accepts a `scope`. (@marlon-costa-dc)
+- #103 Rename now changes a type quoted in a `typing.cast` call, as in
+  `cast("list[Item]", value)`, also when `cast` is imported under another
+  name. The value argument is left alone. Assignment layouts of
+  `SourceBindingIndex` gain `attribute_docstring`, the region of the string
+  that documents the assigned name. (@marlon-costa-dc)
+- #104 Organizing imports now recognizes `Literal` and `Annotated` by what the
+  name refers to and not by its spelling: an import that only a value of
+  `from typing import Literal as L` seemed to use is removed, and a class of
+  your own that is called `Literal` keeps the imports its arguments use.
+  (@marlon-costa-dc)
+- #104 Renaming a local variable of a function also renames it in nested
+  functions that declare it `nonlocal`. (@marlon-costa-dc)
+- #104 Type inference follows the matching branch of an
+  `if sys.version_info ...` test when `sys` is imported once, before the test
+  and outside any condition. (@marlon-costa-dc)
+- #105 The default wildcard of restructuring and similar-code search accepts
+  four new constraints: `calls=mod.func` matches a direct call of that
+  function, `scalar` refuses an unpacked `*args`, `string_literal=regex`
+  matches the value of a string constant, and `guarded_by=attr` matches a name
+  inside `if name.attr:`. `DefaultWildcard.compile_constraints` combines
+  several alternatives for one wildcard. (@marlon-costa-dc)
+- #105 An unknown wildcard constraint now raises `ValueError`. It used to be
+  ignored, so a misspelled `nmae=mod.func` matched, and changed, every
+  candidate. (@marlon-costa-dc)
+- #105 A `SimilarFinder` that searches the same pattern again with other
+  arguments no longer returns the matches of the first search.
+  (@marlon-costa-dc)
+- #105 `SourceBindingIndex` gains queries for tools built on Rope, among them
+  `import_contexts()`, `import_dependencies()`, `direct_definition_names()`,
+  `direct_binding_names()` and `quoted_annotation_lines()`.
+  (@marlon-costa-dc)
+- #108 `SourceBindingIndex` gains `string_argument_candidates()`: the strings
+  that a call may receive, each with the offset of the call. It follows
+  assignments, conditional expressions and containers, and keeps every
+  alternative. (@marlon-costa-dc)
+- #109 Restructuring and similar-code search now compare the whole
+  shape of a pattern before running any wildcard check, so a wildcard
+  that infers types is no longer evaluated on code whose structure
+  cannot match. Matches are unchanged; patterns such as
+  `if ${guard}: pass` over large modules are much faster.
+  (@marlon-costa-dc)
+- #110 A PEP 695 type parameter evaluates to its runtime type variable, so
+  `class C[T](Protocol[T])` resolves its bases; `Protocol[*Ts]` and
+  `Generic[T, *Ts]` resolve too. (@marlon-costa-dc)
+- #111 Renaming or moving now skips every module whose text cannot hold the
+  searched name before building its syntax tree and resolving its calls, so
+  the cost follows the modules that use the name and not the project size.
+  Results are unchanged. (@marlon-costa-dc)
+- #111 Moving a module no longer rewrites an absolute import of a package
+  that has a parent folder without `__init__.py`: `from google.protobuf
+  import message` stayed valid but became `from protobuf import message`.
+  (@marlon-costa-dc)
+- #112 Similar-code search and restructuring now skip the parts of a module
+  that lie outside the searched region, and skip a module that lacks a name
+  or constant the pattern spells out. Matches are unchanged; searching many
+  patterns over large modules is much faster. Wildcards are no longer
+  checked outside the searched region, so an error that only such code
+  raised is no longer reported. (@marlon-costa-dc)
+- #113 Renaming a module or package outside the project now also renames it in
+  `from package import module`. It used to add an alias (`import old as new`),
+  which no longer imports after the module has moved. Rope still does not move
+  a module outside the project; the caller, or a multi-project rename, does.
+  (@marlon-costa-dc)
+- #114 Release a closed project. The builtin types Rope creates (lists, dicts,
+  iterators and so on) were cached for the life of the process, and each one
+  kept its whole project in memory. The cache now holds them weakly, so they
+  are freed with their last user. (@marlon-costa-dc)
+- #115 The deprecated `checks` argument of `Restructure.get_changes` works
+  again: each check constrains the name, object, type or instance of its
+  wildcard, in addition to `args` and for that call only. Checks on a type or
+  an object used to be ignored. A wildcard argument with several object
+  constraints, such as `name=mod.f,type=mod.A`, now applies all of them.
+  (@marlon-costa-dc)
+- #116 The `checks` of `Restructure` hold in every project of a multi-project
+  refactoring and stay valid after an edit. `make_checks` returns the dotted
+  names it was given, after looking each one up. (@marlon-costa-dc)
+- #116 The `instance` constraint matches a direct instance of the class;
+  it used to match only instances of a subclass. (@marlon-costa-dc)
+- #117 Rename follows an import, a class or a function that writes a name of
+  another scope through `global` or `nonlocal`. It used to rename the variable
+  and not that scope, or the reverse, so the two no longer shared a name. An
+  import gets an `as` clause when only the imported object or only the variable
+  is renamed: under `global join`, `from mod import join` becomes
+  `from mod import new as join` or `from mod import join as new`. Change
+  signature also changes the calls outside a function that imports the changed
+  function under `global`. Inline refuses a variable that another scope writes,
+  and a function that is imported into a variable with other values.
+  (@marlon-costa-dc)
+- #118 `restructure.replace` now rewrites expressions; it used to return the
+  source unchanged for them. A relative import in a module without a resource
+  is an unknown object instead of an `AttributeError`. A path-like project root
+  reaches `fscommands` as text, so `Project(Path("/"))` works. `is_python_file`
+  answers for a file outside every project that is not a Python file; it used to
+  raise `AttributeError`. The public members of resources, matches,
+  `Restructure` and `Project` have type annotations. (@marlon-costa-dc)
+
 # Release 1.15.2+dc.13
 
 - #97 Version the benchmark harness in `bench/` (stdlib scenarios, the FLEXT

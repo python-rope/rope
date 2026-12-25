@@ -440,6 +440,75 @@ def test_conditional_class_type_alias_retains_ambiguous_binding(alias_project):
     assert binding.may_reference(module["Owner"].get_object()["Bag"])
 
 
+@pytest.mark.skipif(
+    sys.version_info >= (3, 14), reason="annotations are evaluated lazily"
+)
+@pytest.mark.parametrize(
+    "header",
+    [
+        "if condition:",
+        "for item in (1,):",
+        "while condition:",
+        "with context():",
+        "try:",
+    ],
+)
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        "build = int",
+        "def build(self): ...",
+        "async def build(self): ...",
+        "class build: ...",
+        "import build",
+        "import os as build",
+        "from os import path as build",
+    ],
+)
+def test_conditional_class_binding_makes_a_later_annotation_ambiguous(
+    alias_project, header, declaration
+):
+    source = f"def build(): ...\nclass Owner:\n    {header}\n        {declaration}\n"
+    if header == "try:":
+        source += "    finally:\n        pass\n"
+    source += "    def method(self, value: build): ...\n"
+    resource = alias_project.root.create_file("conditional_binding.py")
+    resource.write(source)
+    module = alias_project.get_pymodule(resource)
+
+    binding = evaluate.eval_location(module, source.rindex("build") + 1)
+
+    assert binding.is_refactoring_identity_safe is False
+    assert binding.may_reference(module["build"])
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "def other(self): build = 1",
+        "values = [build for build in ()]",
+        "other = lambda build: build",
+    ],
+)
+def test_nested_scope_binding_keeps_a_later_annotation_unambiguous(
+    alias_project, statement
+):
+    source = f"""\
+def build(): ...
+class Owner:
+    if condition:
+        {statement}
+    def method(self, value: build): ...
+"""
+    resource = alias_project.root.create_file("nested_binding.py")
+    resource.write(source)
+    module = alias_project.get_pymodule(resource)
+
+    binding = evaluate.eval_location(module, source.rindex("build") + 1)
+
+    assert binding is module["build"]
+
+
 def test_default_project_initialization_has_no_warnings(tmp_path, recwarn):
     project = Project(str(tmp_path))
     try:
