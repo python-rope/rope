@@ -157,7 +157,11 @@ class AddingVisitor(ImportInfoVisitor):
             if imported1[1] == imported2[1] is None:
                 if imported1[0].startswith(imported2[0] + "."):
                     return True
-                if imported2[0].startswith(imported1[0] + "."):
+                # A readonly statement ignores the new import, so claiming that
+                # it was merged would lose it.
+                if not import_stmt.readonly and imported2[0].startswith(
+                    imported1[0] + "."
+                ):
                     import_stmt.import_info = self.import_info
                     return True
         # Multiple imports using a single import statement is discouraged
