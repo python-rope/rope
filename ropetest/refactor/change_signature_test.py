@@ -432,6 +432,26 @@ class ChangeSignatureTest(unittest.TestCase):
             self.mod.read(),
         )
 
+    def test_adding_arguments_with_defaults_and_star_args(self):
+        self.mod.write(dedent("""\
+            def a_func(p1, p2=2, *args):
+                pass
+            a_func(1)
+        """))
+        signature = change_signature.ChangeSignature(
+            self.project, self.mod, self.mod.read().index("a_func") + 1
+        )
+        adder = change_signature.ArgumentAdder(1, "p3", None, "3")
+        self.project.do(signature.get_changes([adder]))
+        self.assertEqual(
+            dedent("""\
+                def a_func(p1, p3, p2=2, *args):
+                    pass
+                a_func(1, 3)
+            """),
+            self.mod.read(),
+        )
+
     def test_adding_arguments_for_normal_args_changing_calls(self):
         self.mod.write(dedent("""\
             def a_func():
