@@ -166,8 +166,10 @@ class _FindChangesForModule:
                 start_line, end_line = self.pymodule.logical_lines.logical_line_in(
                     current_line
                 )
-                self.last_set = self.lines.get_line_end(end_line)
                 end = self.source.index("=", end) + 1
+                self.last_set = sourceutils.simple_statement_end(
+                    self.source, end, self.lines.get_line_end(end_line)
+                )
                 self.set_index = len(result)
                 self.set_operator = assignment_type[:-1]
             else:
@@ -183,17 +185,14 @@ class _FindChangesForModule:
         if self.last_set is not None and self.last_set <= offset:
             result.append(self.source[self.last_modified : self.last_set])
             set_value = "".join(result[self.set_index :]).strip()
-            comment = ""
-            if self.set_operator:
-                code = sourceutils.strip_trailing_comment(set_value)
-                comment = set_value[len(code) :]
-                # Only the operator matters here, so don't parse the whole module.
-                before = f"(_ {self.set_operator} "
-                set_value = sourceutils.group_expression(
-                    before + "_)", len(before), len(before) + 1, code
-                )
+            # Only the call and the operator matter here, so don't parse the
+            # whole module.
+            before = f"_(_ {self.set_operator} " if self.set_operator else "_("
+            set_value = sourceutils.group_expression(
+                before + "_)", len(before), len(before) + 1, set_value
+            )
             del result[self.set_index :]
-            result.append(set_value + ")" + comment)
+            result.append(set_value + ")")
             self.last_modified = self.last_set
             self.last_set = None
 

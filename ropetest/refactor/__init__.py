@@ -864,6 +864,65 @@ class EncapsulateFieldTest(unittest.TestCase):
         """)
         self._assert_usage_changed(code, expected)
 
+    def test_plain_assignment_keeps_trailing_comment(self):
+        code = dedent("""\
+            import mod
+            a_var = mod.A()
+            a_var.attr = 3  # one
+            a_var.attr = "# literal"  # two # three
+            a_var.attr = (  # inner
+                1 + 2
+            )  # outer
+        """)
+        expected = dedent("""\
+            import mod
+            a_var = mod.A()
+            a_var.set_attr(3)  # one
+            a_var.set_attr("# literal")  # two # three
+            a_var.set_attr((  # inner
+                1 + 2
+            ))  # outer
+        """)
+        self._assert_usage_changed(code, expected)
+
+    def test_assignment_followed_by_semicolon(self):
+        code = dedent("""\
+            import mod
+            a_var = mod.A()
+            a_var.attr = 3; y = 3
+            a_var.attr *= 1 + 2; y = a_var.attr  # comment
+            a_var.attr = 1; a_var.attr += 2
+            a_var.attr = "a;b";
+        """)
+        expected = dedent("""\
+            import mod
+            a_var = mod.A()
+            a_var.set_attr(3); y = 3
+            a_var.set_attr(a_var.get_attr() * (1 + 2)); y = a_var.get_attr()  # comment
+            a_var.set_attr(1); a_var.set_attr(a_var.get_attr() + 2)
+            a_var.set_attr("a;b");
+        """)
+        self._assert_usage_changed(code, expected)
+
+    def test_assigning_a_tuple_without_parentheses(self):
+        code = dedent("""\
+            import mod
+            a_var = mod.A()
+            a_var.attr = 1, 2
+            a_var.attr = 1,  # one
+            a_var.attr += a_var.attr, 2
+            a_var.attr = (1, 2)
+        """)
+        expected = dedent("""\
+            import mod
+            a_var = mod.A()
+            a_var.set_attr((1, 2))
+            a_var.set_attr((1,))  # one
+            a_var.set_attr(a_var.get_attr() + (a_var.get_attr(), 2))
+            a_var.set_attr((1, 2))
+        """)
+        self._assert_usage_changed(code, expected)
+
     def test_changing_occurrences_inside_the_class(self):
         new_class = (
             self.a_class + "\n" "    def a_func(self):\n" "        self.attr = 1\n"
