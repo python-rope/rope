@@ -174,6 +174,7 @@ class ModuleImports:
         for stmt in sorted_imports:
             if stmt != sorted_imports[0]:
                 result.append("\n" * stmt.blank_lines)
+            result.extend(stmt.leading_comments)
             result.append(stmt.get_import_statement() + "\n")
         if sorted_imports and first_non_blank < len(after_removing):
             result.append("\n" * self.separating_lines)
@@ -204,9 +205,20 @@ class ModuleImports:
             start, end = stmt.get_old_location()
             blank_lines = 0
             if start != first_import_line:
+                # Comment lines directly above an import belong to it and
+                # move with it instead of being left behind in the body.
+                comment_start = start - 1
+                while comment_start - 1 >= last_index and lines[
+                    comment_start - 1
+                ].lstrip().startswith("#"):
+                    comment_start -= 1
+                stmt.leading_comments = lines[comment_start : start - 1]
                 blank_lines = _count_blank_lines(
-                    lines.__getitem__, start - 2, last_index - 1, -1
+                    lines.__getitem__, comment_start - 1, last_index - 1, -1
                 )
+                if stmt.leading_comments:
+                    stmt.blank_lines = blank_lines
+                blank_lines += len(stmt.leading_comments)
             after_removing.extend(lines[last_index : start - 1 - blank_lines])
             last_index = end - 1
         after_removing.extend(lines[last_index:])
