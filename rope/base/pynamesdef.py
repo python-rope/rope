@@ -15,6 +15,8 @@ class AssignedName(pynames.AssignedName):
         self.module = module
         self.assignments = []
         self.initial_binding = None
+        # What bound the name before its first assignment, if anything did.
+        self.pre_assignment_binding = None
         self._inference_assignment_limit = None
         self._inference_assignment_context = ()
         self._inference_assignment_ambiguous = False

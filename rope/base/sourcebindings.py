@@ -307,6 +307,8 @@ class SourceImportName:
     bound: pynames.PyName | None = None
     # Whether a submodule follows the name that the import binds.
     dotted: bool = False
+    # Whether the import writes the name after ``as`` instead.
+    aliased: bool = False
 
     @property
     def pyname(self):
@@ -2587,6 +2589,7 @@ class SourceBindingIndex:
                 imported=pynamesdef.ImportedName(origin, alias.name),
                 binds=binds,
                 bound=environment.lookup(alias.name) if binds else None,
+                aliased=not binds,
             )
         parts = alias.name.split(".")
         depth = self.source.count(".", start, offset)
@@ -2606,6 +2609,7 @@ class SourceBindingIndex:
             binds=binds,
             bound=environment.lookup(parts[0]) if binds else None,
             dotted=binds and len(parts) > 1,
+            aliased=alias.asname is not None,
         )
 
     def callable_for_node(self, node):

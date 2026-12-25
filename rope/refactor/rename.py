@@ -1,8 +1,10 @@
 import warnings
 from keyword import iskeyword
+from pathlib import Path
 
 from rope.base import (
     ast,
+    builtins,
     codeanalyze,
     evaluate,
     exceptions,
@@ -35,7 +37,8 @@ class Rename:
             self.old_instance, self.old_pyname = evaluate.eval_location2(
                 this_pymodule, offset
             )
-            self._prefer_project_variable(this_pymodule, offset)
+            self._resolve_import_name(this_pymodule, offset)
+            self._check_external_target(offset)
             if self.old_pyname is None:
                 raise exceptions.RefactoringError(
                     "Rename refactoring should be performed"
@@ -53,7 +56,7 @@ class Rename:
             else:
                 self.old_name = resource.name[:-3]
 
-    def _prefer_project_variable(self, pymodule, offset):
+    def _resolve_import_name(self, pymodule, offset):
         """Rename the variable that an import writes, not an external object
 
         A name in an import statement stands for the imported object when the
@@ -61,16 +64,89 @@ class Rename:
         be renamed.
         """
         name = pymodule.get_source_binding_index().import_name_at(offset)
-        if name is None or name.bound is None or self.old_pyname is name.bound:
+        if name is None or name.imported is None or self.old_pyname is name.bound:
             return
-        module, _ = name.imported.get_definition_location()
-        resource = None if module is None else module.get_resource()
-        if (
-            resource is None
-            or resource.project != self.project
-            or self.project.is_ignored(resource)
+        if self._is_external(name.imported):
+            if name.bound is not None:
+                self.old_pyname = name.bound
+            elif not self._has_reachable_definition(name.imported):
+                self._raise_external_error()
+        elif name.package is not None and not name.aliased:
+            # The module reads the submodule through the variable, which may
+            # hold something else than the package.
+            scope = pymodule.get_scope().get_inner_scope_for_offset(offset)
+            _, used = evaluate.eval_str2(scope, name.imported.module_name)
+            if not occurrences.same_pyname(name.imported, used):
+                self.old_pyname = None
+
+    def _check_external_target(self, offset):
+        """Refuse an attribute or a ``from`` module that the project only reads
+
+        The project can give another name to a variable, but not to them. A
+        rename that starts in the external file itself is deliberate.
+        """
+        if self.old_pyname is None or not self._is_project_resource(self.resource):
+            return
+        if self.old_instance is None:
+            if not worder.Worder(self.resource.read()).is_from_statement_module(offset):
+                return
+        else:
+            owner = self.old_instance.get_object()
+            if isinstance(owner, pyobjects.AbstractModule):
+                if not self._is_reachable(owner.get_resource()):
+                    self._raise_external_error()
+                # The attribute is a variable of a module of the project.
+                return
+        module, _ = self.old_pyname.get_definition_location()
+        if isinstance(self.old_pyname, builtins.BuiltinName) or (
+            module is not None and not self._has_reachable_definition(self.old_pyname)
         ):
-            self.old_pyname = name.bound
+            self._raise_external_error()
+
+    def _raise_external_error(self):
+        raise exceptions.RefactoringError(
+            f"Cannot rename <{self.old_name}>: it is outside the project or"
+            " cannot be found."
+        )
+
+    def _names_external_object(self, occurrence):
+        """Tell whether only the external object has this name, not a variable"""
+        primary, pyname = occurrence.get_primary_and_pyname() or (None, None)
+        if occurrence.tools.word_finder.is_from_statement_module(occurrence.offset):
+            return pyname is None or not self._has_reachable_definition(pyname)
+        owner = None if primary is None else primary.get_object()
+        return isinstance(owner, pyobjects.AbstractModule) and not self._is_reachable(
+            owner.get_resource()
+        )
+
+    def _is_external(self, pyname):
+        module, _ = pyname.get_definition_location()
+        return module is None or not self._is_project_resource(module.get_resource())
+
+    def _is_project_resource(self, resource):
+        return (
+            resource is not None
+            and resource.project == self.project
+            and not self.project.is_ignored(resource)
+        )
+
+    def _has_reachable_definition(self, pyname):
+        module, _ = pyname.get_definition_location()
+        return module is not None and self._is_reachable(module.get_resource())
+
+    def _is_reachable(self, resource):
+        """Tell whether a rename can change `resource`, here or in another project
+
+        A cross-project refactoring finds the other projects through the
+        ``python_path`` preference, and each project renames its own files.
+        """
+        if resource is None or self._is_project_resource(resource):
+            return resource is not None
+        path = Path(resource.real_path).resolve()
+        return any(
+            path.is_relative_to(Path(folder).resolve())
+            for folder in self.project.prefs.get("python_path", [])
+        )
 
     def get_old_name(self):
         return self.old_name
@@ -164,6 +240,16 @@ class Rename:
             instance=self.old_instance,
             in_hierarchy=in_hierarchy and self.is_method(),
         )
+        if self._is_project_resource(self.resource) and self._is_external(
+            self.old_pyname
+        ):
+            # A variable of the project holds an external object.
+            finder.filters.insert(
+                0,
+                lambda occurrence: (
+                    False if self._names_external_object(occurrence) else None
+                ),
+            )
         job_set = task_handle.create_jobset("Collecting Changes", len(mentioning))
         for file_ in mentioning:
             job_set.started_job(file_.path)
@@ -178,7 +264,9 @@ class Rename:
             job_set.finished_job()
         if self._is_renaming_a_module():
             resource = self.old_pyname.get_object().get_resource()
-            if self._is_allowed_to_move(resources, resource, all_project_resources):
+            if resource is not None and self._is_allowed_to_move(
+                resources, resource, all_project_resources
+            ):
                 self._rename_module(resource, new_name, changes)
         return changes
 
@@ -187,6 +275,14 @@ class Rename:
         pymodule = self.project.get_pymodule(resource)
         lines = codeanalyze.ASTLinesAdapter(pymodule.source_code)
         for node in ast.walk(pymodule.get_ast()):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.partition(".")[0] == self.old_name and (
+                        self._keeps_its_name(pymodule)
+                    ):
+                        start, _ = lines[alias]
+                        yield start
+                continue
             if not isinstance(node, ast.ImportFrom):
                 continue
             names = [alias for alias in node.names if alias.name == self.old_name]
@@ -202,10 +298,7 @@ class Rename:
             )
             if imported_resource is not None and (
                 imported_resource == self._declaring
-                or (
-                    imported_resource.project == self.project
-                    and not self.project.is_ignored(imported_resource)
-                )
+                or self._is_project_resource(imported_resource)
             ):
                 # The rename starts at the declaration this import names (for a
                 # module, its package), so the import follows it even when that
@@ -214,6 +307,19 @@ class Rename:
             for alias in names:
                 start, _ = lines[alias]
                 yield start
+
+    def _keeps_its_name(self, pymodule):
+        """Tell whether `import <old name>` reads a module that stays as it is"""
+        module = pynames.ImportedModule(pymodule, self.old_name).get_object()
+        resource = (
+            module.get_resource()
+            if isinstance(module, pyobjects.AbstractModule)
+            else None
+        )
+        # The rename may start at the external module itself.
+        return not self._is_reachable(resource) and (
+            resource is None or resource.parent != self._declaring
+        )
 
     def validate_changes(
         self,

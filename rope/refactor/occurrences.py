@@ -484,10 +484,15 @@ class VariableCallsFilter:
                 and value.ast_node.value is None
             )
         ]
-        return bool(values) and all(
-            isinstance(value, pynames.BindingValue)
-            and same_pyname(self.pyname, value.pyname)
-            for value in values
+        bindings = [
+            value.pyname for value in values if isinstance(value, pynames.BindingValue)
+        ]
+        if len(bindings) != len(values):
+            return False
+        if variable.pre_assignment_binding is not None:
+            bindings.append(variable.pre_assignment_binding)
+        return bool(bindings) and all(
+            same_pyname(self.pyname, binding) for binding in bindings
         )
 
 

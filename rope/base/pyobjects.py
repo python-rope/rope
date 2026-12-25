@@ -396,6 +396,14 @@ class AbstractModule(PyObject):
     def get_resource(self):
         pass
 
+    def get_optional_names(self):
+        """Return the attributes that an import of this module may not find
+
+        Only a function that runs later binds them, if anything does.
+
+        """
+        return frozenset()
+
 
 class PyDefinedObject:
     """Python defined names that rope can access their sources"""

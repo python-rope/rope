@@ -2465,9 +2465,9 @@ class MoveGlobal:
     def _check_exceptional_conditions(self):
         if self._is_variable(self.old_pyname):
             pymodule = self.old_pyname.get_definition_location()[0]
-            try:
-                pymodule.get_scope().get_name(self.old_name)
-            except exceptions.NameNotFoundError:
+            # Without a module-level definition there is nothing to move: a
+            # global declaration in a function only shares the name.
+            if self.old_name not in pymodule.get_scope().get_defined_names():
                 self._raise_refactoring_error()
         elif not (
             isinstance(self.old_pyname.get_object(), pyobjects.PyDefinedObject)

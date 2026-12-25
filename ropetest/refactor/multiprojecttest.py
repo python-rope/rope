@@ -102,6 +102,28 @@ class MultiProjectRefactoringTest(unittest.TestCase):
             self.mod2.read(),
         )
 
+    def _rename_mod1_from_its_import_in_mod2(self, source):
+        self.project2.get_prefs().add("python_path", self.project1.address)
+        self.mod2.write(source)
+        refactoring = multiproject.MultiProjectRefactoring(
+            rename.Rename, [self.project1]
+        )
+        renamer = refactoring(self.project2, self.mod2, source.index("mod1"))
+        multiproject.perform(renamer.get_all_changes("newmod"))
+        self.assertEqual(source.replace("mod1", "newmod"), self.mod2.read())
+        self.assertTrue(self.project1.root.has_child("newmod.py"))
+        self.assertFalse(self.project1.root.has_child("mod1.py"))
+
+    def test_rename_of_a_module_from_its_import_in_another_project(self):
+        self._rename_mod1_from_its_import_in_mod2(
+            "import mod1\nfrom mod1 import var\nprint(mod1.var)\n"
+        )
+
+    def test_rename_of_a_module_from_its_alias_in_another_project(self):
+        self._rename_mod1_from_its_import_in_mod2(
+            "try:\n    import mod1 as m\nexcept ImportError:\n    m = None\n"
+        )
+
     def test_rename_from_the_project_not_containing_the_change(self):
         self.project2.get_prefs().add("python_path", self.project1.address)
         self.mod1.write("var = 1\n")

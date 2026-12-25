@@ -108,7 +108,7 @@ class ModuleImports:
             | {"__all__"}
         )
         visitor = actions.RemovingVisitor(
-            self.project, self._current_folder(), can_select
+            self.project, self._current_folder(), can_select, self.pymodule
         )
         for import_statement in self.imports:
             import_statement.accept(visitor)
@@ -117,7 +117,7 @@ class ModuleImports:
         result = []
         can_select = _OneTimeSelector(self.get_used_names(defined_pyobject))
         visitor = actions.FilteringVisitor(
-            self.project, self._current_folder(), can_select
+            self.project, self._current_folder(), can_select, self.pymodule
         )
         for import_statement in self.imports:
             new_import = import_statement.accept(visitor)
@@ -255,7 +255,7 @@ class ModuleImports:
 
     def filter_names(self, can_select):
         visitor = actions.RemovingVisitor(
-            self.project, self._current_folder(), can_select
+            self.project, self._current_folder(), can_select, self.pymodule
         )
         for import_statement in self.imports:
             import_statement.accept(visitor)
@@ -263,7 +263,7 @@ class ModuleImports:
     def expand_stars(self):
         can_select = _OneTimeSelector(self._get_unbound_names(self.pymodule))
         visitor = actions.ExpandStarsVisitor(
-            self.project, self._current_folder(), can_select
+            self.project, self._current_folder(), can_select, self.pymodule
         )
         for import_statement in self.imports:
             import_statement.accept(visitor)
