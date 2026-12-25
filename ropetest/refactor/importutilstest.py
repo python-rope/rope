@@ -515,6 +515,109 @@ class ImportUtilsTest(unittest.TestCase):
         """)
         self.assertEqual(expected, module_with_imports.get_changed_source())
 
+    def _assert_import_is_kept(self, code):
+        code = dedent(code)
+        with self.subTest(code=code):
+            self.mod.write(code)
+            pymod = self.project.get_pymodule(self.mod)
+            module_with_imports = self.import_tools.module_imports(pymod)
+            module_with_imports.remove_unused_imports()
+            self.assertEqual(code, module_with_imports.get_changed_source())
+
+    def test_not_removing_import_used_before_its_name_is_bound_in_class(self):
+        self._assert_import_is_kept("""\
+            import pkg1
+            class A:
+                pkg1 = pkg1
+        """)
+        self._assert_import_is_kept("""\
+            import pkg1.mod1
+            class A:
+                pkg1 = pkg1.mod1.x
+        """)
+        self._assert_import_is_kept("""\
+            import pkg1
+            class A:
+                value = pkg1
+                pkg1 = 1
+        """)
+        self._assert_import_is_kept("""\
+            import pkg1
+            def f():
+                class A:
+                    class B:
+                        pkg1 = pkg1
+        """)
+
+    def test_not_removing_import_used_by_class_fields_with_its_name(self):
+        self._assert_import_is_kept("""\
+            from datetime import date
+            class A:
+                date: date
+                end: date
+        """)
+        self._assert_import_is_kept("""\
+            from datetime import date
+            class A:
+                date: "date" = None
+        """)
+
+    def test_not_removing_import_used_by_a_definition_with_its_name(self):
+        self._assert_import_is_kept("""\
+            from functools import cache
+            @cache
+            def cache():
+                pass
+        """)
+        self._assert_import_is_kept("""\
+            from collections import OrderedDict
+            class OrderedDict(OrderedDict):
+                pass
+        """)
+
+    def test_not_removing_import_used_by_default_values(self):
+        self._assert_import_is_kept("""\
+            import pkg1
+            def f(pkg1=pkg1):
+                return pkg1
+        """)
+        self._assert_import_is_kept("""\
+            import pkg1
+            def f(*, pkg1=pkg1):
+                return pkg1
+        """)
+
+    def test_not_removing_import_used_by_decorators(self):
+        self._assert_import_is_kept("""\
+            import pkg1
+            @pkg1
+            def f(pkg1):
+                return pkg1
+        """)
+        self._assert_import_is_kept("""\
+            import pkg1
+            @pkg1
+            class A:
+                pkg1 = 1
+        """)
+
+    def test_removing_import_replaced_by_default_value(self):
+        self.mod.write(dedent("""\
+            import pkg1
+            def f(pkg1=None):
+                return pkg1
+        """))
+        pymod = self.project.get_pymodule(self.mod)
+        module_with_imports = self.import_tools.module_imports(pymod)
+        module_with_imports.remove_unused_imports()
+        self.assertEqual(
+            dedent("""\
+                def f(pkg1=None):
+                    return pkg1
+            """),
+            module_with_imports.get_changed_source(),
+        )
+
     def test_adding_imports(self):
         self.mod.write("\n")
         pymod = self.project.get_module("mod")

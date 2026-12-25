@@ -421,9 +421,42 @@ class _OneTimeSelector:
         return False
 
 
+def _get_bound_names(node):
+    """Find the names that running `node` binds in its own scope, except imports"""
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        yield node.name
+        return
+    if isinstance(node, ast.AnnAssign) and node.value is None:
+        return
+    if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+        yield node.id
+    for child in ast.iter_child_nodes(node):
+        yield from _get_bound_names(child)
+
+
 class _UnboundNameFinder(ast.RopeNodeVisitor):
+    parent = None
+
     def __init__(self, pyobject):
         self.pyobject = pyobject
+        # Names of this scope that are not bound yet at the current statement
+        self.later_names = set()
+
+    def _visit_statements(self, statements):
+        """Visit the body of a module or a class, which runs from top to bottom
+
+        In ``date: date`` or ``json = json`` the second name is not the one of
+        this scope, because that one does not exist yet.
+        """
+        bound_names = [set(_get_bound_names(statement)) for statement in statements]
+        self.later_names.update(*bound_names)
+        for statement in statements:
+            if isinstance(statement, ast.AnnAssign):
+                # Without a value, an annotation does not bind the name
+                self.later_names.update(_get_bound_names(statement.target))
+        for statement, names in zip(statements, bound_names):
+            self.visit(statement)
+            self.later_names -= names
 
     def _visit_child_scope(self, node):
         pyobject = (
@@ -433,8 +466,11 @@ class _UnboundNameFinder(ast.RopeNodeVisitor):
             .pyobject
         )
         visitor = _LocalUnboundNameFinder(pyobject, self)
-        for child in ast.iter_child_nodes(node):
-            visitor.visit(child)
+        if isinstance(node, ast.ClassDef):
+            visitor._visit_statements(node.body)
+        else:
+            for child in ast.iter_child_nodes(node):
+                visitor.visit(child)
 
     def _FunctionDef(self, node):
         # Signature annotations resolve outside the function's local scope.
@@ -448,11 +484,19 @@ class _UnboundNameFinder(ast.RopeNodeVisitor):
             if argument is not None:
                 self._visit_annotation(argument.annotation)
         self._visit_annotation(node.returns)
+        # So do its decorators and default values.
+        for child in node.decorator_list + arguments.defaults + arguments.kw_defaults:
+            if child is not None:
+                self.visit(child)
         self._visit_child_scope(node)
 
     _AsyncFunctionDef = _FunctionDef
 
     def _ClassDef(self, node):
+        # Only the body belongs to the scope of the class.
+        type_params = getattr(node, "type_params", [])
+        for child in node.decorator_list + type_params + node.bases + node.keywords:
+            self.visit(child)
         self._visit_child_scope(node)
 
     def _AnnAssign(self, node):
@@ -490,8 +534,17 @@ class _UnboundNameFinder(ast.RopeNodeVisitor):
                 self._visit_annotation(child)
 
     def _Name(self, node):
-        if self._get_root()._is_node_interesting(node) and not self.is_bound(node.id):
-            self.add_unbound(node.id)
+        self._check_name(node, node.id)
+
+    def _check_name(self, node, primary):
+        if not self._get_root()._is_node_interesting(node):
+            return
+        if isinstance(node.ctx, ast.Load) and node.id in self.later_names:
+            is_bound = self.parent and self.parent.is_bound(primary, propagated=True)
+        else:
+            is_bound = self.is_bound(primary)
+        if not is_bound:
+            self.add_unbound(primary)
 
     def _Attribute(self, node):
         result = []
@@ -500,11 +553,7 @@ class _UnboundNameFinder(ast.RopeNodeVisitor):
             node = node.value
         if isinstance(node, ast.Name):
             result.append(node.id)
-            primary = ".".join(reversed(result))
-            if self._get_root()._is_node_interesting(node) and not self.is_bound(
-                primary
-            ):
-                self.add_unbound(primary)
+            self._check_name(node, ".".join(reversed(result)))
         else:
             self.visit(node)
 
@@ -529,6 +578,9 @@ class _GlobalUnboundNameFinder(_UnboundNameFinder):
         wanted_scope = wanted_pyobject.get_scope()
         self.start = wanted_scope.get_start()
         self.end = wanted_scope.get_end() + 1
+
+    def _Module(self, node):
+        self._visit_statements(node.body)
 
     def _get_root(self):
         return self
