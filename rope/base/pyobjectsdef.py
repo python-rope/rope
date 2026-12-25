@@ -96,10 +96,16 @@ class PyFunction(pyobjects.PyFunction):
         if isinstance(self.parent, PyClass):
             for decorator in self.decorators:
                 pyname = rope.base.evaluate.eval_node(scope, decorator)
-                if pyname == rope.base.builtins.builtins["staticmethod"]:
-                    return "staticmethod"
-                if pyname == rope.base.builtins.builtins["classmethod"]:
-                    return "classmethod"
+                if pyname is None:
+                    continue
+                try:
+                    # Not comparing the names: there can be aliases.
+                    pyobject = pyname.get_object()
+                except pyobjects.IsBeingInferredError:
+                    continue
+                for kind in ("staticmethod", "classmethod"):
+                    if pyobject == rope.base.builtins.builtins[kind].get_object():
+                        return kind
             return "method"
         return "function"
 
