@@ -8,7 +8,12 @@ from rope.base.prefs import (
     Prefs,
     get_preferred_import_style,
 )
-from rope.refactor.importutils import ImportTools, add_import, importinfo
+from rope.refactor.importutils import (
+    ImportOrganizer,
+    ImportTools,
+    add_import,
+    importinfo,
+)
 from ropetest import testutils
 
 
@@ -351,6 +356,25 @@ class ImportUtilsTest(unittest.TestCase):
         imports = self.import_tools.module_imports(self.project.get_module("mod"))
         imports.remove_unused_imports()
         self.assertNotIn("from pkg1", imports.get_changed_source())
+
+    def test_fstring_annotations_visit_expressions_not_literal_text(self):
+        for annotation in [
+            'f"mod1 {mod2}"',
+            repr('f"mod1 {mod2}"'),
+            'f"mod1{mod2:{mod2.width}}"',
+        ]:
+            with self.subTest(annotation=annotation):
+                self.mod.write(
+                    "from pkg1 import mod1, mod2\n\n"
+                    f"value: {annotation}\n"
+                )
+                changes = ImportOrganizer(self.project).organize_imports(self.mod)
+                if changes is not None:
+                    self.project.do(changes)
+                self.assertEqual(
+                    ["from pkg1 import mod2", f"value: {annotation}"],
+                    [line for line in self.mod.read().splitlines() if line],
+                )
 
     def test_invalid_string_annotation_does_not_crash_import_cleanup(self):
         self.mod.write('from pkg1 import mod1\n\nvalue: "invalid ["\n')
