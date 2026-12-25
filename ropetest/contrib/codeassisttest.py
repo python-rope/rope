@@ -1325,6 +1325,47 @@ class CodeAssistTest(unittest.TestCase):
         )
 
 
+    def test_completing_attributes_of_item_of_nested_set_comprehension(self):
+        code = dedent("""\
+            class Value:
+                def label(self):
+                    return 1
+
+            batches = [[Value()]]
+            groups = [{v for v in batch} for batch in batches]
+            item = groups[0].pop()
+            item.la""")
+        result = self._assist(code)
+        self.assert_completion_in_result("label", "attribute", result)
+
+    def test_completing_attributes_with_literal_iterable_in_nested_set_comprehension(
+        self,
+    ):
+        code = dedent("""\
+            class Value:
+                def label(self):
+                    return 1
+
+            groups = [{v for v in [Value()]} for batch in [[Value()]]]
+            item = groups[0].pop()
+            item.la""")
+        result = self._assist(code)
+        self.assert_completion_in_result("label", "attribute", result)
+
+    def test_completing_attributes_of_key_of_nested_dict_comprehension(self):
+        code = dedent("""\
+            class Value:
+                def label(self):
+                    return 1
+
+            batches = [[Value()]]
+            groups = [{v: 1 for v in batch} for batch in batches]
+            item = list(groups[0])[0]
+            item.la""")
+        result = self._assist(code)
+        self.assert_completion_in_result("label", "attribute", result)
+
+
 class CodeAssistInProjectsTest(unittest.TestCase):
     def setUp(self):
         super().setUp()
