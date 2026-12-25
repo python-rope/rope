@@ -22,6 +22,7 @@ class ImportStatement:
         self._is_changed = False
         self.new_start = None
         self.blank_lines = blank_lines
+        self.shared_line = None
 
     def _get_import_info(self):
         return self._import_info
@@ -43,6 +44,20 @@ class ImportStatement:
         else:
             return self.main_statement
 
+    def is_moved_to_top(self):
+        """Whether this import is written when imports are pulled to the top
+
+        Imports that share a line are written once, with the first of them.
+        """
+        if self.shared_line is not None:
+            return self.shared_line.get_moved_import() is self
+        return not self.import_info.is_empty()
+
+    def get_line(self):
+        if self.shared_line is not None:
+            return self.shared_line.get_text()
+        return self.get_import_statement()
+
     def empty_import(self):
         self.import_info = ImportInfo.get_empty_import()
 
@@ -63,6 +78,45 @@ class ImportStatement:
 
     def accept(self, visitor):
         return visitor.dispatch(self)
+
+
+class SharedLine:
+    """A line with an import and other statements, separated by ``;``
+
+    The statements stay together on their line, because they often depend
+    on each other, like in ``import sys; sys.path.insert(0, "lib")``.
+
+    `parts` are the statements in the order of the line: an `ImportStatement`
+    for each import and the source code of the others.
+
+    """
+
+    def __init__(self, text, parts, ending, is_movable):
+        self.text = text
+        self.parts = parts
+        self.ending = ending
+        self.is_movable = is_movable
+        self.imports = [part for part in parts if isinstance(part, ImportStatement)]
+        for import_stmt in self.imports:
+            import_stmt.shared_line = self
+
+    def get_moved_import(self):
+        if self.is_movable:
+            for import_stmt in self.imports:
+                if not import_stmt.import_info.is_empty():
+                    return import_stmt
+
+    def get_text(self):
+        """The new source code of the line, empty if nothing is left of it"""
+        if not any(import_stmt._is_changed for import_stmt in self.imports):
+            return self.text
+        parts = []
+        for part in self.parts:
+            if not isinstance(part, ImportStatement):
+                parts.append(part)
+            elif not part.import_info.is_empty():
+                parts.append(part.get_import_statement())
+        return "; ".join(parts) + self.ending if parts else ""
 
 
 class ImportInfo(ABC):
