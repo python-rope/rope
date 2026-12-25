@@ -3603,6 +3603,139 @@ class ExtractMethodTest(unittest.TestCase):
 
         self.assertEqual(expected, refactored)
 
+    def test_extract_from_classmethod_of_nested_class(self):
+        code = dedent("""\
+            class Outer:
+                class AClass:
+                    @classmethod
+                    def create(cls, n):
+                        return (n * 2) + 1
+        """)
+        selected = "(n * 2)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            class Outer:
+                class AClass:
+                    @classmethod
+                    def create(cls, n):
+                        return (Outer.AClass.extracted(n)) + 1
+
+                    @classmethod
+                    def extracted(cls, n):
+                        return (n * 2)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_statements_from_staticmethod_of_deeply_nested_class(self):
+        code = dedent("""\
+            class Outer:
+                class Middle:
+                    class AClass:
+                        @staticmethod
+                        def create(n):
+                            a = n * 2
+                            b = a + 1
+                            return b
+        """)
+        start, end = self._convert_line_range_to_offset(code, 6, 7)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            class Outer:
+                class Middle:
+                    class AClass:
+                        @staticmethod
+                        def create(n):
+                            b = Outer.Middle.AClass.extracted(n)
+                            return b
+
+                        @staticmethod
+                        def extracted(n):
+                            a = n * 2
+                            b = a + 1
+                            return b
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_similar_from_method_of_nested_class_to_staticmethod(self):
+        code = dedent("""\
+            class Outer:
+                class AClass:
+                    def first(self, n):
+                        return n * 2
+
+                    def second(this, m):
+                        return m * 2
+        """)
+        selected = "n * 2"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(
+            code, start, end, "extracted", kind="staticmethod", similar=True
+        )
+        expected = dedent("""\
+            class Outer:
+                class AClass:
+                    def first(self, n):
+                        return Outer.AClass.extracted(n)
+
+                    @staticmethod
+                    def extracted(n):
+                        return n * 2
+
+                    def second(this, m):
+                        return Outer.AClass.extracted(m)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_from_nested_class_in_function(self):
+        code = dedent("""\
+            def func():
+                class Outer:
+                    class AClass:
+                        def first(self, n):
+                            return n * 2
+        """)
+        selected = "n * 2"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "@extracted")
+        expected = dedent("""\
+            def func():
+                class Outer:
+                    class AClass:
+                        def first(self, n):
+                            return Outer.AClass.extracted(n)
+
+                        @classmethod
+                        def extracted(cls, n):
+                            return n * 2
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_from_nested_class_with_private_name(self):
+        code = dedent("""\
+            class _Outer:
+                class __AClass:
+                    @staticmethod
+                    def create(n):
+                        return n * 2
+        """)
+        selected = "n * 2"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        # `_Outer.__AClass` would mean `_Outer._AClass__AClass` in this method.
+        expected = dedent("""\
+            class _Outer:
+                class __AClass:
+                    @staticmethod
+                    def create(n):
+                        return _Outer._Outer__AClass.extracted(n)
+
+                    @staticmethod
+                    def extracted(n):
+                        return n * 2
+        """)
+        self.assertEqual(expected, refactored)
+
     def test_extract_with_list_comprehension(self):
         code = dedent("""\
             def f():
