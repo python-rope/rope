@@ -54,6 +54,154 @@ class MoveRefactoringTest(unittest.TestCase):
         changes = mover.get_changes(dest_resource)
         self.project.do(changes)
 
+    def test_move_does_not_import_source_exports(self):
+        self.mod1.write(dedent('''\
+            __all__ = ["a", "b"]
+
+
+            def a(x):
+                return x
+
+
+            def b(x):
+                return a(x)
+        '''))
+        self._move(self.mod1, self.mod1.read().index("def a") + 4, self.mod2)
+        self.assertEqual(self.mod2.read(), dedent("""\
+            def a(x):
+                return x
+        """))
+        self.assertIn('__all__ = ["b"]', self.mod1.read())
+        self.assertIn("return mod2.a(x)", self.mod1.read())
+
+    def test_move_keeps_real_dependencies_and_tuple_exports(self):
+        self.mod1.write(dedent('''\
+            __all__: tuple = ("café", "a")
+            café = 1
+
+            def a():
+                return café
+        '''))
+        self._move(self.mod1, self.mod1.read().index("def a") + 4, self.mod2)
+        self.assertIn('from mod1 import café\n', self.mod2.read())
+        self.assertIn('__all__: tuple = ("café",)', self.mod1.read())
+
+    def test_move_only_export_leaves_empty_list(self):
+        self.mod1.write(dedent('''\
+            __all__ = [
+                "A",  # public
+            ]
+            class A:
+                pass
+        '''))
+        self._move(self.mod1, self.mod1.read().index("class A") + 6, self.mod2)
+        self.assertEqual(self.mod1.read().strip(), "__all__ = []")
+
+    def test_move_last_export_leaves_no_separator(self):
+        self.mod1.write(dedent('''\
+            __all__ = ["b", "a"]
+            a = 1
+            b = 2
+        '''))
+        self._move(self.mod1, self.mod1.read().index("a ="), self.mod2)
+        self.assertEqual(self.mod1.read(), dedent('''\
+            __all__ = ["b"]
+            b = 2
+        '''))
+
+    def test_move_last_export_in_multi_line_list_leaves_no_empty_line(self):
+        self.mod1.write(dedent('''\
+            __all__ = [
+                "b",
+                "a",
+            ]
+            __all__ += [
+                "b",
+                "a"
+            ]
+            a = 1
+            b = 2
+        '''))
+        self._move(self.mod1, self.mod1.read().index("a ="), self.mod2)
+        self.assertEqual(self.mod1.read(), dedent('''\
+            __all__ = [
+                "b",
+            ]
+            __all__ += [
+                "b"
+            ]
+            b = 2
+        '''))
+
+    def test_move_export_keeps_comments_of_other_exports(self):
+        self.mod1.write(dedent('''\
+            __all__ = [
+                "a",  # moved
+                # numbers
+                "b",
+            ]
+            __all__ += [
+                "b",  # one, two
+                "a"]
+            a = 1
+            b = 2
+        '''))
+        self._move(self.mod1, self.mod1.read().index("a ="), self.mod2)
+        self.assertEqual(self.mod1.read(), dedent('''\
+            __all__ = [
+                # numbers
+                "b",
+            ]
+            __all__ += [
+                "b",  # one, two
+            ]
+            b = 2
+        '''))
+
+    def test_move_keeps_explicit_reference_to_all(self):
+        self.mod1.write(dedent('''\
+            __all__ = make_exports()
+
+            def names():
+                return __all__
+        '''))
+        self._move(self.mod1, self.mod1.read().index("def names") + 4, self.mod2)
+        self.assertIn("from mod1 import __all__", self.mod2.read())
+        self.assertIn("__all__ = make_exports()", self.mod1.read())
+
+    def test_move_removes_repeated_and_unparenthesized_exports(self):
+        self.mod1.write(dedent('''\
+            __all__ = "a",
+            __all__ += ("a", "a")
+            a = 1
+        '''))
+        self._move(self.mod1, self.mod1.read().index("a ="), self.mod2)
+        self.assertEqual(self.mod1.read().strip(), dedent('''\
+            __all__ = ()
+            __all__ += ()
+        ''').strip())
+
+    def test_move_preserves_unrelated_strings(self):
+        self.mod1.write(dedent('''\
+            __all__ = [("a"), "ab"]
+            ab = "a"
+            a = 1
+        '''))
+        self._move(self.mod1, self.mod1.read().index("a ="), self.mod2)
+        self.assertEqual(self.mod1.read().strip(), dedent('''\
+            __all__ = ["ab"]
+            ab = "a"
+        ''').strip())
+
+    def test_move_first_export_keeps_singleton_tuple(self):
+        self.mod1.write(dedent('''\
+            __all__ = ("a", "b")
+            a = 1
+            b = 2
+        '''))
+        self._move(self.mod1, self.mod1.read().index("a ="), self.mod2)
+        self.assertIn('__all__ = ("b",)', self.mod1.read())
+
     def _move_to_attr(
         self,
         resource: Union[resources.File, resources.Folder],

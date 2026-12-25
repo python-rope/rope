@@ -1121,6 +1121,31 @@ class InlineTest(unittest.TestCase):
             self.mod2.read(),
         )
 
+    def test_inlining_does_not_import_exports_of_the_source_module(self):
+        self.mod.write(dedent("""\
+            __all__ = ["f", "g"]
+
+            def g():
+                return 1
+
+            def f():
+                print("inlined")
+        """))
+        self.mod2.write(dedent("""\
+            import mod
+
+            mod.f()
+        """))
+        self._inline2(self.mod, self.mod.read().index("def f") + 4)
+        self.assertEqual(
+            dedent("""\
+                import mod
+
+                print("inlined")
+            """),
+            self.mod2.read(),
+        )
+
     def test_inlining_method_keeps_star_imports_in_the_dest_module(self):
         self.mod.write(dedent("""\
             class A:

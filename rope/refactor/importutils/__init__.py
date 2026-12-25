@@ -190,11 +190,12 @@ class ImportTools:
         selfs=True,
         sort=True,
         import_filter=None,
+        preserve_exports=True,
     ):
         if unused or duplicates:
             module_imports = self.module_imports(pymodule, import_filter)
             if unused:
-                module_imports.remove_unused_imports()
+                module_imports.remove_unused_imports(preserve_exports=preserve_exports)
             if self.project.prefs.get("split_imports"):
                 module_imports.force_single_imports()
             if duplicates:

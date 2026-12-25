@@ -7,10 +7,12 @@ based on inputs.
 
 from __future__ import annotations
 
+import re
 import typing
 from typing import List, Optional, Union
 
 from rope.base import (
+    ast,
     codeanalyze,
     evaluate,
     exceptions,
@@ -391,6 +393,8 @@ class MoveGlobal:
         start, end = self._get_moving_region()
         renamer = ModuleSkipRenamer(occurrence_finder, self.source, handle, start, end)
         source = renamer.get_changed_module()
+        pymodule = libutils.get_string_module(self.project, source, self.source)
+        source = _remove_moved_export(pymodule.source_code, self.old_name)
         pymodule = libutils.get_string_module(self.project, source, self.source)
         source = self.import_tools.organize_imports(pymodule, sort=False)
         if handle.occurred:
@@ -777,6 +781,82 @@ def _add_imports_to_module(import_tools, pymodule, new_imports):
     return module_with_imports.get_changed_source()
 
 
+def _remove_moved_export(source, name):
+    """Remove a moved name from literal module-level __all__ declarations."""
+    while (found := _find_literal_export(source, name)) is not None:
+        source = _remove_item(source, *found)
+    return source
+
+
+def _find_literal_export(source, name):
+    """Return the first literal __all__ list or tuple with `name` and its index."""
+    if "__all__" not in source:
+        return None
+    for statement in ast.parse(source).body:
+        if isinstance(statement, ast.Assign):
+            targets = statement.targets
+        elif isinstance(statement, (ast.AnnAssign, ast.AugAssign)):
+            targets = [statement.target]
+        else:
+            continue
+        value = statement.value
+        if [getattr(target, "id", None) for target in targets] != ["__all__"]:
+            continue
+        if not isinstance(value, (ast.List, ast.Tuple)):
+            continue
+        for index, item in enumerate(value.elts):
+            if isinstance(item, ast.Constant) and item.value == name:
+                return value, index
+    return None
+
+
+def _remove_item(source, value, index):
+    """Remove one item, its comma and its comment from a list or tuple node."""
+    lines = codeanalyze.ASTLinesAdapter(source)
+    left, right = lines[value]
+    is_tuple = isinstance(value, ast.Tuple)
+    if len(value.elts) == 1:
+        return source[:left] + ("()" if is_tuple else "[]") + source[right:]
+
+    spans = [_with_parentheses(source, *lines[item]) for item in value.elts]
+    start, end = spans[index]
+    trailer = _ITEM_TRAILER.match(source, end, right)
+    changes = codeanalyze.ChangeCollector(source)
+    if index < len(spans) - 1:
+        # What follows moves up to the place of the removed item.
+        end = _LINE_JOIN.match(source, trailer.end()).end()
+        changes.add_change(start, end, "")
+        if is_tuple and len(spans) == 2:
+            last_end = spans[1][1]
+            if not _ITEM_TRAILER.match(source, last_end, right)["comma"]:
+                changes.add_change(last_end, last_end, ",")
+        return changes.get_changed()
+
+    previous_end = spans[index - 1][1]
+    end = trailer.end()
+    if "#" in source[previous_end:start]:
+        # Keep the comment, and do not pull the closing bracket into it.
+        start = len(source[:start].rstrip())
+        changes.add_change(start, end, "" if source[end] == "\n" else "\n")
+    else:
+        keep_comma = trailer["comma"] or (is_tuple and len(spans) == 2)
+        changes.add_change(previous_end, end, "," if keep_comma else "")
+    return changes.get_changed()
+
+
+def _with_parentheses(source, start, end):
+    """Extend the region of an item over the parentheses around it."""
+    while True:
+        before, after = source[:start].rstrip(), source[end:].lstrip()
+        if not (before.endswith("(") and after.startswith(")")):
+            return start, end
+        start, end = len(before) - 1, len(source) - len(after) + 1
+
+
+_ITEM_TRAILER = re.compile(r"(?P<comma>\s*,)?[ \t]*(#.*)?")
+_LINE_JOIN = re.compile(r"[\s\\]*")
+
+
 def moving_code_with_imports(project, resource, source):
     import_tools = importutils.ImportTools(project)
     pymodule = libutils.get_string_module(project, source, resource)
@@ -804,7 +884,10 @@ def moving_code_with_imports(project, resource, source):
 
     source = import_tools.relatives_to_absolutes(pymodule)
     pymodule = libutils.get_string_module(project, source, resource)
-    source = import_tools.organize_imports(pymodule, selfs=False)
+    # This fragment needs its own dependencies, not the original module's exports.
+    source = import_tools.organize_imports(
+        pymodule, selfs=False, preserve_exports=False
+    )
     pymodule = libutils.get_string_module(project, source, resource)
 
     # extracting imports after changes
