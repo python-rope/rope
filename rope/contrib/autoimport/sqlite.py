@@ -12,6 +12,7 @@ import warnings
 from collections import OrderedDict
 from concurrent.futures import Future, ProcessPoolExecutor, as_completed
 from datetime import datetime
+from functools import wraps
 from hashlib import sha256
 from itertools import chain
 from pathlib import Path
@@ -86,6 +87,27 @@ def filter_packages(
 
 
 _deprecated_default: bool = object()  # type: ignore
+
+
+def _rollback_on_error(method):
+    """Roll back the transaction started by an `AutoImport` method if it fails.
+
+    An abandoned transaction would keep the database locked for other threads.
+    A transaction that the caller had already opened is left to the caller.
+    """
+
+    @wraps(method)
+    def wrapper(self, *args, **kwargs):
+        conn = self.connection
+        in_transaction = conn.in_transaction
+        try:
+            return method(self, *args, **kwargs)
+        except BaseException:
+            if not in_transaction:
+                conn.rollback()
+            raise
+
+    return wrapper
 
 
 class AutoImport:
@@ -201,12 +223,17 @@ class AutoImport:
             )
 
     @staticmethod
-    def _close_connections(connections: Iterable[sqlite3.Connection]) -> None:
-        """Commit and close all connections, even if some of them fail."""
-        with contextlib.ExitStack() as stack:
-            for conn in connections:
-                stack.callback(conn.close)
-                stack.callback(conn.commit)
+    def _close_connection(conn: sqlite3.Connection, commit: bool = False) -> None:
+        """Close `conn`, discarding uncommitted changes unless `commit` is set.
+
+        Does nothing if the connection has already been closed.
+        """
+        with contextlib.suppress(sqlite3.ProgrammingError):
+            try:
+                if commit:
+                    conn.commit()
+            finally:
+                conn.close()
 
     @property
     def connection(self) -> sqlite3.Connection:
@@ -235,8 +262,8 @@ class AutoImport:
         with self._connections_lock:
             if self._closed:
                 raise exceptions.RopeError("AutoImport instance has been closed")
-            finished = [t for t in self._connections if not t.is_alive()]
-            self._close_connections([self._connections.pop(t) for t in finished])
+            for thread in [t for t in self._connections if not t.is_alive()]:
+                self._close_connection(self._connections.pop(thread))
             self._connections[current_thread()] = value
             self.thread_local.connection = value
 
@@ -400,6 +427,7 @@ class AutoImport:
         package_results = self._execute(models.Package.objects.select_star()).fetchall()
         return name_results, package_results
 
+    @_rollback_on_error
     def generate_cache(
         self,
         resources: Optional[List[Resource]] = None,
@@ -431,6 +459,7 @@ class AutoImport:
             job_set.finished_job()
         self.connection.commit()
 
+    @_rollback_on_error
     def generate_modules_cache(
         self,
         modules: Optional[List[str]] = None,
@@ -495,10 +524,13 @@ class AutoImport:
             with self._connections_lock:
                 if self._connections.get(current_thread()) is conn:
                     del self._connections[current_thread()]
-            self._close_connections([conn])
+            self._close_connection(conn, commit=True)
 
     def close(self):
         """Close the autoimport database, including worker threads' connections.
+
+        Commits the calling thread's changes; changes that finished threads
+        left uncommitted are discarded.
 
         Raises ``RopeError`` if another live thread still owns a connection.
         """
@@ -512,9 +544,14 @@ class AutoImport:
                     "Cannot close AutoImport while other threads own connections"
                 )
             self._closed = True
-            connections = list(self._connections.values())
+            own_connection = self._connections.pop(current_thread(), None)
+            finished_connections = list(self._connections.values())
             self._connections.clear()
-        self._close_connections(connections)
+        # Close these first, they may hold locks that would block the commit.
+        for conn in finished_connections:
+            self._close_connection(conn)
+        if own_connection is not None:
+            self._close_connection(own_connection, commit=True)
 
     def __enter__(self):
         return self
@@ -592,6 +629,7 @@ class AutoImport:
         lineno = code.count("\n", 0, offset) + 1
         return lineno
 
+    @_rollback_on_error
     def update_resource(
         self, resource: Resource, underlined: bool = False, commit: bool = True
     ):
