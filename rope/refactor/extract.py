@@ -63,7 +63,10 @@ class _ExtractRefactoring:
               replaced.
             - `global_`: if `True`, the extracted method/variable will
               be global.
-            - `kind`: kind of target refactoring to (staticmethod, classmethod)
+            - `kind`: kind of target refactoring to (staticmethod, classmethod).
+              Extracting a method to one of these, also when chosen with
+              @ or $, raises `RefactoringError` if `global_` is `True` or
+              the code is not in a method. Ignored for variables.
 
         """
         extracted_name, kind = self._get_kind_from_name(extracted_name, kind)
@@ -578,7 +581,7 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
 
     def _check_constraints(self):
         if self._extracting_staticmethod() or self._extracting_classmethod():
-            if not self.info.method:
+            if self.info.make_global or not self.info.method:
                 raise RefactoringError(
                     "Cannot extract to staticmethod/classmethod outside class"
                 )

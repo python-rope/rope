@@ -498,6 +498,10 @@ if you select ``a * 2`` for method extraction and name the method
 
 Similarly, you can prefix the name with `$` to create a staticmethod instead.
 
+This only works for code in a method. It cannot be combined with extracting
+a global function (``global_=True``), because a function outside a class cannot
+be a class method or a static method. Rope raises a ``RefactoringError`` then.
+
 
 Extract Method In staticmethods/classmethods
 --------------------------------------------
