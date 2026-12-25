@@ -14,7 +14,9 @@ def session_venv(tmpdir_factory):
     path = tmpdir_factory.mktemp("venv")
     venv_path = pathlib.Path(path)
 
-    builder = EnvBuilder(with_pip=True)
+    # Like `python -m venv`: a copied interpreter of a relocatable build (e.g.
+    # Python 3.10 installed by uv) cannot find its standard library.
+    builder = EnvBuilder(with_pip=True, symlinks=(os.name != "nt"))
     builder.create(venv_path)
 
     yield venv_path

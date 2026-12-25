@@ -45,4 +45,7 @@ def example_external_package_path(
 def compiled_lib():
     import _sqlite3
 
+    if not hasattr(_sqlite3, "__file__"):
+        pytest.skip("_sqlite3 is built into this Python interpreter")
+
     return "_sqlite3", pathlib.Path(_sqlite3.__file__)
