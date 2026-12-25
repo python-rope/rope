@@ -784,17 +784,57 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
 
     def _find_enclosing_names(self):
         node = patchedast.patch_ast(self.info.pymodule.get_ast(), self.info.source)
-        return _EnclosingNamesFinder.find_names(node, *self.info.region)
+        names = _EnclosingNamesFinder.find_names(node, *self.info.region)
+        scope_names, lambda_names = _NamedExprFinder(
+            *self.info.region, self.info._parsed_extracted
+        ).find_names(self.info.scope.pyobject.get_ast())
+        globals_ = self.info_collector.globals_
+        nonlocals_ = self.info_collector.nonlocals_
+        if not self.info.global_:
+            # The new function can see the other names by itself.
+            scope_names -= globals_
+            if not self.info.make_global:
+                scope_names -= nonlocals_
+            names |= scope_names
+        # A parameter cannot be declared as global or nonlocal, too.
+        lambda_names -= (globals_ | nonlocals_) & self._find_written()
+        return names | lambda_names
 
     def _find_function_returns(self):
-        if self.info.one_line:
-            written = self.info_collector.written | self.info_collector.maybe_written
-            return list(written & self.info_collector.postread)
-
-        if self.info.returned:
+        if self.info.returned and not self.info.one_line:
             return []
+        returns = self._find_written() & self.info_collector.postread
+        if self.info.one_line and self.info.returning_named_expr:
+            # The call returns the value of the outermost named expression.
+            target = self.info._parsed_extracted.body[0].value.target.id
+            if target in self._find_statement_reads():
+                returns.add(target)
+        return list(returns)
+
+    def _find_written(self):
+        """Find the names assigned in the extracted piece"""
         written = self.info_collector.written | self.info_collector.maybe_written
-        return list(written & self.info_collector.postread)
+        if self.info.one_line:
+            # The collector knows only lines, i.e. the whole statement.
+            written &= set(_get_named_expr_names([self.info._parsed_extracted]))
+        return written
+
+    def _find_statement_reads(self):
+        """Find the names read in the same statement outside of the region"""
+        node = patchedast.patch_ast(self.info.pymodule.get_ast(), self.info.source)
+        start, end = self.info.region
+        statement_start, statement_end = self.info.lines_region
+        return {
+            name.id
+            for name in ast.walk(node)
+            if isinstance(name, ast.Name)
+            and isinstance(name.ctx, ast.Load)
+            and hasattr(name, "region")
+            and (
+                statement_start <= patchedast.node_region(name)[0] < start
+                or end <= patchedast.node_region(name)[0] < statement_end
+            )
+        }
 
     def _get_unindented_function_body(self, returns):
         if self.info.one_line:
@@ -818,9 +858,7 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
 
     def _insert_globals(self, unindented_body):
         globals_in_body = self._get_globals_in_body(unindented_body)
-        globals_ = self.info_collector.globals_ & (
-            self.info_collector.written | self.info_collector.maybe_written
-        )
+        globals_ = self.info_collector.globals_ & self._find_written()
         globals_ = globals_ - globals_in_body
 
         if globals_:
@@ -831,9 +869,7 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
 
     def _insert_nonlocals(self, unindented_body):
         nonlocals_in_body = self._get_nonlocals_in_body(unindented_body)
-        nonlocals_ = self.info_collector.nonlocals_ & (
-            self.info_collector.written | self.info_collector.maybe_written
-        )
+        nonlocals_ = self.info_collector.nonlocals_ & self._find_written()
         nonlocals_ = nonlocals_ - nonlocals_in_body
 
         if nonlocals_:
@@ -1121,6 +1157,143 @@ class _EnclosingNamesFinder(ast.RopeNodeVisitor):
         self.generic_visit(node)
 
 
+_SCOPE_NODES = (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+
+def _get_named_expr_names(nodes):
+    """Yield the names assigned by ``:=`` in the scope of the nodes"""
+    for node in nodes:
+        if isinstance(node, ast.NamedExpr):
+            yield node.target.id
+        if not isinstance(node, _SCOPE_NODES):
+            yield from _get_named_expr_names(ast.iter_child_nodes(node))
+
+
+def _get_evaluation_steps(node):
+    """Return the children of a node in the order of their evaluation
+
+    The first returned value is a list of tuples: a child and the truth
+    value it must have for the evaluation to get to the next child, or
+    `None` if any value will do.  The second one is the number of the
+    children which are evaluated every time.
+    """
+    if isinstance(node, ast.BoolOp):
+        return [(value, isinstance(node.op, ast.And)) for value in node.values], 1
+    if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+        steps = []
+        for generator in node.generators:
+            steps.append((generator.iter, None))
+            steps.extend((condition, True) for condition in generator.ifs)
+        elements = (
+            [node.key, node.value] if isinstance(node, ast.DictComp) else [node.elt]
+        )
+        return steps + [(element, None) for element in elements], 1
+    if isinstance(node, ast.Compare):
+        return [(child, None) for child in [node.left, *node.comparators]], 2
+    if isinstance(node, ast.Dict):
+        pairs = chain.from_iterable(zip(node.keys, node.values))
+        children = [child for child in pairs if child is not None]
+    else:
+        children = list(ast.iter_child_nodes(node))
+    if isinstance(node, (ast.Assign, ast.AnnAssign)):
+        children.sort(key=lambda child: child is not node.value)
+    if isinstance(node, (ast.If, ast.IfExp, ast.While)):
+        return [(child, child is node.test or None) for child in children], 1
+    if isinstance(node, ast.match_case):
+        return [(child, child is node.guard or None) for child in children], 1
+    if isinstance(node, ast.Assert):
+        return [(child, False) for child in children], 1
+    certain = 0 if isinstance(node, _SCOPE_NODES) else len(children)
+    return [(child, None) for child in children], certain
+
+
+def _get_evaluated_nodes(node, value=None):
+    """Yield the nodes evaluated every time when `node` has the truth value
+
+    A node is yielded when its evaluation ends, i.e. after its children.
+    """
+    steps, certain = _get_evaluation_steps(node)
+    if isinstance(node, ast.BoolOp):
+        if value is steps[0][1]:
+            certain = len(steps)
+        else:
+            value = None
+    elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        value = None if value is None else not value
+    elif not isinstance(node, ast.NamedExpr):
+        value = None
+    for child, _ in steps[:certain]:
+        yield from _get_evaluated_nodes(child, value)
+    yield node
+
+
+class _NamedExprFinder:
+    """Find names assigned by ``:=`` which can be passed to a function
+
+    The arguments are evaluated even if the extracted piece does not
+    get to reading them.  So a name can be passed only if it surely has
+    a value before the region, or if the region reads it every time.
+    """
+
+    def __init__(self, start, end, extracted):
+        self.start = start
+        self.end = end
+        self.read = set()
+        assigned = set()
+        for node in _get_evaluated_nodes(extracted):
+            if isinstance(node, ast.NamedExpr):
+                assigned.add(node.target.id)
+            elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                if node.id not in assigned:
+                    self.read.add(node.id)
+
+    def find_names(self, node):
+        """Return the names from the scope and from the lambdas inside of it
+
+        `node` is the node of the scope, patched by `patchedast`.
+        """
+        scope_names = self._find_read_names(ast.iter_child_nodes(node))
+        lambda_names = OrderedSet()
+        names = scope_names
+        while node is not None and not self._is_in_region(node):
+            next_node = None
+            for child, value in self._get_steps(node):
+                if self._overlaps_region(child):
+                    next_node = child
+                    break
+                for evaluated in _get_evaluated_nodes(child, value):
+                    if isinstance(evaluated, ast.NamedExpr):
+                        names.add(evaluated.target.id)
+            if isinstance(node, ast.Lambda) and next_node is node.body:
+                own_names = set(_get_named_expr_names([node.body]))
+                scope_names -= own_names
+                lambda_names -= own_names
+                lambda_names |= self._find_read_names([node.body])
+                names = lambda_names
+            node = next_node
+        return scope_names, lambda_names
+
+    def _find_read_names(self, nodes):
+        return OrderedSet(_get_named_expr_names(nodes)).intersection(self.read)
+
+    def _get_steps(self, node):
+        if isinstance(node, ast.IfExp) and self._overlaps_region(node.orelse):
+            return [(node.test, False), (node.orelse, None)]
+        return _get_evaluation_steps(node)[0]
+
+    def _is_in_region(self, node):
+        if not hasattr(node, "region"):
+            return False
+        start, end = patchedast.node_region(node)
+        return self.start <= start and end <= self.end
+
+    def _overlaps_region(self, node):
+        if not hasattr(node, "region"):
+            return any(map(self._overlaps_region, ast.iter_child_nodes(node)))
+        start, end = patchedast.node_region(node)
+        return start < self.end and self.start < end
+
+
 class _VariableReadsAndWritesFinder(ast.RopeNodeVisitor):
     def __init__(self):
         self.written = set()
@@ -1129,7 +1302,7 @@ class _VariableReadsAndWritesFinder(ast.RopeNodeVisitor):
     def _Name(self, node):
         if isinstance(node.ctx, ast.Store):
             self.written.add(node.id)
-        if not isinstance(node, ast.Store):
+        if not isinstance(node.ctx, ast.Store):
             self.read.add(node.id)
 
     def _FunctionDef(self, node):
