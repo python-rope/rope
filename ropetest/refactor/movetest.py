@@ -1155,6 +1155,74 @@ class MoveRefactoringTest(unittest.TestCase):
         """)
         self.assertEqual(expected, self.origin_module.read())
 
+    def test_moving_methods_with_positional_only_parameters(self) -> None:
+        self.mod2.write(dedent("""\
+            class B(object):
+                var = 1
+        """))
+        code = dedent("""\
+            import mod2
+
+            class A(object):
+                attr = mod2.B()
+                def a_method(self, p1, /, p2):
+                    return p1 + p2
+        """)
+        self.origin_module.write(code)
+        self._move_to_attr(self.origin_module, code.index("a_method"), "attr", new_name="new_method")
+        expected = dedent("""\
+            import mod2
+
+            class A(object):
+                attr = mod2.B()
+                def a_method(self, p1, /, p2):
+                    return self.attr.new_method(p1, p2)
+        """)
+        self.assertEqual(expected, self.origin_module.read())
+        expected = dedent("""\
+            class B(object):
+                var = 1
+
+
+                def new_method(self, p1, /, p2):
+                    return p1 + p2
+        """)
+        self.assertEqual(expected, self.mod2.read())
+
+    def test_moving_methods_with_only_positional_only_parameters(self) -> None:
+        self.mod2.write(dedent("""\
+            class B(object):
+                var = 1
+        """))
+        code = dedent("""\
+            import mod2
+
+            class A(object):
+                attr = mod2.B()
+                def a_method(self, p1, /):
+                    return self.attr.var + p1
+        """)
+        self.origin_module.write(code)
+        self._move_to_attr(self.origin_module, code.index("a_method"), "attr", new_name="new_method")
+        expected = dedent("""\
+            import mod2
+
+            class A(object):
+                attr = mod2.B()
+                def a_method(self, p1, /):
+                    return self.attr.new_method(self, p1)
+        """)
+        self.assertEqual(expected, self.origin_module.read())
+        expected = dedent("""\
+            class B(object):
+                var = 1
+
+
+                def new_method(self, host, p1, /):
+                    return host.attr.var + p1
+        """)
+        self.assertEqual(expected, self.mod2.read())
+
     def test_moving_methods_getting_getting_changes_for_goal_class(self) -> None:
         self.mod2.write(dedent("""\
             class B(object):

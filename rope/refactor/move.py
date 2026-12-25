@@ -209,6 +209,9 @@ class MoveMethod:
         return result[result.index("\n") + 1 :]
 
     def _get_self_name(self):
+        posonly_args = self.pyfunction.get_ast().args.posonlyargs
+        if posonly_args:
+            return posonly_args[0].arg
         return self.pyfunction.get_param_names()[0]
 
     def _get_new_header(self, name):
@@ -226,6 +229,7 @@ class MoveMethod:
         if self._is_host_used():
             result = "self"
         definition_info = functionutils.DefinitionInfo.read(self.pyfunction)
+        definition_info.posonly_args = ()  # The "/" is not valid in a call.
         others = definition_info.arguments_to_string(1)
         if others:
             if result:

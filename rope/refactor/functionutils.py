@@ -7,13 +7,36 @@ from rope.base.codeanalyze import ASTLinesAdapter
 
 class DefinitionInfo:
     def __init__(
-        self, function_name, is_method, args_with_defaults, args_arg, keywords_arg
+        self,
+        function_name,
+        is_method,
+        args_with_defaults,
+        args_arg,
+        keywords_arg,
+        posonly_args=(),
     ):
         self.function_name = function_name
         self.is_method = is_method
         self.args_with_defaults = args_with_defaults
         self.args_arg = args_arg
         self.keywords_arg = keywords_arg
+        self.posonly_args = posonly_args
+
+    @property
+    def posonly_count(self):
+        """How many of `args_with_defaults` are before the ``/``
+
+        The ``/`` stays after the last positional-only parameter, even if
+        parameters were added or moved before it.
+        """
+        return max(
+            (
+                count
+                for count, (name, _) in enumerate(self.args_with_defaults, 1)
+                if name in self.posonly_args
+            ),
+            default=0,
+        )
 
     def to_string(self):
         return f"{self.function_name}({self.arguments_to_string()})"
@@ -29,6 +52,8 @@ class DefinitionInfo:
             params.append("*" + self.args_arg)
         if self.keywords_arg:
             params.append("**" + self.keywords_arg)
+        if self.posonly_count > from_index:
+            params.insert(self.posonly_count, "/")
         return ", ".join(params[from_index:])
 
     @staticmethod
@@ -54,6 +79,7 @@ class DefinitionInfo:
             args_with_defaults,
             args_arg,
             keywords_arg,
+            info.get_posonly_args(),
         )
 
     @staticmethod
@@ -172,7 +198,9 @@ class ArgumentMapping:
                 self.args_arg.append(value)
         for name, value in call_info.keywords:
             index = -1
-            for pair in definition_info.args_with_defaults:
+            # The name of a positional-only parameter can only be in `**kwargs`.
+            posonly_count = definition_info.posonly_count
+            for pair in definition_info.args_with_defaults[posonly_count:]:
                 if pair[0] == name:
                     self.param_dict[name] = value
                     break
@@ -182,13 +210,25 @@ class ArgumentMapping:
     def to_call_info(self, definition_info):
         args = []
         keywords = []
-        for index in range(len(definition_info.args_with_defaults)):
-            name = definition_info.args_with_defaults[index][0]
+        # Up to here, the arguments can only be passed by position.
+        positional_count = max(
+            (
+                count
+                for count, (name, _) in enumerate(
+                    definition_info.args_with_defaults[: definition_info.posonly_count],
+                    1,
+                )
+                if name in self.param_dict
+            ),
+            default=0,
+        )
+        for index, (name, default) in enumerate(definition_info.args_with_defaults):
             if name in self.param_dict:
                 args.append(self.param_dict[name])
+            elif index < positional_count:
+                args.append(self._get_omitted_argument(name, default))
             else:
-                for i in range(index, len(definition_info.args_with_defaults)):
-                    name = definition_info.args_with_defaults[i][0]
+                for name, _ in definition_info.args_with_defaults[index:]:
                     if name in self.param_dict:
                         keywords.append((name, self.param_dict[name]))
                 break
@@ -203,6 +243,24 @@ class ArgumentMapping:
             self.call_info.implicit_arg,
             self.call_info.constructor,
         )
+
+    def _get_omitted_argument(self, name, default):
+        """The value to pass for a parameter that the call leaves out"""
+        if self.call_info.args_arg or not _is_constant(default):
+            raise exceptions.RefactoringError(
+                "The call to <%s> has to pass <%s> by position, but omits it."
+                % (self.call_info.function_name, name)
+            )
+        return default
+
+
+def _is_constant(expression):
+    """Does it have the same value at every place where it's evaluated"""
+    try:
+        hash(ast.literal_eval(expression))
+    except (SyntaxError, TypeError, ValueError):
+        return False
+    return True
 
 
 class _BaseFunctionParser:
@@ -242,6 +300,9 @@ class _FunctionDefParser(_BaseFunctionParser):
         self._lines = ASTLinesAdapter(_modified_call)
         self.ast = ast.parse(_modified_call).body[0]
         assert isinstance(self.ast, ast.FunctionDef)
+
+    def get_posonly_args(self) -> List[str]:
+        return [arg.arg for arg in self.ast.args.posonlyargs]
 
     def get_parameters(self) -> Tuple[List[str], List[Tuple[str, str]]]:
         # FIXME: the weird parsing here is because we're replicating what

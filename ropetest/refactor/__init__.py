@@ -970,6 +970,22 @@ class IntroduceParameterTest(unittest.TestCase):
         """)
         self.assertEqual(expected, self.mod.read())
 
+    def test_function_with_positional_only_parameter(self):
+        code = dedent("""\
+            var = 1
+            def f(p, /):
+                b = var
+        """)
+        self.mod.write(code)
+        offset = self.mod.read().rindex("var")
+        self._introduce_parameter(offset, "var")
+        expected = dedent("""\
+            var = 1
+            def f(p, /, var=var):
+                b = var
+        """)
+        self.assertEqual(expected, self.mod.read())
+
     def test_changing_function_body(self):
         code = dedent("""\
             var = 1

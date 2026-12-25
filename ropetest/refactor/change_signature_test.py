@@ -968,3 +968,175 @@ class ChangeSignatureTest(unittest.TestCase):
             f(2, 1)
         """)
         self.assertEqual(expected, self.mod.read())
+
+    def _change_signature(self, *changers):
+        signature = change_signature.ChangeSignature(
+            self.project, self.mod, self.mod.read().index("a_func") + 1
+        )
+        self.project.do(signature.get_changes(changers))
+
+    def test_normalizing_keeps_positional_only_marker(self):
+        self.mod.write(dedent("""\
+            def a_func(p1, p2=2, /, p3=3):
+                pass
+            a_func(1)
+            a_func(1, 2, p3=3)
+        """))
+        self._change_signature(change_signature.ArgumentNormalizer())
+        expected = dedent("""\
+            def a_func(p1, p2=2, /, p3=3):
+                pass
+            a_func(1)
+            a_func(1, 2, 3)
+        """)
+        self.assertEqual(expected, self.mod.read())
+
+    def test_keyword_with_the_name_of_a_positional_only_parameter(self):
+        self.mod.write(dedent("""\
+            def a_func(p1, /, **kwds):
+                pass
+            a_func(1, p1=2)
+        """))
+        self._change_signature(change_signature.ArgumentNormalizer())
+        expected = dedent("""\
+            def a_func(p1, /, **kwds):
+                pass
+            a_func(1, p1=2)
+        """)
+        self.assertEqual(expected, self.mod.read())
+
+    def test_adding_argument_before_positional_only_parameter(self):
+        self.mod.write(dedent("""\
+            def a_func(p1, /, p2):
+                pass
+            a_func(1, p2=2)
+        """))
+        self._change_signature(change_signature.ArgumentAdder(0, "p0", None, "0"))
+        expected = dedent("""\
+            def a_func(p0, p1, /, p2):
+                pass
+            a_func(0, 1, 2)
+        """)
+        self.assertEqual(expected, self.mod.read())
+
+    def test_adding_argument_after_positional_only_marker(self):
+        self.mod.write(dedent("""\
+            def a_func(p1, /, p2):
+                pass
+            a_func(1, p2=2)
+        """))
+        self._change_signature(change_signature.ArgumentAdder(1, "p0", None, "0"))
+        expected = dedent("""\
+            def a_func(p1, /, p0, p2):
+                pass
+            a_func(1, 0, 2)
+        """)
+        self.assertEqual(expected, self.mod.read())
+
+    def test_removing_one_of_the_positional_only_parameters(self):
+        self.mod.write(dedent("""\
+            def a_func(p1, p2, /, p3):
+                pass
+            a_func(1, 2, 3)
+        """))
+        self._change_signature(change_signature.ArgumentRemover(1))
+        expected = dedent("""\
+            def a_func(p1, /, p3):
+                pass
+            a_func(1, 3)
+        """)
+        self.assertEqual(expected, self.mod.read())
+
+    def test_removing_the_only_positional_only_parameter(self):
+        self.mod.write(dedent("""\
+            def a_func(p1, /, p2):
+                pass
+            a_func(1, p2=2)
+        """))
+        self._change_signature(change_signature.ArgumentRemover(0))
+        expected = dedent("""\
+            def a_func(p2):
+                pass
+            a_func(2)
+        """)
+        self.assertEqual(expected, self.mod.read())
+
+    def test_reordering_positional_only_parameters(self):
+        self.mod.write(dedent("""\
+            def a_func(p1, /, p2, p3):
+                pass
+            a_func(1, p3=3, p2=2)
+        """))
+        self._change_signature(change_signature.ArgumentReorderer([1, 0, 2]))
+        expected = dedent("""\
+            def a_func(p2, p1, /, p3):
+                pass
+            a_func(2, 1, 3)
+        """)
+        self.assertEqual(expected, self.mod.read())
+
+    def test_changing_signature_of_method_with_positional_only_parameters(self):
+        self.mod.write(dedent("""\
+            class A:
+                def a_func(self, p1, /, p2):
+                    pass
+            A().a_func(1, p2=2)
+        """))
+        self._change_signature(change_signature.ArgumentRemover(2))
+        expected = dedent("""\
+            class A:
+                def a_func(self, p1, /):
+                    pass
+            A().a_func(1)
+        """)
+        self.assertEqual(expected, self.mod.read())
+
+    def test_reordering_writes_an_omitted_default_before_a_positional_only_argument(
+        self,
+    ):
+        self.mod.write(dedent("""\
+            def a_func(p1, /, p2=2):
+                pass
+            a_func(1)
+        """))
+        reorder = change_signature.ArgumentReorderer([1, 0], autodef="None")
+        self._change_signature(reorder)
+        expected = dedent("""\
+            def a_func(p2=2, p1=None, /):
+                pass
+            a_func(2, 1)
+        """)
+        self.assertEqual(expected, self.mod.read())
+
+    def test_omitted_positional_argument_without_a_constant_default(self):
+        reorder = change_signature.ArgumentReorderer([1, 0], autodef="None")
+        for default, call in [
+            ("[]", "a_func(1)"),
+            ("name", "a_func(1)"),
+            ("2", "a_func(1, *args)"),
+        ]:
+            with self.subTest(default=default, call=call):
+                code = f"def a_func(p1, /, p2={default}):\n    pass\n{call}\n"
+                self.mod.write(code)
+                with self.assertRaisesRegex(
+                    rope.base.exceptions.RefactoringError, "has to pass <p2>"
+                ):
+                    self._change_signature(reorder)
+                self.assertEqual(code, self.mod.read())
+
+    def test_inlining_a_default_that_is_not_constant_avoids_the_exception(self):
+        self.mod.write(dedent("""\
+            def a_func(p1, /, p2=[]):
+                pass
+            a_func(1)
+        """))
+        self._change_signature(
+            change_signature.ArgumentDefaultInliner(1),
+            change_signature.ArgumentReorderer([1, 0], autodef="None"),
+        )
+        expected = dedent("""\
+            def a_func(p2=[], p1=None, /):
+                pass
+            a_func([], 1)
+        """)
+        self.assertEqual(expected, self.mod.read())
