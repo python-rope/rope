@@ -376,9 +376,9 @@ class _ExtractPerformer:
                 regions = []
                 method_kind = _get_function_kind(self.info.scope)
                 for scope in class_scope.get_scopes():
-                    if (
-                        method_kind == "method"
-                        and _get_function_kind(scope) != "method"
+                    if method_kind == "method" and (
+                        scope.get_kind() != "Function"
+                        or _get_function_kind(scope) != "method"
                     ):
                         continue
                     start = self.info.lines.get_line_start(scope.get_start())
