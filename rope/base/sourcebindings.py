@@ -5,8 +5,10 @@ only after construction, so looking up a decorator cannot recursively build a
 partially published index.  Source identities never contain call-time values.
 """
 
+import io
 import re
 import sys
+import tokenize
 import typing
 from dataclasses import dataclass
 from operator import attrgetter
@@ -2702,18 +2704,19 @@ class SourceBindingIndex:
     def exported_name_references(self, name):
         """Locate the entries of the module's ``__all__`` that spell `name`"""
         self._complete()
-        return tuple(
-            reference
-            for value in self._export_values()
-            for node in self._export_entries(value)
-            if node.value == name
-            for reference in self._quoted_type_operands(
-                node, self.source, None, self.context_for_node(node), name
-            )
-        )
+        references = []
+        for entry in self._export_entries():
+            if entry.value != name:
+                continue
+            region = self._literal_text_region(entry)
+            if region is not None:
+                references.append(
+                    (*region, *region, self.context_for_node(entry), name)
+                )
+        return tuple(references)
 
-    def _export_values(self):
-        """Yield the values that module-level statements put in ``__all__``"""
+    def _export_entries(self):
+        """Yield the strings that module-level statements put in ``__all__``"""
 
         def is_exports(node):
             return isinstance(node, ast.Name) and node.id == "__all__"
@@ -2723,10 +2726,10 @@ class SourceBindingIndex:
             node = pending.pop()
             if isinstance(node, ast.Assign):
                 if any(is_exports(target) for target in node.targets):
-                    yield node.value
+                    yield from self._sequence_entries(node.value)
             elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
-                if is_exports(node.target) and node.value is not None:
-                    yield node.value
+                if is_exports(node.target):
+                    yield from self._sequence_entries(node.value)
             elif isinstance(node, ast.Expr):
                 call = node.value
                 if (
@@ -2734,7 +2737,11 @@ class SourceBindingIndex:
                     and isinstance(call.func, ast.Attribute)
                     and is_exports(call.func.value)
                 ):
-                    yield from call.args
+                    if call.func.attr == "extend":
+                        for argument in call.args:
+                            yield from self._sequence_entries(argument)
+                    elif call.func.attr in {"append", "insert", "remove"}:
+                        yield from filter(self._is_string, call.args)
             elif not isinstance(
                 node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
             ):
@@ -2744,18 +2751,52 @@ class SourceBindingIndex:
                     if not isinstance(child, ast.expr)
                 )
 
-    def _export_entries(self, value):
-        """Yield the strings that are entries of a literal ``__all__`` value"""
-        if isinstance(value, ast.Constant) and isinstance(value.value, str):
-            yield value
-        elif isinstance(value, (ast.List, ast.Tuple, ast.Set)):
-            for entry in value.elts:
-                yield from self._export_entries(entry)
-        elif isinstance(value, ast.Starred):
-            yield from self._export_entries(value.value)
+    @staticmethod
+    def _is_string(node):
+        return isinstance(node, ast.Constant) and isinstance(node.value, str)
+
+    def _sequence_entries(self, value):
+        """Yield the strings that are items of a literal sequence"""
+        if isinstance(value, (ast.List, ast.Tuple, ast.Set)):
+            for item in value.elts:
+                if isinstance(item, ast.Starred):
+                    yield from self._sequence_entries(item.value)
+                elif self._is_string(item):
+                    yield item
         elif isinstance(value, ast.BinOp) and isinstance(value.op, ast.Add):
-            yield from self._export_entries(value.left)
-            yield from self._export_entries(value.right)
+            yield from self._sequence_entries(value.left)
+            yield from self._sequence_entries(value.right)
+
+    def _literal_text_region(self, node):
+        """Return the region between the quotes of a string, or None
+
+        Adjacent literals form one region, from the first opening quote to the
+        last closing one. No region exists when those quotes differ or when a
+        comment stands between the literals.
+        """
+        start, end = self.lines[node]
+        # The parentheses let a literal continue on the next line.
+        text = f"({self.source[start:end]})"
+        lines = codeanalyze.SourceLinesAdapter(text)
+        literals = []
+        for token in tokenize.generate_tokens(io.StringIO(text).readline):
+            if token.type == tokenize.COMMENT:
+                return None
+            if token.type == tokenize.STRING:
+                left = lines.get_line_start(token.start[0]) + token.start[1]
+                literals.append((left, token.string))
+        quotes = [
+            re.match(r"[A-Za-z]*(\"{3}|'{3}|\"|')", literal)[1]
+            for _, literal in literals
+        ]
+        if not literals or quotes[0] != quotes[-1]:
+            return None
+        first, opening = literals[0]
+        last, closing = literals[-1]
+        return (
+            start - 1 + first + opening.index(quotes[0]) + len(quotes[0]),
+            start - 1 + last + len(closing) - len(quotes[-1]),
+        )
 
     def quoted_annotation_lines(self):
         """Locate annotation roots containing strings in type positions."""

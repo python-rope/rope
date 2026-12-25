@@ -42,6 +42,17 @@ def _rename(project, module, old, new, **options):
         ),
         ('__all__ = ["O" "ther"]', '__all__ = ["O" "ther"]'),
         ('__all__ = ["Older", "Old.x"]', '__all__ = ["Older", "Old.x"]'),
+        ('__all__ = ["O"\n "ld"]', '__all__ = ["New"]'),
+        ("""__all__ = ["O" 'ld']""", """__all__ = ["O" 'ld']"""),
+        ('__all__ = ["O"  # c\n "ld"]', '__all__ = ["O"  # c\n "ld"]'),
+        ('__all__ = [r"Old", "\\x4fld"]', '__all__ = [r"New", "New"]'),
+        ('__all__ = "Old"', '__all__ = "Old"'),
+        ('__all__ = [["Old"]]', '__all__ = [["Old"]]'),
+        ('__all__ = []\n__all__.extend("Old")', '__all__ = []\n__all__.extend("Old")'),
+        (
+            '__all__ = []\n__all__.append(["Old"])',
+            '__all__ = []\n__all__.append(["Old"])',
+        ),
         ('names = ["Old"]', 'names = ["Old"]'),
         ('text = "Old"', 'text = "Old"'),
         (
@@ -96,6 +107,26 @@ def test_the_exports_of_a_package_follow_a_renamed_submodule(project):
     offset = init.read().index("old")
     project.do(Rename(project, init, offset).get_changes("new"))
     assert init.read() == 'from . import new\n__all__ = ["new"]\n'
+
+
+@pytest.mark.parametrize("binding", ["", "from .old import value\n", "import pkg.old\n"])
+def test_a_package_entry_follows_its_submodule_without_a_binding(project, binding):
+    package = project.root.create_folder("pkg")
+    init = package.create_file("__init__.py")
+    init.write(f'{binding}__all__ = ["old"]\n')
+    module = package.create_file("old.py")
+    module.write("value = 1\n")
+    project.do(Rename(project, module).get_changes("new"))
+    assert init.read() == f'{binding.replace("old", "new")}__all__ = ["new"]\n'
+
+
+def test_a_split_entry_of_another_object_does_not_stop_a_rename(project):
+    owner = _write(project, "owner.py", "class Old:\n    pass\n")
+    code = """Old = 1\n__all__ = ["O" 'ld']\n"""
+    other = _write(project, "other.py", code)
+    _rename(project, owner, "Old", "New")
+    assert owner.read() == "class New:\n    pass\n"
+    assert other.read() == code
 
 
 def test_docs_do_not_rename_an_entry_twice(project):

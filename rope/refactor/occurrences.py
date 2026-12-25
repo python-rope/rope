@@ -158,13 +158,21 @@ class Finder:
             self.project, resource=resource, pymodule=pymodule, docs=self.docs
         )
         index = tools.pymodule.get_source_binding_index()
-        references = index.quoted_annotation_references(self.name)
-        if self.exports:
-            references += index.exported_name_references(self.name)
-        quoted = {reference[0]: reference for reference in references}
+        exported = {
+            reference[0]: reference
+            for reference in (
+                index.exported_name_references(self.name) if self.exports else ()
+            )
+        }
+        quoted = {
+            reference[0]: reference
+            for reference in index.quoted_annotation_references(self.name)
+        } | exported
         offsets = set(self._textual_finder.find_offsets(tools.pymodule)) | quoted.keys()
         for offset in sorted(offsets):
-            occurrence = Occurrence(tools, offset, quoted.get(offset))
+            occurrence = Occurrence(
+                tools, offset, quoted.get(offset), offset in exported
+            )
             for filter in self.filters:
                 result = filter(occurrence)
                 if result is None:
@@ -230,11 +238,12 @@ def create_finder(
 
 
 class Occurrence:
-    def __init__(self, tools, offset, quoted=None):
+    def __init__(self, tools, offset, quoted=None, exported=False):
         self.tools = tools
         self.offset = offset
         self.resource = tools.resource
         self.quoted = quoted
+        self.exported = exported
 
     @utils.saveit
     def get_word_range(self):
@@ -264,9 +273,24 @@ class Occurrence:
     @utils.saveit
     def get_primary_and_pyname(self):
         if self.quoted is not None:
-            return evaluate.eval_str2(self.quoted[4].environment, self.quoted[5])
+            primary, pyname = evaluate.eval_str2(
+                self.quoted[4].environment, self.quoted[5]
+            )
+            if pyname is None and self.exported:
+                pyname = self._get_submodule(self.quoted[5])
+            return primary, pyname
         with contextlib.suppress(exceptions.BadIdentifierError):
             return self.tools.name_finder.get_primary_and_pyname_at(self.offset)
+
+    def _get_submodule(self, name):
+        """Return the submodule that the package exports without a binding"""
+        pymodule = self.tools.pymodule
+        resource = pymodule.get_resource()
+        if resource is None or resource.name != "__init__.py":
+            return None
+        package = pymodule.pycore.project.get_pymodule(resource.parent)
+        with contextlib.suppress(exceptions.AttributeNotFoundError):
+            return package.get_attribute(name)
 
     @utils.saveit
     def get_import_name(self):
