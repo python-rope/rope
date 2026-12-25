@@ -3,7 +3,7 @@
 
 Runs mypy with ``--lineprecision-report`` and ``--linecount-report`` (or reads
 pre-generated report directories) for both revisions, produces a Markdown
-report suitable for a GitHub PR comment / step summary, and evaluates the
+report suitable for a GitHub Actions job summary, and evaluates the
 project's two-phase typing coverage policy:
 
 1. While ``base`` precise-line coverage is below ``--threshold`` (default 50%),
@@ -25,8 +25,6 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Mapping
-
-COMMENT_MARKER = "<!-- rope-typing-coverage -->"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -304,7 +302,7 @@ def render_markdown(
     pr_sha: str,
     max_module_rows: int = 25,
 ) -> str:
-    """Render a concise HTML/Markdown report for PR comments and step summaries."""
+    """Render a concise HTML/Markdown report for the job summary."""
     func_delta_pp = pr.annotated_funcs_pct - base.annotated_funcs_pct
     if not evaluation.passed:
         badge = "❌"
@@ -327,7 +325,6 @@ def render_markdown(
     escaped_pr_sha = html.escape(pr_sha[:12]) if pr_sha else "PR"
 
     lines = [
-        COMMENT_MARKER,
         f"### {badge} Typing Coverage Report ({evaluation.status_label})",
         "",
         evaluation.summary_line,

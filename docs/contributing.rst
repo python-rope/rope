@@ -161,9 +161,10 @@ Rope tracks static typing coverage on pull requests using ``mypy``'s
 ``--linecount-report`` (annotated functions, secondary metric), comparing the
 PR against its base commit:
 
-* **Below 50% precise-line coverage:** the check is strictly informational. It
-  posts and updates a summary comment on the pull request showing the coverage
-  change and per-module breakdown, and always passes.
+* **Below 50% precise-line coverage:** coverage changes are strictly
+  informational and never fail the check. The job summary shows the coverage
+  change and per-module breakdown. The check still fails if ``mypy`` cannot
+  produce a report, for example because of a syntax error.
 * **At or above 50% precise-line coverage:** a drop of more than **5 percentage
   points** fails the check unless a maintainer explicitly approves the
   regression by applying the ``allow-typing-regression`` label to the pull

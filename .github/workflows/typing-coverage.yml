@@ -43,13 +43,11 @@ jobs:
       - name: Compare typing coverage
         id: compare
         env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_SHA: ${{ github.event.pull_request.head.sha }}
           HAS_OVERRIDE_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'allow-typing-regression') }}
         run: |
           mkdir -p report
-          printf '%s\n' "${PR_NUMBER}" > report/pr-number.txt
 
           extra_args=()
           if [ "${HAS_OVERRIDE_LABEL}" = "true" ]; then
@@ -81,7 +79,6 @@ jobs:
         with:
           name: typing-coverage-report
           path: |
-            report/pr-number.txt
             report/comment.md
             report/results.json
           retention-days: 7
