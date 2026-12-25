@@ -801,6 +801,77 @@ class MoveRefactoringTest(unittest.TestCase):
             print(pkg2.pkg3.pkg4.origin_module_in_pkg)""")
         self.assertEqual(expected, self.mod1.read())
 
+    def test_moving_module_with_local_import(self) -> None:
+        self.mod1.write(dedent("""\
+            def use_mod2():
+                import mod2
+
+
+            VALUE = 42
+        """))
+        self.mod2.write(dedent("""\
+            from mod1 import VALUE
+        """))
+        self._move(self.mod2, None, self.destination_pkg_root)
+        self.assertIsNotNone(self.project.find_module("destination_pkg_root.mod2"))
+        expected = dedent("""\
+            def use_mod2():
+                import destination_pkg_root.mod2
+
+
+            VALUE = 42
+        """)
+        self.assertEqual(expected, self.mod1.read())
+
+    def test_moving_module_with_local_aliased_import(self) -> None:
+        self.mod1.write(dedent("""\
+            def use_mod2():
+                import mod2 as m2
+                return m2.do()
+        """))
+        self.mod2.write(dedent("""\
+            def do():
+                return 42
+        """))
+        self._move(self.mod2, None, self.destination_pkg_root)
+        self.assertIsNotNone(self.project.find_module("destination_pkg_root.mod2"))
+        expected = dedent("""\
+            def use_mod2():
+                import destination_pkg_root.mod2 as m2
+                return m2.do()
+        """)
+        self.assertEqual(expected, self.mod1.read())
+
+    def test_moving_package_module_with_local_import(self) -> None:
+        pkg2 = testutils.create_package(self.project, "pkg2")
+        pkg3 = testutils.create_package(self.project, "pkg3", pkg2)
+        pkg4 = testutils.create_package(self.project, "pkg4", pkg3)
+        self.mod1.write(dedent("""\
+            def import_bare():
+                import pkg.mod4
+
+
+            def import_aliased():
+                import pkg.mod4 as m4
+                return m4.do()
+        """))
+        self.mod4.write(dedent("""\
+            def do():
+                return 7
+        """))
+        self._move(self.mod4, None, pkg4)
+        self.assertIsNotNone(self.project.find_module("pkg2.pkg3.pkg4.mod4"))
+        expected = dedent("""\
+            def import_bare():
+                import pkg2.pkg3.pkg4.mod4
+
+
+            def import_aliased():
+                import pkg2.pkg3.pkg4.mod4 as m4
+                return m4.do()
+        """)
+        self.assertEqual(expected, self.mod1.read())
+
     def test_moving_module_referenced_by_relative_import(self) -> None:
         self.mod4.write(dedent("""\
             from .mod5 import a
