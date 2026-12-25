@@ -13,8 +13,18 @@ Open follow-ups for the `marlon-costa-dc/rope` fork. Update this file whenever a
 - `dc-use` is the fork's default and integration branch. The upstream
   integration branch is `python-rope/rope:master`. The fork publishes no
   `main` or `master` head as of 2026-11-30.
+- The current release is
+  [1.15.2+dc.14](https://github.com/marlon-costa-dc/rope/releases/tag/1.15.2%2Bdc.14),
+  prepared on 2026-12-24. It contains the pull requests merged into `dc-use`
+  since the dc.13 tag, from #97 on, #100 and #110 included (#102 and #104
+  landed through the merge of #103). Rename follows external declarations and
+  modules and the names that another scope writes; restructuring gains wildcard
+  constraints and enforces its deprecated `checks` again; search and rename
+  skip the modules that cannot match; PEP 695 type parameters evaluate; and a
+  closed project is released. `CHANGELOG.md` lists every change that a user can
+  notice.
 - [1.15.2+dc.13](https://github.com/marlon-costa-dc/rope/releases/tag/1.15.2%2Bdc.13)
-  is the latest published release as of 2026-12-11: it versions the benchmark
+  was published on 2026-12-11: it versions the benchmark
   harness in `bench/`, caches the annotation roots of quoted annotation
   references, and follows dc.12, which repaired the module resolution and test
   surface duplicated by the upstream-master merge. The dc11 candidate had
@@ -22,9 +32,12 @@ Open follow-ups for the `marlon-costa-dc/rope` fork. Update this file whenever a
   `7821940d` (fork PR #88; Python 3.14 rename correction in #89).
 - Upstream base: `40f4a841` (python-rope 1.16.0), merged into the fork on
   2026-12-01 (lane `sync/upstream-1.16.0-20261201`), then upstream master at
-  `92917598` on 2026-12-11; the fork version is 1.15.2+dc.13. Rename gate:
-  `rope-bench` `rename_email` and `rename_all` run with `-W error` on the
-  lane venv, zero errors.
+  `3ca750b8` on 2026-12-11 (merge commit `92917598` of the fork). The fork
+  version is 1.15.2+dc.14.
+- Rename gate, run on 2026-12-24 with 1.15.2+dc.14:
+  `python -W error bench/bench_rope.py --corpus stdlib` over the 5,365 files of
+  the Python 3.13.18 standard library returned 0, and `rename_email` and
+  `rename_all` reported zero errors.
 
 ## Fork CI execution
 
@@ -179,7 +192,8 @@ pins before retiring it.
   `Rename._get_preserved_imports` keeps the original name.
 - Consumer: FLEXT Infra
   `test_native_rename_plan_captures_three_roots_before_any_effect[class]`
-  fails on `0.12.0-dev` with dc.13 until the pin moves past this PR.
+  fails on `0.12.0-dev` with dc.13 until the pin moves to 1.15.2+dc.14, the
+  first release with this change.
 
 ## PEP 695 type parameter delivery
 
@@ -192,4 +206,5 @@ pins before retiring it.
   classic `Protocol[*Ts]` failed too.
 - Consumer: FLEXT Infra
   `test_protocol_marker_beside_concrete_parts_is_refused` with
-  `parameterized=True` fails until the pin moves past this change.
+  `parameterized=True` fails until the pin moves to 1.15.2+dc.14, the first
+  release with this change (fork PR #110).
