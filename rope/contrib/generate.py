@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import keyword
+import unicodedata
 from typing import TYPE_CHECKING
 
 from rope.base import (
@@ -133,16 +135,14 @@ class GenerateFunction(_Generate):
 
     def _get_element(self):
         decorator = ""
-        args = []
         if self.info.is_static_method():
             decorator = "@staticmethod\n"
-        if (
+        has_receiver = (
             self.info.is_method()
             or self.info.is_constructor()
             or self.info.is_instance()
-        ):
-            args.append("self")
-        args.extend(self.info.get_passed_args())
+        )
+        args = self.info.get_passed_args(include_self=has_receiver)
         definition = "{}def {}({}):\n    pass\n".format(
             decorator,
             self.name,
@@ -393,8 +393,37 @@ class _FunctionGenerationInfo(_GenerationInfo):
             return "__call__"
         return worder.get_name_at(self.resource, self.offset)
 
-    def get_passed_args(self):
+    def get_passed_args(self, *, include_self=False):
+        args, keywords = self._get_call_parameters()
+        keyword_names = {unicodedata.normalize("NFKC", name) for name, _ in keywords}
         result = []
+        used = set(keyword_names)
+        if include_self:
+            receiver = "self"
+            while receiver in used:
+                receiver += "_"
+            used.add(receiver)
+            result.append(receiver)
+        future_ids = {
+            unicodedata.normalize("NFKC", arg) for arg in args if self._is_id(arg)
+        }
+        for pos, arg in enumerate(args):
+            normalized = unicodedata.normalize("NFKC", arg)
+            if self._is_id(arg) and normalized not in used:
+                name = arg
+                used.add(normalized)
+            else:
+                index = pos
+                while f"arg{index}" in used or f"arg{index}" in future_ids:
+                    index += 1
+                name = f"arg{index}"
+                used.add(name)
+            result.append(name)
+        for name, _ in keywords:
+            result.append(name)
+        return result
+
+    def _get_call_parameters(self):
         source = self.source_pymodule.source_code
         finder = worder.Worder(source)
         if finder.is_a_function_being_called(self.offset):
@@ -402,21 +431,8 @@ class _FunctionGenerationInfo(_GenerationInfo):
             parens_start, parens_end = finder.get_word_parens_range(end - 1)
             call = source[start:parens_end]
             parser = functionutils._FunctionCallParser(call, False)
-            args, keywords = parser.get_parameters()
-            for arg in args:
-                if self._is_id(arg):
-                    result.append(arg)
-                else:
-                    result.append("arg%d" % len(result))
-            for name, value in keywords:
-                result.append(name)
-        return result
+            return parser.get_parameters()
+        return [], []
 
     def _is_id(self, arg):
-        def id_or_underline(c):
-            return c.isalpha() or c == "_"
-
-        for c in arg:
-            if not id_or_underline(c) and not c.isdigit():
-                return False
-        return id_or_underline(arg[0])
+        return arg.isidentifier() and not keyword.iskeyword(arg)
