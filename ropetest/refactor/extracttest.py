@@ -1676,6 +1676,71 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
+    def test_extract_similar_in_normal_method_skips_nested_classes(self):
+        code = dedent("""\
+            class AClass(object):
+
+                def func1(self, n):
+                    return (n * 2) + 1
+
+                class Nested(object):
+
+                    def func2(self, n):
+                        return (n * 2) + 2
+
+                def func3(self, n):
+                    return (n * 2) + 3
+        """)
+        start = code.index("(n * 2)")
+        end = start + len("(n * 2)")
+        refactored = self.do_extract_method(code, start, end, "one", similar=True)
+        expected = dedent("""\
+            class AClass(object):
+
+                def func1(self, n):
+                    return (self.one(n)) + 1
+
+                def one(self, n):
+                    return (n * 2)
+
+                class Nested(object):
+
+                    def func2(self, n):
+                        return (n * 2) + 2
+
+                def func3(self, n):
+                    return (self.one(n)) + 3
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_similar_to_staticmethod_skips_nested_classes(self):
+        code = dedent("""\
+            class AClass(object):
+
+                def func(self, n):
+                    return (n * 2) + 1
+
+                class Nested(object):
+                    pass
+        """)
+        start = code.index("(n * 2)")
+        end = start + len("(n * 2)")
+        refactored = self.do_extract_method(code, start, end, "$one", similar=True)
+        expected = dedent("""\
+            class AClass(object):
+
+                def func(self, n):
+                    return (AClass.one(n)) + 1
+
+                @staticmethod
+                def one(n):
+                    return (n * 2)
+
+                class Nested(object):
+                    pass
+        """)
+        self.assertEqual(expected, refactored)
+
     def test_extract_variable_with_no_new_lines_at_the_end(self):
         code = "a_var = 10"
         start = code.index("10")
