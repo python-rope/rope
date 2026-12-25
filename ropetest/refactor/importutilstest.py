@@ -470,6 +470,32 @@ class ImportUtilsTest(unittest.TestCase):
         module_with_imports.add_import(new_import)
         self.assertEqual("import pkg1.mod1\n", module_with_imports.get_changed_source())
 
+    def test_adding_imports_keeps_comment_above_following_import(self):
+        self.mod.write(dedent("""\
+            import pkg2.mod3
+
+            # Import-only contract.
+            import pkg2.mod2
+
+            pkg2.mod2, pkg2.mod3
+        """))
+        pymod = self.project.get_module("mod")
+        module_with_imports = self.import_tools.module_imports(pymod)
+        new_import = self.import_tools.get_import(self.mod1)
+        module_with_imports.add_import(new_import)
+        self.assertEqual(
+            dedent("""\
+                import pkg2.mod3
+
+                # Import-only contract.
+                import pkg2.mod2
+                import pkg1.mod1
+
+                pkg2.mod2, pkg2.mod3
+            """),
+            module_with_imports.get_changed_source(),
+        )
+
     def test_adding_imports_no_pull_to_top(self):
         self.mod.write(dedent("""\
             import pkg2.mod3

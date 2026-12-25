@@ -22,6 +22,7 @@ class ImportStatement:
         self._is_changed = False
         self.new_start = None
         self.blank_lines = blank_lines
+        self.leading_comments = []
 
     def _get_import_info(self):
         return self._import_info
