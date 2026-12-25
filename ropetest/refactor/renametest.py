@@ -1855,6 +1855,26 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
         )
         self.assertEqual("import new_json.utils.a as stdlib_json_utils\n", mod2.read())
 
+    def test_rename_refuses_existing_method_name_for_field(self):
+        code = "class C:\n    def run(self):\n        self.value = 1\n"
+        with self.assertRaisesRegex(exceptions.RefactoringError, "run"):
+            self._local_rename(code, code.index("value"), "run")
+
+    def test_rename_refuses_parameter_name_for_nested_function(self):
+        code = "def outer(arg):\n    def inner():\n        pass\n"
+        with self.assertRaisesRegex(exceptions.RefactoringError, "arg"):
+            self._local_rename(code, code.index("inner"), "arg")
+
+    def test_rename_refuses_existing_module_binding_from_reference(self):
+        code = "first = 1\nsecond = 2\ndef f():\n    return first\n"
+        with self.assertRaisesRegex(exceptions.RefactoringError, "second"):
+            self._local_rename(code, code.rindex("first"), "second")
+
+    def test_rename_allows_shadowing_an_outer_name(self):
+        code = "other = 1\ndef f():\n    value = 2\n"
+        result = self._local_rename(code, code.index("value"), "other")
+        self.assertEqual(code.replace("value", "other"), result)
+
     def test_rename_refuses_renaming_to_python_keyword(self):
         with self.assertRaises(
             exceptions.RefactoringError,
