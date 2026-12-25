@@ -92,11 +92,10 @@ class Prefs:
     )
     source_folders: List[str] = field(
         description=dedent("""
-            Custom source folders:  By default rope searches the project
-            for finding source folders (folders that should be searched
-            for finding modules).  You can add paths to that list.  Note
-            that rope guesses project source folders correctly most of the
-            time; use this if you have any problems.
+            Additional source folders to search for modules before the
+            automatically discovered folders. When the project root directly
+            contains a Python package, Rope searches the root and then
+            ``src/`` if it exists and is not itself a package.
             The folders should be relative to project root and use ``/`` for
             separating folders regardless of the platform rope is running on.
             ``src/my_source_folder`` for instance.
