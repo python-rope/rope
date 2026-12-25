@@ -638,7 +638,21 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
         body = self.info.source[self.info.scope_region[0] : self.info.scope_region[1]]
         node = _parse_text(body)
         info_collector.visit(node)
+        if not self.info.global_:
+            self._check_for_unbound_augmented_assignments(node, start_line, end_line)
         return info_collector
+
+    @staticmethod
+    def _check_for_unbound_augmented_assignments(node, start_line, end_line):
+        names = _find_unbound_augmented_assignments(node, start_line, end_line)
+        if names:
+            raise RefactoringError(
+                "Cannot extract: {} {} augmented but never assigned in the "
+                "enclosing function".format(
+                    ", ".join(f"'{name}'" for name in names),
+                    "is" if len(names) == 1 else "are",
+                )
+            )
 
     def _get_function_definition(self):
         args = self._find_function_arguments()
@@ -924,6 +938,14 @@ class _FunctionInformationCollector(ast.RopeNodeVisitor):
                 self.visit(child)
         else:
             self._written_variable(node.name, node.lineno)
+            for annotation in _iter_function_annotations(node):
+                if annotation.lineno < self.start:
+                    # Eager annotations can establish inputs to the region.
+                    # Do not descend into nested lexical scopes.
+                    bindings = _OwnScopeBindingFinder()
+                    bindings.visit(annotation)
+                    for name in sorted(bindings.bound):
+                        self._written_variable(name, annotation.lineno)
             visitor = _VariableReadsAndWritesFinder()
             for child in node.body:
                 visitor.visit(child)
@@ -1036,6 +1058,174 @@ class _FunctionInformationCollector(ast.RopeNodeVisitor):
             yield
         finally:
             self.loop_depth -= 1
+
+
+def _find_unbound_augmented_assignments(node, start, end):
+    """Find names that the region only ever augments, never binds
+
+    Return the names that are the target of an augmented assignment
+    (``name += 1``) inside the lines `start` to `end` of the function in
+    `node`, and that have no other binding in that function: no parameter,
+    assignment, import, ``global`` or ``nonlocal`` declaration and so on.
+    Such a name is always unbound when the augmented assignment runs, so
+    the scope of the variable cannot be determined and the selected code
+    cannot be extracted correctly.  Only the scope of the function itself
+    is considered: a binding made inside a nested function, class or
+    lambda does not bind the name in the function.
+    """
+    function = node
+    if len(node.body) == 1 and isinstance(
+        node.body[0], (ast.FunctionDef, ast.AsyncFunctionDef)
+    ):
+        function = node.body[0]
+    finder = _OwnScopeBindingFinder()
+    finder.visit_scope(function)
+    if finder.star_import:
+        return []
+    names = []
+    for name, lineno in finder.augmented:
+        if name in finder.bound or name in names:
+            continue
+        if start <= lineno <= end:
+            names.append(name)
+    return names
+
+
+class _OwnScopeBindingFinder(ast.NodeVisitor):
+    """Collect the names bound and augmented in a scope, not its children"""
+
+    def __init__(self):
+        self.bound = set()
+        self.augmented = []
+        self.star_import = False
+
+    def visit_scope(self, node):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            self._bind_arguments(node.args)
+            statements = node.body
+        else:
+            statements = getattr(node, "body", [])
+        for statement in statements:
+            self.visit(statement)
+
+    def _bind_arguments(self, arguments):
+        for arg in (
+            list(getattr(arguments, "posonlyargs", []))
+            + arguments.args
+            + arguments.kwonlyargs
+        ):
+            self.bound.add(arg.arg)
+        for arg in (arguments.vararg, arguments.kwarg):
+            if arg:
+                self.bound.add(arg.arg)
+
+    def _visit_outer_parts(self, node, *, with_arguments):
+        # Decorators, defaults and bases are evaluated in the enclosing scope
+        for decorator in node.decorator_list:
+            self.visit(decorator)
+        if with_arguments:
+            for default in node.args.defaults + node.args.kw_defaults:
+                if default is not None:
+                    self.visit(default)
+            # An eager annotation can bind a name in the enclosing scope.
+            # This is a possible binding, not a runtime guarantee.
+            for annotation in _iter_function_annotations(node):
+                self.visit(annotation)
+
+    def visit_Name(self, node):
+        if not isinstance(node.ctx, ast.Load):
+            self.bound.add(node.id)
+
+    def visit_AugAssign(self, node):
+        if isinstance(node.target, ast.Name):
+            self.augmented.append((node.target.id, node.target.lineno))
+        else:
+            self.visit(node.target)
+        self.visit(node.value)
+
+    def visit_FunctionDef(self, node):
+        self.bound.add(node.name)
+        self._visit_outer_parts(node, with_arguments=True)
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+
+    def visit_ClassDef(self, node):
+        self.bound.add(node.name)
+        self._visit_outer_parts(node, with_arguments=False)
+        for base in node.bases:
+            self.visit(base)
+        for keyword in node.keywords:
+            self.visit(keyword.value)
+
+    def visit_Lambda(self, node):
+        for default in node.args.defaults + node.args.kw_defaults:
+            if default is not None:
+                self.visit(default)
+
+    def _visit_comprehension(self, node):
+        # Targets are local to the comprehension, but an assignment
+        # expression binds its target in the enclosing function.
+        for generator in node.generators:
+            self.visit(generator.iter)
+            for condition in generator.ifs:
+                self.visit(condition)
+        if isinstance(node, ast.DictComp):
+            self.visit(node.key)
+            self.visit(node.value)
+        else:
+            self.visit(node.elt)
+
+    visit_ListComp = _visit_comprehension
+    visit_SetComp = _visit_comprehension
+    visit_DictComp = _visit_comprehension
+    visit_GeneratorExp = _visit_comprehension
+
+    def visit_Import(self, node):
+        for alias in node.names:
+            self.bound.add(alias.asname or alias.name.split(".")[0])
+
+    def visit_ImportFrom(self, node):
+        for alias in node.names:
+            if alias.name == "*":
+                self.star_import = True
+            else:
+                self.bound.add(alias.asname or alias.name)
+
+    def visit_Global(self, node):
+        self.bound.update(node.names)
+
+    visit_Nonlocal = visit_Global
+
+    def visit_ExceptHandler(self, node):
+        if node.name:
+            self.bound.add(node.name)
+        self.generic_visit(node)
+
+    def visit_MatchAs(self, node):
+        if node.name:
+            self.bound.add(node.name)
+        self.generic_visit(node)
+
+    visit_MatchStar = visit_MatchAs
+
+    def visit_MatchMapping(self, node):
+        if node.rest:
+            self.bound.add(node.rest)
+        self.generic_visit(node)
+
+
+def _iter_function_annotations(node):
+    arguments = node.args
+    for arg in (
+        list(getattr(arguments, "posonlyargs", []))
+        + arguments.args
+        + arguments.kwonlyargs
+        + [arguments.vararg, arguments.kwarg]
+    ):
+        if arg is not None and arg.annotation is not None:
+            yield arg.annotation
+    if node.returns is not None:
+        yield node.returns
 
 
 def _get_argnames(arguments):
