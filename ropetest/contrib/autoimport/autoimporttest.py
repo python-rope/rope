@@ -2,10 +2,12 @@ import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from textwrap import dedent
+from threading import Event
 from unittest.mock import ANY, patch
 
 import pytest
 
+from rope.base import exceptions
 from rope.base.project import Project
 from rope.base.resources import File, Folder
 from rope.base.taskhandle import TaskHandle
@@ -47,16 +49,16 @@ def test_autoimport_connection_parameter_with_in_memory(
     project: Project,
     autoimport: AutoImport,
 ):
-    connection = AutoImport.create_database_connection(memory=True)
-    assert is_in_memory_database(connection)
+    with closing(AutoImport.create_database_connection(memory=True)) as connection:
+        assert is_in_memory_database(connection)
 
 
 def test_autoimport_connection_parameter_with_project(
     project: Project,
     autoimport: AutoImport,
 ):
-    connection = AutoImport.create_database_connection(project=project)
-    assert not is_in_memory_database(connection)
+    with closing(AutoImport.create_database_connection(project=project)) as connection:
+        assert not is_in_memory_database(connection)
 
 
 def test_autoimport_create_database_connection_conflicting_parameter(
@@ -137,12 +139,135 @@ def test_multithreading(
     mod1.write(dedent("""\
         foo
     """))
-    autoimport = AutoImport(project, memory=False)
-    autoimport.generate_cache([mod1_init])
+    with AutoImport(project, memory=False) as autoimport:
+        autoimport.generate_cache([mod1_init])
+        with ThreadPoolExecutor(1) as tp:
+            results = tp.submit(autoimport.search, "foo", True).result()
+        assert [("from pkg1 import foo", "foo")] == results
 
-    tp = ThreadPoolExecutor(1)
-    results = tp.submit(autoimport.search, "foo", True).result()
-    assert [("from pkg1 import foo", "foo")] == results
+
+def assert_closed(conn: sqlite3.Connection):
+    with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
+        conn.execute("SELECT 1")
+
+
+@pytest.mark.parametrize("memory", [True, False])
+def test_close_closes_worker_connections(project: Project, memory: bool):
+    with AutoImport(project, memory=memory) as ai:
+        workers = []
+        for _ in range(3):
+            with ThreadPoolExecutor(1) as tp:
+                workers.append(tp.submit(lambda: ai.connection).result())
+        # Connections of finished threads are reaped on registration.
+        assert len(ai._connections) == 2
+        for conn in workers[:-1]:
+            assert_closed(conn)
+        main = ai.connection
+    for conn in [main, *workers]:
+        assert_closed(conn)
+    with pytest.raises(exceptions.RopeError, match="has been closed"):
+        ai.connection
+    ai.close()  # idempotent
+
+
+def test_close_refuses_while_worker_owns_connection(project: Project):
+    started, release, finish = Event(), Event(), Event()
+    with AutoImport(project, memory=True) as ai:
+
+        def worker():
+            ai.connection.execute("SELECT 1")
+            started.set()
+            assert release.wait(timeout=5)
+            ai.close_thread_connection()
+            finish.set()
+
+        with ThreadPoolExecutor(1) as tp:
+            future = tp.submit(worker)
+            assert started.wait(timeout=5)
+            with pytest.raises(exceptions.RopeError, match="other threads"):
+                ai.close()
+            assert not ai._closed
+            release.set()
+            assert finish.wait(timeout=5)
+            # The worker has released its connection, so closing succeeds.
+            ai.close()
+            assert ai._closed and not ai._connections
+            future.result(timeout=5)
+
+
+def run_in_thread(func, *args, **kwargs):
+    """Run func in a thread that has finished by the time this returns."""
+    with ThreadPoolExecutor(1) as tp:
+        return tp.submit(func, *args, **kwargs).result()
+
+
+@pytest.mark.parametrize("memory", [True, False])
+@pytest.mark.parametrize("method", ["generate_cache", "generate_modules_cache"])
+def test_cancelled_worker_does_not_lock_database(
+    project: Project, mod1: File, memory: bool, method: str
+):
+    with AutoImport(project, memory=memory) as ai:
+        ai.connection.execute("PRAGMA busy_timeout = 0")
+
+        def cancelled_worker():
+            handle = TaskHandle()
+            handle.stop()
+            kwargs = {"single_thread": True} if method != "generate_cache" else {}
+            with pytest.raises(exceptions.InterruptedTaskError):
+                getattr(ai, method)(task_handle=handle, **kwargs)
+            return ai.connection
+
+        conn = run_in_thread(cancelled_worker)
+        assert not conn.in_transaction
+        ai.update_resource(mod1)
+
+
+def test_failed_update_keeps_transaction_of_caller(project: Project, mod1: File):
+    with AutoImport(project, memory=True) as ai:
+        ai.add_aliases([("some_alias", "some.module")])
+        with patch(f"{AutoImport.__module__}.get_names", side_effect=RuntimeError):
+            with pytest.raises(RuntimeError):
+                ai.update_resource(mod1)
+        assert ai.connection.in_transaction
+        aliases = ai._execute(models.Alias.objects.select_star()).fetchall()
+        assert ("some_alias", "some.module") in aliases
+
+
+@pytest.mark.parametrize("reap", [True, False])
+def test_uncommitted_changes_of_finished_worker_are_discarded(
+    project: Project, reap: bool
+):
+    alias = ("uncommitted_alias", "some.module")
+    with AutoImport(project, memory=False) as ai:
+        run_in_thread(ai.add_aliases, [alias])
+        if reap:
+            run_in_thread(lambda: ai.connection)
+    with AutoImport(project, memory=False) as ai:
+        aliases = ai._execute(models.Alias.objects.select_star()).fetchall()
+        assert alias not in aliases
+
+
+@pytest.mark.parametrize("memory", [True, False])
+def test_connections_closed_by_their_owner(project: Project, memory: bool):
+    with AutoImport(project, memory=memory) as ai:
+        run_in_thread(lambda: ai.connection.close())
+        # Registering another connection reaps the closed one.
+        assert run_in_thread(ai.search, "nonexistent", True) == []
+
+        run_in_thread(lambda: ai.connection.close())
+        ai.connection.close()
+        ai.close()
+        assert not ai._connections
+
+
+def test_connection_setter_replaces_existing(project: Project):
+    with AutoImport(project, memory=True) as ai:
+        with closing(ai.connection) as old_conn:
+            conn = AutoImport.create_database_connection(memory=True)
+            ai.connection = conn
+            assert ai.connection is conn
+            assert old_conn not in ai._connections.values()
+    assert_closed(conn)
 
 
 def test_connection(project: Project, project2: Project):

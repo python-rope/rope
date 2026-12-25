@@ -860,7 +860,11 @@ by passing memory=False to AutoImport constructor. This default will change in
 the future, if you want to always store the autoimport cache in-memory, then
 you need to explicitly pass memory=True.
 
-It must be closed when done with the ``AutoImport.close()`` method.
+It must be closed when done with the ``AutoImport.close()`` method (or used
+as a context manager). Each thread gets its own SQLite connection, which
+``close()`` closes as well; it raises ``RopeError`` while another live thread
+still owns a connection, so join worker threads first or have them call
+``AutoImport.close_thread_connection()``.
 
 AutoImport can search for a name from both modules and statements you can import from them.
 
