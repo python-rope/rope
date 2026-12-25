@@ -1,4 +1,4 @@
-from rope.base import exceptions, libutils, pyobjects, stdmods
+from rope.base import exceptions, libutils, pynames, pyobjects, stdmods
 from rope.refactor import occurrences
 from rope.refactor.importutils import importinfo
 
@@ -83,11 +83,31 @@ class RelativeToAbsoluteVisitor(ImportInfoVisitor):
             )
 
 
+def _get_star_names(import_info, context, pymodule):
+    """Yield the names that a star import gives to the importing `pymodule`
+
+    A name that the imported module may lack counts only if no other star
+    import provides it.
+    """
+    module = import_info.get_imported_module(context)
+    optional = module.get_optional_names()
+    for name in import_info.get_imported_names(context):
+        if name in optional:
+            provider = pymodule.get_attributes().get(name)
+            if not (
+                isinstance(provider, pynames.ImportedName)
+                and provider.imported_module.get_object() is module
+            ):
+                continue
+        yield name
+
+
 class FilteringVisitor(ImportInfoVisitor):
-    def __init__(self, project, folder, can_select):
+    def __init__(self, project, folder, can_select, pymodule):
         self.to_be_absolute = []
         self.project = project
         self.can_select = self._transform_can_select(can_select)
+        self.pymodule = pymodule
         self.context = importinfo.ImportContext(project, folder)
 
     def _transform_can_select(self, can_select):
@@ -112,7 +132,7 @@ class FilteringVisitor(ImportInfoVisitor):
             return import_info
         new_pairs = []
         if import_info.is_star_import():
-            for name in import_info.get_imported_names(self.context):
+            for name in _get_star_names(import_info, self.context, self.pymodule):
                 if self.can_select(name, None):
                     new_pairs.append(import_info.names_and_aliases[0])
                     break
@@ -126,10 +146,10 @@ class FilteringVisitor(ImportInfoVisitor):
 
 
 class RemovingVisitor(ImportInfoVisitor):
-    def __init__(self, project, folder, can_select):
+    def __init__(self, project, folder, can_select, pymodule):
         self.to_be_absolute = []
         self.project = project
-        self.filtering = FilteringVisitor(project, folder, can_select)
+        self.filtering = FilteringVisitor(project, folder, can_select, pymodule)
 
     def dispatch(self, import_):
         result = self.filtering.dispatch(import_)
@@ -213,9 +233,10 @@ class AddingVisitor(ImportInfoVisitor):
 
 
 class ExpandStarsVisitor(ImportInfoVisitor):
-    def __init__(self, project, folder, can_select):
+    def __init__(self, project, folder, can_select, pymodule):
         self.project = project
-        self.filtering = FilteringVisitor(project, folder, can_select)
+        self.pymodule = pymodule
+        self.filtering = FilteringVisitor(project, folder, can_select, pymodule)
         self.context = importinfo.ImportContext(project, folder)
 
     def visitNormalImport(self, import_stmt, import_info):
@@ -224,7 +245,8 @@ class ExpandStarsVisitor(ImportInfoVisitor):
     def visitFromImport(self, import_stmt, import_info):
         if import_info.is_star_import():
             new_pairs = [
-                (name, None) for name in import_info.get_imported_names(self.context)
+                (name, None)
+                for name in _get_star_names(import_info, self.context, self.pymodule)
             ]
             new_import = importinfo.FromImport(
                 import_info.module_name, import_info.level, new_pairs

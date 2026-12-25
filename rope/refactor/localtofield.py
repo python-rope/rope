@@ -1,5 +1,5 @@
 from rope.base import evaluate, exceptions, pynames, worder
-from rope.refactor.rename import Rename
+from rope.refactor.rename import Rename, _is_local
 
 
 class LocalToField:
@@ -54,6 +54,8 @@ class LocalToField:
         parent = holding_scope.parent
         return (
             isinstance(pyname, pynames.AssignedName)
+            # A global declaration shares the variable with the whole module.
+            and _is_local(pyname)
             and pyname in holding_scope.get_names().values()
             and holding_scope.get_kind() == "Function"
             and parent is not None

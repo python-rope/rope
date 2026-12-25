@@ -6,8 +6,9 @@ from textwrap import dedent
 import pytest
 
 from rope.base import exceptions
-from rope.contrib import findit
-from rope.refactor import change_signature, inline, move
+from rope.contrib import codeassist, findit
+from rope.refactor import change_signature, inline, localtofield, move
+from rope.refactor.importutils import ImportOrganizer
 from rope.refactor.rename import Rename
 from ropetest import testutils
 
@@ -360,12 +361,113 @@ def test_rename_of_a_variable_that_imports_an_external_name(project, position):
         """)
 
 
+@pytest.mark.parametrize("fallback", ["", "np = None\n"])
+@pytest.mark.parametrize(
+    "statement, name",
+    [
+        ("import json as np", "json"),
+        ("import sys as np", "sys"),
+        ("import os.path as np", "path"),
+        ("import missing as np", "missing"),
+        ("from os import getcwd as np", "getcwd"),
+        ("from mod import missing as np", "missing"),
+    ],
+)
+def test_rename_refuses_an_external_object_that_an_alias_imports(
+    project, statement, name, fallback
+):
+    use = write(project, f"{fallback}{statement}\n{fallback}print(np)\n")
+    before = use.read()
+    with pytest.raises(exceptions.RefactoringError, match="outside the project"):
+        Rename(project, use, before.index(name))
+    project.do(Rename(project, use, before.rindex("np")).get_changes("new"))
+    assert use.read() == before.replace("np", "new")
+
+
+@pytest.mark.parametrize(
+    "source, name",
+    [
+        ("import json as np\nprint(np.dumps(1))\n", "dumps"),
+        ("import json as np\nprint(np.JSONEncoder.default)\n", "default"),
+        ("print(''.join([]))\n", "join"),
+        ("import os.path\nprint(os.path.sep)\n", "path.sep"),
+        ("from json import dumps\n", "json"),
+    ],
+)
+@pytest.mark.parametrize("fallback", ["", "np = None\n"])
+def test_rename_refuses_a_name_that_belongs_to_an_external_object(
+    project, source, name, fallback
+):
+    use = write(project, source.replace("print", f"{fallback}print"))
+    with pytest.raises(exceptions.RefactoringError, match="outside the project"):
+        Rename(project, use, use.read().index(name))
+
+
+def test_rename_refuses_a_builtin_function_that_an_external_module_imports():
+    project = testutils.sample_project(import_dynload_stdmods=True)
+    try:
+        use = write(project, "import os\nprint(os.getpid())\n")
+        with pytest.raises(exceptions.RefactoringError, match="outside the project"):
+            Rename(project, use, use.read().index("getpid"))
+    finally:
+        testutils.remove_project(project)
+
+
+@pytest.mark.parametrize("statement", ["import json", "import sys"])
+def test_rename_of_the_variable_of_an_external_module(project, statement):
+    name = statement.split()[1]
+    use = write(project, f"{statement}\nprint({name})\n")
+    for offset in (use.read().index(name), use.read().rindex(name)):
+        changes = Rename(project, use, offset).get_changes("new")
+        project.do(changes)
+        assert use.read() == f"{statement} as new\nprint(new)\n"
+        project.history.undo()
+
+
 def test_a_variable_that_holds_a_module_is_not_the_module(project):
     use = write(project, "import mod\nvalue = mod\nprint(value.join)\n")
     before = use.read()
     rename(project, "use.py", "value")
     assert use.read() == before.replace("value", "new")
     assert project.get_resource("mod.py").exists()
+
+
+def test_rename_of_an_external_variable_leaves_the_external_names(project):
+    files = {
+        "start.py": "import os\nfrom os import getcwd\nprint(os.sep, getcwd())\n",
+        "user.py": """\
+import os
+import os as system
+import start
+from os import getcwd as g
+from start import getcwd
+print(os.getcwd(), system.getcwd(), start.getcwd(), start.os, g(), getcwd())
+""",
+    }
+    write_files(project, files)
+    rename(project, "start.py", "getcwd", "here")
+    rename(project, "start.py", "os", "system_")
+    assert project.get_resource("start.py").read() == (
+        "import os as system_\nfrom os import getcwd as here\n"
+        "print(system_.sep, here())\n"
+    )
+    assert project.get_resource("user.py").read() == """\
+import os as system_
+import os as system
+import start
+from os import getcwd as g
+from start import here
+print(system_.getcwd(), system.getcwd(), start.here(), start.system_, g(), here())
+"""
+
+
+def test_rename_starts_at_an_attribute_that_a_module_of_the_project_imports(project):
+    facade = project.root.create_file("facade.py")
+    facade.write("from os import getcwd\n")
+    use = write(project, "import facade\nprint(facade.getcwd())\n")
+    rename(project, "use.py", "getcwd")
+    assert facade.read() == "from os import getcwd as new\n"
+    assert use.read() == "import facade\nprint(facade.new())\n"
 
 
 DEFINITIONS = {
@@ -456,6 +558,185 @@ def test_rename_of_a_name_that_only_a_global_declaration_gives_the_module(projec
     assert user.read() == "import use\nfrom use import new\nprint(use.new)\n"
 
 
+PROVIDER = "def v():\n    return 'certain'\n"
+WRITER = "def load():\n    global v\n    v = 1\n    return v\n"
+READER = "def load():\n    global v\n    return v\n"
+# Only `certain.py` gives the name `v` for sure.
+STAR_IMPORTS = {
+    "writer last": {
+        "lazy.py": WRITER,
+        "main.py": "from certain import *\nfrom lazy import *\nprint(v())\n",
+    },
+    "reader last": {
+        "lazy.py": READER,
+        "main.py": "from certain import *\nfrom lazy import *\nprint(v())\n",
+    },
+    "writer first": {
+        "lazy.py": WRITER,
+        "main.py": "from lazy import *\nfrom certain import *\nprint(v())\n",
+    },
+    "facade": {
+        "lazy.py": WRITER,
+        "api.py": "from certain import *\nfrom lazy import *\n",
+        "main.py": "import api\nprint(api.v())\n",
+    },
+    "chain": {
+        "lazy.py": WRITER,
+        "api.py": "from lazy import *\n",
+        "main.py": "from certain import *\nfrom api import *\nprint(v())\n",
+    },
+    "package": {
+        "lazy/__init__.py": WRITER,
+        "main.py": "from certain import *\nfrom lazy import *\nprint(v())\n",
+    },
+}
+
+
+def write_files(project, files):
+    for path, source in files.items():
+        *folders, name = path.split("/")
+        parent = project.root
+        for folder in folders:
+            parent = parent.create_folder(folder)
+        parent.create_file(name).write(source)
+
+
+@pytest.mark.parametrize("case", STAR_IMPORTS)
+@pytest.mark.parametrize("start", ["certain.py", "main.py"])
+def test_a_star_import_does_not_shadow_a_name_that_its_module_may_lack(
+    project, case, start
+):
+    files = {"certain.py": PROVIDER, **STAR_IMPORTS[case]}
+    write_files(project, files)
+    source = files[start]
+    offset = [match.start() for match in re.finditer(r"\bv\b", source)][-1]
+    project.do(Rename(project, project.get_resource(start), offset).get_changes("new"))
+    for path, source in files.items():
+        expected = source
+        if not path.startswith("lazy"):
+            expected = re.sub(r"\bv\b", "new", source)
+        assert project.get_resource(path).read() == expected
+
+
+@pytest.mark.parametrize("path", ["lazy.py", "main.py"])
+def test_a_star_import_of_the_only_module_that_declares_a_name(project, path):
+    files = {
+        "lazy.py": WRITER + "load()\n",
+        "api.py": "from lazy import *\n",
+        "main.py": "from api import *\nprint(v)\n",
+    }
+    write_files(project, files)
+    offset = re.search(r"\bv\b", files[path]).start()
+    project.do(Rename(project, project.get_resource(path), offset).get_changes("new"))
+    for changed, source in files.items():
+        assert project.get_resource(changed).read() == re.sub(r"\bv\b", "new", source)
+
+
+def test_a_class_body_gives_a_declared_name_to_a_star_import(project):
+    files = {
+        "certain.py": PROVIDER,
+        "body.py": "if True:\n    class C:\n        global v\n        def v(): pass\n",
+        "main.py": "from certain import *\nfrom body import *\nprint(v())\n",
+    }
+    write_files(project, files)
+    rename(project, "main.py", "v()")
+    assert project.get_resource("certain.py").read() == PROVIDER
+    for path in ("body.py", "main.py"):
+        expected = re.sub(r"\bv\b", "new", files[path])
+        assert project.get_resource(path).read() == expected
+
+
+@pytest.mark.parametrize(
+    "action, expected",
+    [
+        ("expand_star_imports", "from certain import v\nprint(v())\n"),
+        ("organize_imports", "from certain import *\n\n\nprint(v())\n"),
+        ("froms_to_imports", "import certain\nprint(certain.v())\n"),
+    ],
+)
+def test_import_actions_select_the_star_import_that_provides_a_name(
+    project, action, expected
+):
+    write_files(project, {"certain.py": PROVIDER, **STAR_IMPORTS["writer first"]})
+    main = project.get_resource("main.py")
+    project.do(getattr(ImportOrganizer(project), action)(main))
+    assert main.read() == expected
+
+
+DECLARED = """\
+class C:
+    def f(self):
+        global v
+        v = 1
+        return v
+def g():
+    return v
+"""
+
+
+def each_declared_v(project):
+    use = write(project, DECLARED)
+    for match in re.finditer(r"\bv\b", DECLARED):
+        yield use, match.start()
+
+
+def test_the_definition_of_a_name_that_only_a_declaration_gives_a_module(project):
+    for use, offset in each_declared_v(project):
+        location = codeassist.get_definition_location(project, DECLARED, offset, use)
+        assert location == (use, 3)
+        found = findit.find_definition(project, DECLARED, offset, use)
+        assert (found.resource, found.lineno) == (use, 3)
+
+
+def test_refactorings_refuse_a_name_that_only_a_declaration_gives_a_module(project):
+    mod = project.root.create_file("destination.py")
+    for use, offset in each_declared_v(project):
+        with pytest.raises(exceptions.RefactoringError, match="global class, function"):
+            move.create_move(project, use, offset).get_changes(mod)
+        with pytest.raises(exceptions.RefactoringError, match="global or nonlocal"):
+            inline.create_inline(project, use, offset)
+        with pytest.raises(exceptions.RefactoringError, match="local variable"):
+            localtofield.LocalToField(project, use, offset).get_changes()
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "v = 1\ndef f():\n    global v\n    print(v)\n",
+        "def f():\n    v = 1\n    def g():\n        nonlocal v\n        print(v)\n",
+    ],
+)
+def test_inline_refuses_a_variable_that_another_scope_declares(project, source):
+    use = write(project, source)
+    with pytest.raises(exceptions.RefactoringError, match="global or nonlocal"):
+        inline.create_inline(project, use, source.index("v"))
+
+
+def test_inline_refuses_an_alias_of_a_variable_that_another_scope_declares(project):
+    write_files(project, {"defs.py": "v = 1\ndef f():\n    global v\n    print(v)\n"})
+    use = write(project, "from defs import v as w\nprint(w)\n")
+    with pytest.raises(exceptions.RefactoringError, match="global or nonlocal"):
+        inline.create_inline(project, use, use.read().rindex("w"))
+
+
+def test_inline_of_a_variable_with_an_unrelated_declaration(project):
+    use = write(
+        project,
+        """\
+        v = 1
+        def f():
+            v = 2
+            print(v)
+        def g():
+            global v
+            print(v)
+        """,
+    )
+    offset = use.read().index("v = 2")
+    project.do(inline.create_inline(project, use, offset).get_changes())
+    assert "print(2)" in use.read()
+
+
 @pytest.mark.parametrize(
     "source",
     [
@@ -496,6 +777,108 @@ def test_a_binding_knows_the_values_that_other_scopes_give_it(project, source):
     before = use.read()
     rename(project, "mod.py", "join")
     assert use.read() == before.replace("join", "new")
+
+
+# An assignment replaces the binding of the import, not the value it gave.
+FALLBACKS = {
+    "dotted": ("import pkg.sub", "pkg", "pkg.sub.join(1)"),
+    "alias": ("import mod as np", "np", "np.join(1)"),
+    "module": ("import mod", "mod", "mod.join(1)"),
+    "submodule": ("from pkg import sub", "sub", "sub.join(1)"),
+}
+
+
+@pytest.mark.parametrize("scope", ["", "def f():\n    "])
+@pytest.mark.parametrize("case", FALLBACKS)
+def test_a_variable_keeps_the_value_of_the_import_it_rebinds(project, case, scope):
+    statement, name, call = FALLBACKS[case]
+    body = [
+        "try:",
+        f"    {statement}",
+        "except ImportError:",
+        f"    {name} = None",
+        f"print({call})",
+    ]
+    use = write(project, scope + ("\n    " if scope else "\n").join(body) + "\n")
+    before = use.read()
+    path = "pkg/sub.py" if "sub" in statement else "mod.py"
+    rename(project, path, "join")
+    after = before.replace("join", "new")
+    assert use.read() == after
+    offset = after.rindex("new")
+    project.do(Rename(project, use, offset).get_changes("last"))
+    assert use.read() == before.replace("join", "last")
+    assert "def last(" in project.get_resource(path).read()
+
+
+@pytest.mark.parametrize("start", ["import", "use", "module"])
+def test_rename_of_the_submodule_of_a_rebound_package(project, start):
+    use = write(
+        project,
+        """\
+        try:
+            import pkg.sub
+        except ImportError:
+            pkg = None
+        print(pkg.sub.join(1))
+        """,
+    )
+    before = use.read()
+    if start == "module":
+        rename(project, "pkg/sub.py", None)
+    else:
+        offset = before.index("sub") if start == "import" else before.rindex("sub")
+        project.do(Rename(project, use, offset).get_changes("new"))
+    assert use.read() == before.replace("sub", "new")
+    assert project.get_resource("pkg/new.py").exists()
+
+
+def test_rename_refuses_the_submodule_of_a_package_that_the_variable_lost(project):
+    use = write(
+        project,
+        """\
+        try:
+            import pkg.sub
+        except ImportError:
+            import mod as pkg
+        print(pkg.sub.join(1))
+        """,
+    )
+    with pytest.raises(exceptions.RefactoringError, match="resolvable"):
+        Rename(project, use, use.read().index("sub"))
+
+
+def test_a_variable_keeps_the_class_that_it_rebinds(project):
+    write_files(project, {"defs.py": "class K:\n    def method(self): pass\n"})
+    use = write(
+        project,
+        """\
+        try:
+            from defs import K
+        except ImportError:
+            K = None
+        K().method()
+        """,
+    )
+    before = use.read()
+    rename(project, "defs.py", "method")
+    assert use.read() == before.replace("method", "new")
+
+
+def test_the_last_known_value_of_a_variable_wins_over_the_import(project):
+    use = write(
+        project,
+        """\
+        from mod import join as value
+        class K:
+            member = 1
+        value = K
+        value.member
+        """,
+    )
+    before = use.read()
+    rename(project, "use.py", "member")
+    assert use.read() == before.replace("member", "new")
 
 
 def test_a_binding_knows_the_class_that_another_scope_defines(project):
@@ -572,6 +955,16 @@ def test_change_signature_follows_a_class_held_by_a_declared_variable(project):
     reorder = change_signature.ArgumentReorderer([0, 2, 1], autodef="None")
     project.do(signature.get_changes([reorder]))
     assert use.read() == before.replace("Value(1)", "Value(a=1)")
+
+
+def test_change_signature_follows_a_function_that_a_fallback_rebinds(project):
+    use = write(project, IMPORTS["module level"][0].replace("print(join)", "join(1)"))
+    before = use.read()
+    mod = project.get_resource("mod.py")
+    signature = change_signature.ChangeSignature(project, mod, LIB.index("join"))
+    reorder = change_signature.ArgumentReorderer([1, 0], autodef="None")
+    project.do(signature.get_changes([reorder]))
+    assert use.read() == before.replace("join(1)", "join(a=1)")
 
 
 def test_change_signature_leaves_a_variable_with_another_function(project):

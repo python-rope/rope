@@ -64,7 +64,7 @@ def _base_binding_at_position(pyname, base_node):
     prior = getattr(pyname, "pre_assignment_binding", None)
     if prior is None:
         return pyname
-    for assignment in getattr(pyname, "assignments", ()) or ():
+    for assignment in pyname.assignments:
         node = getattr(assignment, "type_hint", None) or assignment.ast_node
         if (node.lineno, node.col_offset) <= (base_node.lineno, base_node.col_offset):
             return pyname
@@ -621,6 +621,7 @@ class PyModule(pyobjects.PyModule):
         self.visitor_class = _GlobalVisitor
         self.coding = fscommands.read_str_coding(self.source_code)
         super().__init__(pycore, node, resource)
+        self._optional_names = self._get_concluded_data()
 
     def _init_source(self, pycore, source_code, resource):
         filename = "string"
@@ -644,10 +645,29 @@ class PyModule(pyobjects.PyModule):
 
     @utils.prevent_recursion(lambda: {})
     def _create_concluded_attributes(self):
-        result = dict(self._get_declared_globals())
+        declared, optional = self._get_declared_globals()
+        result = dict(declared)
+        optional = set(optional)
         for star_import in self.star_imports:
-            result.update(star_import.get_names())
+            uncertain = star_import.get_optional_names()
+            for name, pyname in star_import.get_names().items():
+                if name not in uncertain:
+                    optional.discard(name)
+                elif name not in result or name in optional:
+                    optional.add(name)
+                else:
+                    # The import does not replace a name that is there for sure
+                    # with one that its module may lack.
+                    continue
+                result[name] = pyname
+        self._optional_names.set(frozenset(optional))
         return result
+
+    def get_optional_names(self):
+        self._get_concluded_attributes()
+        # Nothing is concluded yet while star imports go round in a circle.
+        optional = self._optional_names.get() or frozenset()
+        return optional - self._get_structural_attributes().keys()
 
     @utils.saveit
     def _get_declared_globals(self):
@@ -657,17 +677,32 @@ class PyModule(pyobjects.PyModule):
         one shares it with the rest of the module. The module's own names and
         star imports take precedence, and so does a builtin, because the
         declaration alone does not prove that the name is written.
+
+        The second item holds the names that the module may lack once it is
+        imported. A class body runs with the module, unlike a function.
         """
         if "global" not in self.source_code:
-            return {}
+            return {}, frozenset()
         result = {}
-        for node in ast.walk(self.get_ast()):
+        executed = set()
+        pending = [(self.get_ast(), True)]
+        while pending:
+            node, runs = pending.pop()
             if isinstance(node, ast.Global):
                 for name in node.names:
-                    if name not in result and name not in rope.base.builtins.builtins:
-                        result[name] = pynamesdef.AssignedName(module=self)
+                    if name in rope.base.builtins.builtins:
+                        continue
+                    if name not in result or node.lineno < result[name].lineno:
+                        result[name] = pynamesdef.AssignedName(node.lineno, self)
                         result[name].binding_scope = self.get_scope()
-        return result
+                    if runs:
+                        executed.add(name)
+            elif not isinstance(node, ast.expr):
+                runs = runs and not isinstance(
+                    node, (ast.FunctionDef, ast.AsyncFunctionDef)
+                )
+                pending.extend((child, runs) for child in ast.iter_child_nodes(node))
+        return result, frozenset(result.keys() - executed)
 
     def _create_scope(self):
         return rope.base.pyscopes.GlobalScope(self.pycore, self)
@@ -805,6 +840,15 @@ class PyPackage(pyobjects.PyPackage):
         if init_dot_py is None:
             return super().get_attribute(name)
         return self.pycore.project.get_pymodule(init_dot_py).get_attribute(name)
+
+    def get_optional_names(self):
+        init_dot_py = self._get_init_dot_py()
+        if init_dot_py is None:
+            return frozenset()
+        init_object = self.pycore.project.get_pymodule(init_dot_py)
+        return (
+            init_object.get_optional_names() - self._get_structural_attributes().keys()
+        )
 
     def _get_child_resources(self):
         result = {}
@@ -1400,3 +1444,10 @@ class StarImport:
             if not name.startswith("_"):
                 result[name] = pynamesdef.ImportedName(self.imported_module, name)
         return result
+
+    def get_optional_names(self):
+        """Return the names that the imported module may lack"""
+        imported = self.imported_module.get_object()
+        if not isinstance(imported, rope.base.pyobjects.AbstractModule):
+            return frozenset()
+        return imported.get_optional_names()

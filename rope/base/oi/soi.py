@@ -112,7 +112,7 @@ def infer_assigned_object(pyname, *, branch_context=(), read_node=None):
             return pyobjects.get_unknown()
         if pyname.initial_binding is not None:
             return pyname.initial_binding.get_object()
-        return
+        return _earlier_value(pyname)
     result, ambiguous = _infer_assignment_path(
         pyname,
         limit - 1,
@@ -140,7 +140,19 @@ def infer_assigned_object(pyname, *, branch_context=(), read_node=None):
     hinting_result = hint_assignment(pyname)
     if hinting_result is not None:
         return hint_instance(hinting_result)
-    return result
+    return result if result is not None else _earlier_value(pyname)
+
+
+def _earlier_value(pyname):
+    """Return what an import or a definition gave to `pyname`, or None
+
+    The first assignment replaces the binding. As with an earlier assignment,
+    its value still counts when no later one is known, for instance in
+    ``try: import a`` / ``except ImportError: a = None``.
+    """
+    if pyname.pre_assignment_binding is None:
+        return None
+    return pyname.pre_assignment_binding.get_object()
 
 
 def _infer_assignment_path(pyname, index, context, recursive, read_point=None):
