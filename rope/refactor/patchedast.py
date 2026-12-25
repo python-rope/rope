@@ -493,20 +493,40 @@ class _PatchingASTWalker:
 
     def _arguments(self, node):
         children = []
-        args = list(node.args)
-        defaults = [None] * (len(args) - len(node.defaults)) + list(node.defaults)
-        for index, (arg, default) in enumerate(zip(args, defaults)):
+        positional_args = list(node.posonlyargs) + list(node.args)
+        defaults = [None] * (len(positional_args) - len(node.defaults)) + list(
+            node.defaults
+        )
+        for index, (arg, default) in enumerate(zip(positional_args, defaults)):
             if index > 0:
                 children.append(",")
             self._add_args_to_children(children, arg, default)
+            if index + 1 == len(node.posonlyargs):
+                children.extend([",", "/"])
+        has_previous_argument = bool(positional_args)
         if node.vararg is not None:
-            if args:
+            if has_previous_argument:
                 children.append(",")
-            children.extend(["*", node.vararg.arg])
+            vararg = (
+                node.vararg if node.vararg.annotation is not None else node.vararg.arg
+            )
+            children.extend(["*", vararg])
+            has_previous_argument = True
+        elif node.kwonlyargs:
+            if has_previous_argument:
+                children.append(",")
+            children.append("*")
+            has_previous_argument = True
+        for arg, default in zip(node.kwonlyargs, node.kw_defaults):
+            if has_previous_argument:
+                children.append(",")
+            self._add_args_to_children(children, arg, default)
+            has_previous_argument = True
         if node.kwarg is not None:
-            if args or node.vararg is not None:
+            if has_previous_argument:
                 children.append(",")
-            children.extend(["**", node.kwarg.arg])
+            kwarg = node.kwarg if node.kwarg.annotation is not None else node.kwarg.arg
+            children.extend(["**", kwarg])
         self._handle(node, children)
 
     def _add_args_to_children(self, children, arg, default):
@@ -621,7 +641,10 @@ class _PatchingASTWalker:
         self._handle(node, [str(node.value)])
 
     def _arg(self, node):
-        self._handle(node, [node.arg])
+        children = [node.arg]
+        if node.annotation is not None:
+            children.extend([":", node.annotation])
+        self._handle(node, children)
 
     def _Pass(self, node):
         self._handle(node, ["pass"])
