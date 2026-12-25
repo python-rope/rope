@@ -166,6 +166,31 @@ def strip_trailing_comment(expression):
     return expression[: expression.rindex(last.string)].rstrip()
 
 
+def simple_statement_end(source, start, end):
+    """Return where the simple statement that contains `start` ends
+
+    `end` is the end of its logical line, which can also have a trailing
+    comment or, after a semicolon, other statements.
+    """
+    code = source[start:end]
+    line_starts = [0, *(match.end() for match in re.finditer("\n", code))]
+    depth = 0
+    result = start
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(code).readline):
+            if not token.string.strip():
+                continue
+            if depth == 0 and (token.type == tokenize.COMMENT or token.string == ";"):
+                break
+            if token.type == tokenize.OP:
+                depth += (token.string in "([{") - (token.string in ")]}")
+            row, column = token.end
+            result = start + line_starts[row - 1] + column
+    except (tokenize.TokenError, SyntaxError):
+        return end
+    return result
+
+
 def _enclosing_statements(source, start, end):
     """Yield the code before and after a region in each statement around it
 
