@@ -133,6 +133,7 @@ class _FindChangesForModule:
         self.last_modified = 0
         self.last_set = None
         self.set_index = None
+        self.set_operator = None
         self.skip_start = skip_start
         self.skip_end = skip_end
 
@@ -168,6 +169,7 @@ class _FindChangesForModule:
                 self.last_set = self.lines.get_line_end(end_line)
                 end = self.source.index("=", end) + 1
                 self.set_index = len(result)
+                self.set_operator = assignment_type[:-1]
             else:
                 result.append(self.getter + "()")
             self.last_modified = end
@@ -181,8 +183,17 @@ class _FindChangesForModule:
         if self.last_set is not None and self.last_set <= offset:
             result.append(self.source[self.last_modified : self.last_set])
             set_value = "".join(result[self.set_index :]).strip()
+            comment = ""
+            if self.set_operator:
+                code = sourceutils.strip_trailing_comment(set_value)
+                comment = set_value[len(code) :]
+                # Only the operator matters here, so don't parse the whole module.
+                before = f"(_ {self.set_operator} "
+                set_value = sourceutils.group_expression(
+                    before + "_)", len(before), len(before) + 1, code
+                )
             del result[self.set_index :]
-            result.append(set_value + ")")
+            result.append(set_value + ")" + comment)
             self.last_modified = self.last_set
             self.last_set = None
 

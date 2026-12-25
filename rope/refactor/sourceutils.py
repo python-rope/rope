@@ -106,7 +106,7 @@ def group_expression(source, start, end, expression):
         value = ast.parse(f"({expression}\n)", mode="eval").body
     except SyntaxError:
         return expression
-    code = _strip_trailing_comment(expression)
+    code = strip_trailing_comment(expression)
     if source[end:].split("\n", 1)[0].strip():
         expression = code
     # Most values can't be split by an operator, so skip the check for them.
@@ -150,11 +150,17 @@ _SELF_CONTAINED = (
 )
 
 
-def _strip_trailing_comment(expression):
+def strip_trailing_comment(expression):
+    """Remove a trailing comment without removing hashes inside strings."""
+    if "#" not in expression:
+        return expression
     code = f"({expression}\n)"
     tokens = tokenize.generate_tokens(io.StringIO(code).readline)
-    # The last one is the parenthesis added above.
-    *_, last, _ = (token for token in tokens if token.string.strip())
+    try:
+        # The last one is the parenthesis added above.
+        *_, last, _ = (token for token in tokens if token.string.strip())
+    except (tokenize.TokenError, SyntaxError):
+        return expression
     if last.type != tokenize.COMMENT:
         return expression
     return expression[: expression.rindex(last.string)].rstrip()
