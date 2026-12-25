@@ -1336,7 +1336,7 @@ def _parse_text(body):
 
 def _join_lines(code):
     lines = []
-    for line in code.splitlines():
+    for line in code.removesuffix("\n").split("\n"):
         if line.endswith("\\"):
             lines.append(line[:-1].strip())
         else:

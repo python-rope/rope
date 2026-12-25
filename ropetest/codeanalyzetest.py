@@ -46,6 +46,18 @@ class SourceLinesAdapterTest(unittest.TestCase):
         to_lines = SourceLinesAdapter("line1")
         self.assertEqual(1, to_lines.get_line_number(5))
 
+    def test_source_lines_get_lines_with_ends(self):
+        separators = "a\x0b\x1c\x1d\x1e\x85\u2028\u2029b\r\n"
+        for source, expected in [
+            ("", []),
+            ("line1", ["line1"]),
+            ("line1\n\nline3\n", ["line1\n", "\n", "line3\n"]),
+            ("\x0c\n" + separators, ["\x0c\n", separators]),
+        ]:
+            with self.subTest(source=source):
+                to_lines = SourceLinesAdapter(source)
+                self.assertEqual(expected, to_lines.get_lines_with_ends())
+
 
 class WordRangeFinderTest(unittest.TestCase):
     def _find_primary(self, code, offset):

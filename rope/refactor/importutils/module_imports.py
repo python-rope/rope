@@ -171,7 +171,7 @@ class ModuleImports:
             return stmt.get_old_location()[0]
 
     def _remove_imports(self, imports):
-        lines = self.pymodule.source_code.splitlines(True)
+        lines = self.pymodule.lines.get_lines_with_ends()
         after_removing = []
         first_import_line = self._first_import_line()
         last_index = 0
@@ -188,7 +188,7 @@ class ModuleImports:
         return after_removing
 
     def _rewrite_imports(self, imports):
-        lines = self.pymodule.source_code.splitlines(True)
+        lines = self.pymodule.lines.get_lines_with_ends()
         after_rewriting = []
         last_index = 0
         for stmt in imports:

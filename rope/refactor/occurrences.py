@@ -39,7 +39,6 @@ import contextlib
 import io
 import sys
 import tokenize
-from itertools import accumulate
 from typing import Iterator
 
 from rope.base import (
@@ -330,11 +329,12 @@ class _TextualFinder:
         Complete string tokens expose replacement expressions through Python's
         native AST; expression tokens retain their source coordinates.
         """
-        line_starts = [0, *accumulate(map(len, source.splitlines(keepends=True)))]
+        # Like `readline()` below, this only splits lines at "\n".
+        lines = codeanalyze.SourceLinesAdapter(source)
         for item in tokenize.generate_tokens(io.StringIO(source).readline):
             row, column = item.start
             if item.type == tokenize.NAME and item.string == self.name:
-                yield line_starts[row - 1] + column
+                yield lines.get_line_start(row) + column
             elif item.type == tokenize.STRING and item.string.lower().startswith(
                 ("f", "rf")
             ):
@@ -349,7 +349,7 @@ class _TextualFinder:
                     this would be unreachable.
                 """
                 for offset in self._fstring_ast_search(item.string):
-                    yield line_starts[row - 1] + column + offset
+                    yield lines.get_line_start(row) + column + offset
 
     def _fstring_ast_search(self, source: str) -> Iterator[int]:
         expr = ast.parse(source, mode="eval")

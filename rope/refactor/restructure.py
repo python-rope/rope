@@ -300,7 +300,8 @@ class _ChangeComputer:
         lineno = self.lines.get_line_number(offset)
         indents = sourceutils.get_indents(self.lines, lineno)
         result = []
-        for index, line in enumerate(text.splitlines(True)):
+        lines = codeanalyze.SourceLinesAdapter(text).get_lines_with_ends()
+        for index, line in enumerate(lines):
             if index != 0 and line.strip():
                 result.append(" " * indents)
             result.append(line)

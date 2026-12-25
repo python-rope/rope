@@ -2214,6 +2214,28 @@ class ImportUtilsTest(unittest.TestCase):
         imports = module_with_imports.get_used_imports(pymod)
         self.assertEqual(1, len(imports))
 
+    def test_changing_imports_after_a_form_feed(self):
+        self.project.prefs["pull_imports_to_top"] = False
+        code = "'''doc'''\n\x0c\nimport os\nimport sys\n\x0c\nprint(sys)\n"
+        self.mod.write(code)
+        pymod = self.project.get_module("mod")
+        module_imports = self.import_tools.module_imports(pymod)
+        module_imports.remove_unused_imports()
+        self.assertEqual(
+            "'''doc'''\n\x0c\nimport sys\n\x0c\nprint(sys)\n",
+            module_imports.get_changed_source(),
+        )
+
+    def test_organizing_imports_after_line_separators(self):
+        for char in "\x0c\x1c\x85\u2028":
+            with self.subTest(char=char):
+                self.mod.write(f"# a{char}b\nimport os\nimport sys\n\n\nprint(sys)\n")
+                pymod = self.project.get_module("mod")
+                self.assertEqual(
+                    f"# a{char}b\nimport sys\n\n\nprint(sys)\n",
+                    self.import_tools.organize_imports(pymod),
+                )
+
 
 class AddImportTest(unittest.TestCase):
     def setUp(self):

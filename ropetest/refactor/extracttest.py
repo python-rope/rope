@@ -4316,3 +4316,19 @@ class ExtractMethodTest(unittest.TestCase):
                 print(x)
         """)
         self.assertEqual(expected, refactored)
+
+    def test_extract_variable_keeps_line_separators_in_strings(self):
+        string = "'a\x0c  b\x1c  c\x85  d\u2028  e'"
+        code = f"def f():\n    print({string})\n"
+        start = code.index(string)
+        refactored = self.do_extract_variable(code, start, start + len(string), "x")
+        self.assertEqual(f"def f():\n    x = {string}\n    print(x)\n", refactored)
+
+    def test_extract_method_keeps_line_separators_in_strings(self):
+        string = "'a\x0c  b\x1c  c\x85  d\u2028  e'"
+        code = f"def f():\n    print({string})\n"
+        start, end = self._convert_line_range_to_offset(code, 2, 2)
+        refactored = self.do_extract_method(code, start, end, "g")
+        self.assertEqual(
+            f"def f():\n    g()\n\ndef g():\n    print({string})\n", refactored
+        )

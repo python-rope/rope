@@ -1257,6 +1257,11 @@ class TextChangeDetectorTest(unittest.TestCase):
         self.assertTrue(detector.consume_changes(1, 2))
         self.assertFalse(detector.is_changed(1, 2))
 
+    def test_form_feeds_do_not_shift_the_lines(self):
+        detector = _TextChangeDetector("\x0c\n1\n2\n", "\x0c\n1\n3\n")
+        self.assertFalse(detector.is_changed(2, 2))
+        self.assertTrue(detector.is_changed(3, 3))
+
 
 class PyCoreProjectConfigsTest(unittest.TestCase):
     def setUp(self):

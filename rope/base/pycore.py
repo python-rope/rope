@@ -11,7 +11,15 @@ import rope.base.oi.objectinfo
 import rope.base.oi.soa
 import rope.base.resourceobserver
 import rope.base.resources
-from rope.base import builtins, exceptions, pyobjectsdef, stdmods, taskhandle, utils
+from rope.base import (
+    builtins,
+    codeanalyze,
+    exceptions,
+    pyobjectsdef,
+    stdmods,
+    taskhandle,
+    utils,
+)
 
 
 class PyCore:
@@ -324,7 +332,8 @@ class _TextChangeDetector:
         self.lines = []
         lineno = 0
         for line in differ.compare(
-            self.old.splitlines(True), self.new.splitlines(True)
+            codeanalyze.SourceLinesAdapter(self.old).get_lines_with_ends(),
+            codeanalyze.SourceLinesAdapter(self.new).get_lines_with_ends(),
         ):
             if line.startswith(" "):
                 lineno += 1

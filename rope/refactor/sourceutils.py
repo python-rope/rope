@@ -11,12 +11,23 @@ def get_indents(lines, lineno):
     return codeanalyze.count_line_indents(lines.get_line(lineno))
 
 
+def _split_form_feed(line):
+    """Split `line` after its leading form feeds
+
+    Python only counts the indentation after a form feed.
+    """
+    if "\f" in line and (match := re.match(r"\s*\f", line)):
+        return line[: match.end()], line[match.end() :]
+    return "", line
+
+
 def find_minimum_indents(source_code):
     result = 80
     lines = source_code.split("\n")
     for line in lines:
         if line.strip() == "":
             continue
+        _, line = _split_form_feed(line)
         result = min(result, codeanalyze.count_line_indents(line))
     return result
 
@@ -24,17 +35,19 @@ def find_minimum_indents(source_code):
 def indent_lines(source_code, amount):
     if amount == 0:
         return source_code
-    lines = source_code.splitlines(True)
+    lines = codeanalyze.SourceLinesAdapter(source_code).get_lines_with_ends()
     result = []
     for line in lines:
         if line.strip() == "":
             result.append("\n")
             continue
+        prefix, line = _split_form_feed(line)
         if amount < 0:
             indents = codeanalyze.count_line_indents(line)
-            result.append(max(0, indents + amount) * " " + line.lstrip())
+            line = max(0, indents + amount) * " " + line.lstrip()
         else:
-            result.append(" " * amount + line)
+            line = " " * amount + line
+        result.append(prefix + line)
     return "".join(result)
 
 

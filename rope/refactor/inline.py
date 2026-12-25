@@ -631,7 +631,7 @@ class _DefinitionGenerator:
                             r";?\s*(?P<comment>#.*)?", expression.rstrip()
                         )
                         if bare is None:
-                            returned = _join_lines(expression.splitlines())
+                            returned = expression.removesuffix("\n")
                         elif bare["comment"]:
                             result.append(bare["comment"] + "\n")
                         last_changed = len(source)
