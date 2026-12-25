@@ -1,4 +1,5 @@
 import re
+import symtable
 from contextlib import contextmanager
 from itertools import chain
 from typing import Dict
@@ -273,6 +274,25 @@ class _ExtractInfo:
             self._awaiting = _AwaitFinder.has_await(self._parsed_extracted)
         return self._awaiting
 
+    @property
+    def patched_ast(self):
+        return patchedast.patch_ast(self.pymodule.get_ast(), self.source)
+
+    def find_rebound_names(self, region):
+        """Find names used by the extracted piece, but bound again around `region`
+
+        They are bound by the comprehensions and lambdas around `region`.
+        """
+        return self.keep_used_names(
+            _EnclosingNamesFinder.find_names(self.patched_ast, *region)
+        )
+
+    def keep_used_names(self, names):
+        """Filter out `names` which the extracted piece does not read from outside"""
+        if not names:
+            return names
+        return names.intersection(_find_free_names(self.extracted))
+
 
 class _ExtractCollector:
     """Collects information needed for performing the extract"""
@@ -361,6 +381,9 @@ class _ExtractPerformer:
                 if self.info.one_line and self._is_assignment(region_match):
                     continue
                 start, end = region_match.get_region()
+                if self.info.variable and self.info.find_rebound_names((start, end)):
+                    # This is similar code, but it has a different value.
+                    continue
                 if last_match_end < start:
                     matches.append(region_match)
                     last_match_end = end
@@ -509,6 +532,26 @@ class _ExceptionalConditionChecker:
         ) - usefunction._namedexpr_last(info._parsed_extracted):
             raise RefactoringError(
                 "Extracted piece cannot contain named expression (:= operator)."
+            )
+        if info.variable:
+            self._check_names_are_available(info)
+
+    def _check_names_are_available(self, info):
+        """Check that the variable can be assigned in front of the statement"""
+        names = info.find_rebound_names(info.region)
+        if names:
+            raise RefactoringError(
+                "Cannot extract a variable from an expression using names bound "
+                f"by the comprehension or lambda around it: {', '.join(names)}."
+            )
+        names = _NamedExprFinder.find_names(
+            info.patched_ast, info.lines_region[0], info.region[0]
+        )
+        names = info.keep_used_names(names)
+        if names:
+            raise RefactoringError(
+                "Cannot extract a variable from an expression using names assigned "
+                f"earlier in the same statement (:= operator): {', '.join(names)}."
             )
 
     def multi_line_conditions(self, info):
@@ -783,8 +826,9 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
         )
 
     def _find_enclosing_names(self):
-        node = patchedast.patch_ast(self.info.pymodule.get_ast(), self.info.source)
-        return _EnclosingNamesFinder.find_names(node, *self.info.region)
+        return _EnclosingNamesFinder.find_names(
+            self.info.patched_ast, *self.info.region
+        )
 
     def _find_function_returns(self):
         if self.info.one_line:
@@ -1059,6 +1103,21 @@ def _get_target_names(target):
     ]
 
 
+def _find_free_names(expression):
+    """Return the names which `expression` reads but does not bind itself"""
+    # An expression with `await` is only valid in an async function.
+    code = f"async def f():\n (\n{expression}\n)"
+    tables = symtable.symtable(code, "<extracted>", "exec").get_children()
+    names = set()
+    while tables:
+        table = tables.pop()
+        tables.extend(table.get_children())
+        names.update(
+            symbol.get_name() for symbol in table.get_symbols() if symbol.is_global()
+        )
+    return names
+
+
 class _EnclosingNamesFinder(ast.RopeNodeVisitor):
     """Find names which only exist in the comprehensions and lambdas around a region
 
@@ -1101,8 +1160,11 @@ class _EnclosingNamesFinder(ast.RopeNodeVisitor):
         first_target = patchedast.node_region(node.generators[0].target)
         in_element = self.end <= first_target[0]
         for generator in node.generators:
+            target = patchedast.node_region(generator.target)
+            in_target = target[0] <= self.start < target[1]
             # The iterable is evaluated before its target is assigned.
-            if in_element or patchedast.node_region(generator.iter)[1] <= self.start:
+            after_iterable = patchedast.node_region(generator.iter)[1] <= self.start
+            if in_element or in_target or after_iterable:
                 for name in _get_target_names(generator.target):
                     self.names.add(name)
         self.generic_visit(node)
@@ -1119,6 +1181,37 @@ class _EnclosingNamesFinder(ast.RopeNodeVisitor):
             for name in _get_argnames(node.args):
                 self.names.add(name)
         self.generic_visit(node)
+
+
+class _NamedExprFinder(ast.RopeNodeVisitor):
+    """Find names assigned by ``:=`` between two offsets
+
+    The visited node has to be patched by `patchedast`.
+    """
+
+    def __init__(self, start, end):
+        self.start = start
+        self.end = end
+        self.names = OrderedSet()
+
+    @classmethod
+    def find_names(cls, node, start, end):
+        visitor = cls(start, end)
+        visitor.visit(node)
+        return visitor.names
+
+    def _NamedExpr(self, node):
+        if hasattr(node, "region"):
+            start, end = patchedast.node_region(node)
+            if self.start <= start and end <= self.end:
+                self.names.add(node.target.id)
+        self.generic_visit(node)
+
+    def _Lambda(self, node):
+        self.visit(node.args)
+        # The names assigned in the body do not exist after it.
+        if hasattr(node, "region") and self.end < patchedast.node_region(node)[1]:
+            self.visit(node.body)
 
 
 class _VariableReadsAndWritesFinder(ast.RopeNodeVisitor):
