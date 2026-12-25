@@ -1813,6 +1813,605 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
+    def test_extract_method_in_class_body(self):
+        code = dedent("""\
+            class TSV:
+                delimiter = "\\t"
+
+            print(TSV.delimiter)
+        """)
+        start = code.index('"\\t"')
+        end = start + len('"\\t"')
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+
+            def extracted():
+                return "\\t"
+
+            class TSV:
+                delimiter = extracted()
+
+            print(TSV.delimiter)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_method_in_class_body_reading_class_variables(self):
+        code = dedent("""\
+            class A:
+                a = 1
+                b = a + 2
+        """)
+        start = code.index("a + 2")
+        end = start + len("a + 2")
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+
+            def extracted(a):
+                return a + 2
+
+            class A:
+                a = 1
+                b = extracted(a)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_method_in_decorated_class_body(self):
+        code = dedent("""\
+            @decorator
+            class A:
+                a = 1 + 2
+        """)
+        start = code.index("1 + 2")
+        end = start + len("1 + 2")
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+
+            def extracted():
+                return 1 + 2
+
+            @decorator
+            class A:
+                a = extracted()
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_method_in_class_body_inside_function(self):
+        code = dedent("""\
+            def f():
+                class A:
+                    a = 1 + 2
+                return A
+        """)
+        start = code.index("1 + 2")
+        end = start + len("1 + 2")
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            def f():
+
+                def extracted():
+                    return 1 + 2
+
+                class A:
+                    a = extracted()
+                return A
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_method_in_nested_class_body(self):
+        code = dedent("""\
+            class A:
+                class B:
+                    a = 1 + 2
+        """)
+        start = code.index("1 + 2")
+        end = start + len("1 + 2")
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+
+            def extracted():
+                return 1 + 2
+
+            class A:
+                class B:
+                    a = extracted()
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_global_extract_method_in_class_body(self):
+        code = dedent("""\
+            def f():
+                class A:
+                    a = 1 + 2
+                return A
+        """)
+        start = code.index("1 + 2")
+        end = start + len("1 + 2")
+        refactored = self.do_extract_method(
+            code, start, end, "extracted", global_=True
+        )
+        expected = dedent("""\
+            def f():
+                class A:
+                    a = extracted()
+                return A
+
+            def extracted():
+                return 1 + 2
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_global_extract_method_in_module_level_class_body(self):
+        code = dedent("""\
+            class A:
+                a = 1 + 2
+        """)
+        start = code.index("1 + 2")
+        end = start + len("1 + 2")
+        refactored = self.do_extract_method(
+            code, start, end, "extracted", global_=True
+        )
+        expected = dedent("""\
+
+            def extracted():
+                return 1 + 2
+
+            class A:
+                a = extracted()
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_lines_in_class_body_returns_attributes_read_later(self):
+        code = dedent("""\
+            class A:
+                y = 1
+                x = get(y)
+                z = x
+        """)
+        selected = "x = get(y)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+
+            def extracted(y):
+                x = get(y)
+                return x
+
+            class A:
+                y = 1
+                x = extracted(y)
+                z = x
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_lines_in_class_body_returns_attributes_not_read_later(self):
+        code = dedent("""\
+            class A:
+                x = get(1)
+                y, (z, w) = x
+                v = 1
+        """)
+        selected = "x = get(1)\n    y, (z, w) = x"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+
+            def extracted():
+                x = get(1)
+                y, (z, w) = x
+                return x, y, z, w
+
+            class A:
+                x, y, z, w = extracted()
+                v = 1
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_global_extract_lines_in_class_body_returns_attributes(self):
+        code = dedent("""\
+            class A:
+                y = 1
+                x = get(y)
+        """)
+        selected = "x = get(y)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted", global_=True)
+        expected = dedent("""\
+
+            def extracted(y):
+                x = get(y)
+                return x
+
+            class A:
+                y = 1
+                x = extracted(y)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_lines_in_enum_body_returns_members(self):
+        code = dedent("""\
+            class E(enum.Enum):
+                A = 1
+                B = A + 1
+                C = 5
+        """)
+        selected = "A = 1\n    B = A + 1"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+
+            def extracted():
+                A = 1
+                B = A + 1
+                return A, B
+
+            class E(enum.Enum):
+                A, B = extracted()
+                C = 5
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_import_in_class_body_returns_imported_names(self):
+        code = dedent("""\
+            class A:
+                import os.path
+                from sys import path as p
+        """)
+        selected = "import os.path\n    from sys import path as p"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+
+            def extracted():
+                import os.path
+                from sys import path as p
+                return os, p
+
+            class A:
+                os, p = extracted()
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_named_expression_in_class_body_returns_attribute(self):
+        code = dedent("""\
+            class A:
+                y = (x := get(1))
+        """)
+        selected = "x := get(1)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+
+            def extracted():
+                return (x := get(1))
+
+            class A:
+                y = (x := extracted())
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_conditional_reassignment_in_class_body(self):
+        code = dedent("""\
+            class A:
+                x = 1
+                if get(1):
+                    x = 2
+        """)
+        selected = "if get(1):\n        x = 2"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+
+            def extracted(x):
+                if get(1):
+                    x = 2
+                return x
+
+            class A:
+                x = 1
+                x = extracted(x)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_conditional_assignment_in_class_body_raises_exception(self):
+        code = dedent("""\
+            class A:
+                if get(1):
+                    x = 2
+                y = 1
+        """)
+        selected = "if get(1):\n        x = 2"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        with self.assertRaisesRegex(rope.base.exceptions.RefactoringError, "assigned conditionally"):
+            self.do_extract_method(code, start, end, "extracted")
+
+    def test_extract_annotated_attribute_in_class_body_raises_exception(self):
+        code = dedent("""\
+            @dataclass
+            class A:
+                x: int = 2
+                y: int = 3
+        """)
+        selected = "x: int = 2"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        with self.assertRaisesRegex(rope.base.exceptions.RefactoringError, "annotations of class attributes"):
+            self.do_extract_method(code, start, end, "extracted")
+
+    def test_extract_del_in_class_body_raises_exception(self):
+        code = dedent("""\
+            class A:
+                x = 2
+                del x
+        """)
+        selected = "del x"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        with self.assertRaisesRegex(rope.base.exceptions.RefactoringError, "annotations of class attributes or `del`"):
+            self.do_extract_method(code, start, end, "extracted")
+
+    def test_extract_attribute_shadowing_global_name_in_class_body(self):
+        code = dedent("""\
+            x = 1
+            class A:
+                x = x + 1
+        """)
+        selected = "x = x + 1"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            x = 1
+
+            def extracted(x):
+                x = x + 1
+                return x
+
+            class A:
+                x = extracted(x)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_in_class_body_ignores_reads_in_nested_scopes(self):
+        code = dedent("""\
+            y = 1
+            class A:
+                y = 2
+                x = [y for i in range(3)], lambda: y
+        """)
+        selected = "x = [y for i in range(3)], lambda: y"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            y = 1
+
+            def extracted():
+                x = [y for i in range(3)], lambda: y
+                return x
+
+            class A:
+                y = 2
+                x = extracted()
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_in_class_body_passes_implicit_names(self):
+        code = dedent("""\
+            class A:
+                log = getLogger(__qualname__)
+        """)
+        selected = "getLogger(__qualname__)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+
+            def extracted(__qualname__):
+                return getLogger(__qualname__)
+
+            class A:
+                log = extracted(__qualname__)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_augmented_assignment_in_class_body(self):
+        code = dedent("""\
+            class A:
+                x = 1
+                x += 2
+        """)
+        selected = "x += 2"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+
+            def extracted(x):
+                x += 2
+                return x
+
+            class A:
+                x = 1
+                x = extracted(x)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_definitions_in_class_body_returns_them(self):
+        code = dedent("""\
+            class A:
+                y = 1
+                def f(self, a=y):
+                    b = y
+                async def g(self):
+                    pass
+                class B:
+                    c = 1
+                z = 2
+        """)
+        start, end = code.index("def f"), code.index("    z = 2")
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+
+            def extracted(y):
+                def f(self, a=y):
+                    b = y
+                async def g(self):
+                    pass
+                class B:
+                    c = 1
+                return f, g, B
+
+            class A:
+                y = 1
+                f, g, B = extracted(y)
+                z = 2
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_match_in_class_body_returns_captured_names(self):
+        code = dedent("""\
+            class A:
+                a = b = c = d = 0
+                match get(1):
+                    case {1: 2, **a}:
+                        pass
+                    case [1, *b]:
+                        pass
+                    case [2, _] as c:
+                        pass
+                    case d:
+                        pass
+                z = 2
+        """)
+        start, end = code.index("match"), code.index("    z = 2")
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+
+            def extracted(a, b, c, d):
+                match get(1):
+                    case {1: 2, **a}:
+                        pass
+                    case [1, *b]:
+                        pass
+                    case [2, _] as c:
+                        pass
+                    case d:
+                        pass
+                return a, b, c, d
+
+            class A:
+                a = b = c = d = 0
+                a, b, c, d = extracted(a, b, c, d)
+                z = 2
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_similar_in_class_body_and_before_the_class(self):
+        code = dedent("""\
+            @deco
+            class Z:
+                x = get(1)
+            a = get(1)
+            class A:
+                x = get(1)
+        """)
+        selected = "get(1)"
+        start, end = code.rindex(selected), code.rindex(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted", similar=True)
+        expected = dedent("""\
+
+            def extracted():
+                return get(1)
+
+            @deco
+            class Z:
+                x = extracted()
+            a = extracted()
+            class A:
+                x = extracted()
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_similar_at_module_level_and_in_class_body_before(self):
+        code = dedent("""\
+            class Z:
+                x = get(1)
+            a = get(1)
+        """)
+        selected = "get(1)"
+        start, end = code.rindex(selected), code.rindex(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted", similar=True)
+        expected = dedent("""\
+
+            def extracted():
+                return get(1)
+
+            class Z:
+                x = extracted()
+            a = extracted()
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_method_in_one_line_class(self):
+        code = dedent("""\
+            class A: x = get(1)
+        """)
+        selected = "get(1)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+
+            def extracted():
+                return get(1)
+
+            class A: x = extracted()
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_method_in_class_body_inside_if(self):
+        code = dedent("""\
+            if a:
+                class A:
+                    x = get(1)
+            else:
+                A = None
+        """)
+        selected = "get(1)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            if a:
+
+                def extracted():
+                    return get(1)
+
+                class A:
+                    x = extracted()
+            else:
+                A = None
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_method_in_decorator_in_class_body(self):
+        code = dedent("""\
+            class A:
+                y = 1
+                @deco(1)
+                @deco(get(y))
+                def f(self):
+                    pass
+        """)
+        selected = "get(y)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+
+            def extracted(y):
+                return get(y)
+
+            class A:
+                y = 1
+                @deco(1)
+                @deco(extracted(y))
+                def f(self):
+                    pass
+        """)
+        self.assertEqual(expected, refactored)
+
     def test_where_to_search_when_extracting_global_names(self):
         code = dedent("""\
             def a():

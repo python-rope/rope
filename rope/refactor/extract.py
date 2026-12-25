@@ -206,7 +206,27 @@ class _ExtractInfo:
 
     @property
     def method(self):
-        return self.scope.parent is not None and self.scope.parent.get_kind() == "Class"
+        return (
+            self.scope.get_kind() == "Function"
+            and self.scope.parent is not None
+            and self.scope.parent.get_kind() == "Class"
+        )
+
+    @property
+    def class_to_define_before(self):
+        """The class the extracted function must be defined before, if any
+
+        Class bodies run when the class is defined, so a function extracted
+        from a class body has to be defined before the (outermost) class.
+        """
+        if self.scope.get_kind() != "Class":
+            return None
+        scope = self.scope
+        while scope.parent.get_kind() == "Class":
+            scope = scope.parent
+        if self.make_global and scope.parent.get_kind() != "Module":
+            return None
+        return scope
 
     @property
     def indents(self):
@@ -432,6 +452,8 @@ class _DefinitionLocationFinder:
     def find_lineno(self):
         if self.info.variable and not self.info.make_global:
             return self._get_before_line()
+        if self.info.class_to_define_before is not None:
+            return self._get_before_class()
         if self.info.global_:
             toplevel = self._find_toplevel(self.info.scope)
             ast = self.info.pymodule.get_ast()
@@ -452,6 +474,8 @@ class _DefinitionLocationFinder:
     def find_indents(self):
         if self.info.variable and not self.info.make_global:
             return sourceutils.get_indents(self.info.lines, self._get_before_line())
+        if self.info.class_to_define_before is not None:
+            return sourceutils.get_indents(self.info.lines, self._get_before_class())
         else:
             if self.info.global_ or self.info.make_global:
                 return 0
@@ -463,6 +487,13 @@ class _DefinitionLocationFinder:
 
     def _get_after_scope(self):
         return self.info.scope.get_end() + 1
+
+    def _get_before_class(self):
+        scope = self.info.class_to_define_before
+        # Similar pieces can be used even before the class.
+        return suites.find_visible(
+            scope.parent.pyobject.get_ast(), [scope.get_start()] + self.matched_lines
+        )
 
 
 class _ExceptionalConditionChecker:
@@ -564,8 +595,37 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
     def __init__(self, info):
         self.info = info
         self.info_collector = self._create_info_collector()
+        if self.info.scope.get_kind() == "Class":
+            self._adjust_to_class_body()
         self.info.kind = self._get_kind_by_scope()
         self._check_constraints()
+
+    def _adjust_to_class_body(self):
+        """Names bound in a class body are attributes, visible from anywhere
+
+        But the functions and comprehensions in the class do not see them.
+        """
+        collector = self.info_collector
+        names = _ClassBodyNamesFinder()
+        names.visit(self.info._parsed_extracted)
+        if names.unmovable:
+            raise RefactoringError(
+                "Cannot extract annotations of class attributes or `del` "
+                "statements from a class body."
+            )
+        collector.written = names.written
+        collector.maybe_written = names.maybe_written
+        unsure = names.maybe_written - names.written
+        if unsure - collector.prewritten - collector.postread:
+            raise RefactoringError(
+                "Cannot extract class attributes which are assigned conditionally."
+            )
+        # These are always defined in a class body.
+        collector.prewritten |= ["__module__", "__qualname__"]
+        # `x = x + 1` can read a global name and create an attribute.
+        collector.prewritten |= collector.read & names.written
+        collector.prewritten &= names.read | unsure
+        collector.postread |= names.written | names.maybe_written
 
     def _get_kind_by_scope(self):
         if self.info.make_global:
@@ -592,7 +652,7 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
         return self.info.method and _get_function_kind(self.info.scope) == "classmethod"
 
     def get_definition(self):
-        if self.info.global_:
+        if self.info.global_ or self.info.class_to_define_before is not None:
             return "\n%s\n" % self._get_function_definition()
         else:
             return "\n%s" % self._get_function_definition()
@@ -965,7 +1025,12 @@ class _FunctionInformationCollector(ast.RopeNodeVisitor):
             self.visit(node.target)
 
     def _ClassDef(self, node):
-        self._written_variable(node.name, node.lineno)
+        if not self.is_global and self.host_function:
+            self.host_function = False
+            for child in node.body:
+                self.visit(child)
+        else:
+            self._written_variable(node.name, node.lineno)
 
     def _ListComp(self, node):
         self._comp_exp(node)
@@ -1159,6 +1224,82 @@ class _VariableReadsAndWritesFinder(ast.RopeNodeVisitor):
         visitor = _VariableReadsAndWritesFinder()
         visitor.visit(node)
         return visitor.read
+
+
+class _ClassBodyNamesFinder(ast.RopeNodeVisitor):
+    """Find the names which code in a class body reads and binds in the class
+
+    Functions, lambdas, comprehensions and nested classes have scopes of
+    their own; only the parts evaluated outside of these are visited.
+    """
+
+    def __init__(self):
+        self.read = OrderedSet()
+        self.written = OrderedSet()
+        self.maybe_written = OrderedSet()
+        self.conditional = False
+        self.unmovable = False
+
+    def _bind(self, name):
+        if name is not None:
+            (self.maybe_written if self.conditional else self.written).add(name)
+
+    def _Name(self, node):
+        if isinstance(node.ctx, ast.Store):
+            self._bind(node.id)
+        else:
+            self.read.add(node.id)
+
+    def _AugAssign(self, node):
+        if isinstance(node.target, ast.Name):
+            self.read.add(node.target.id)
+        self.generic_visit(node)
+
+    def _AnnAssign(self, node):
+        self.unmovable = True
+
+    def _Delete(self, node):
+        self.unmovable = True
+
+    def _alias(self, node):
+        self._bind(node.asname or node.name.split(".")[0])
+
+    def _FunctionDef(self, node):
+        self._bind(node.name)
+        for child in ast.iter_child_nodes(node):
+            if child not in node.body:
+                self.visit(child)
+
+    def _AsyncFunctionDef(self, node):
+        self._FunctionDef(node)
+
+    def _ClassDef(self, node):
+        self._FunctionDef(node)
+
+    def _Lambda(self, node):
+        self.visit(node.args)
+
+    def _comp_exp(self, node):
+        self.visit(node.generators[0].iter)
+
+    _ListComp = _SetComp = _DictComp = _GeneratorExp = _comp_exp
+
+    def _conditional_node(self, node):
+        previous, self.conditional = self.conditional, True
+        self.generic_visit(node)
+        self.conditional = previous
+
+    _If = _For = _AsyncFor = _While = _Try = _TryStar = _Match = _conditional_node
+
+    def _MatchAs(self, node):
+        self._bind(node.name)
+        self.generic_visit(node)
+
+    _MatchStar = _MatchAs
+
+    def _MatchMapping(self, node):
+        self._bind(node.rest)
+        self.generic_visit(node)
 
 
 class _BaseErrorFinder(ast.RopeNodeVisitor):
