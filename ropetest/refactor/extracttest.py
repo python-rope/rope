@@ -2777,6 +2777,50 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self._check_extract_selected(code, "y := get(a)", expected)
 
+    def test_extract_from_match_case_after_named_expr_in_guard(self):
+        code = dedent("""\
+            def f(a, b):
+                match a:
+                    case 1 if a and (y := b): return b and get(y)
+        """)
+        expected = dedent("""\
+            def f(a, b):
+                match a:
+                    case 1 if a and (y := b): return extracted(b, y)
+
+            def extracted(b, y):
+                return b and get(y)
+        """)
+        self._check_extract_selected(code, "b and get(y)", expected)
+
+    def test_extract_from_assert_message_after_named_expr(self):
+        code = dedent("""\
+            def f(a, b):
+                assert a or (y := b), b and get(y)
+        """)
+        expected = dedent("""\
+            def f(a, b):
+                assert a or (y := b), extracted(b, y)
+
+            def extracted(b, y):
+                return b and get(y)
+        """)
+        self._check_extract_selected(code, "b and get(y)", expected)
+
+    def test_extract_from_else_of_conditional_expression_after_named_expr(self):
+        code = dedent("""\
+            def f(a, b):
+                return 1 if a or (y := b) else b and get(y)
+        """)
+        expected = dedent("""\
+            def f(a, b):
+                return 1 if a or (y := b) else extracted(b, y)
+
+            def extracted(b, y):
+                return b and get(y)
+        """)
+        self._check_extract_selected(code, "b and get(y)", expected)
+
     def test_extract_method_with_list_comprehension(self):
         code = dedent("""\
             def foo():
