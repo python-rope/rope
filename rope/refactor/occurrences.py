@@ -132,12 +132,15 @@ class Finder:
 
     """
 
-    def __init__(self, project, name, filters=None, docs=False, pynames=()):
+    def __init__(
+        self, project, name, filters=None, docs=False, pynames=(), exports=False
+    ):
         if filters is None:
             filters = [lambda o: True]
         self.project = project
         self.name = name
         self.docs = docs
+        self.exports = exports
         self.filters = filters
         self.pynames = pynames
         self._textual_finder = _TextualFinder(name, docs=docs)
@@ -154,12 +157,11 @@ class Finder:
         tools = _OccurrenceToolsCreator(
             self.project, resource=resource, pymodule=pymodule, docs=self.docs
         )
-        quoted = {
-            reference[0]: reference
-            for reference in tools.pymodule.get_source_binding_index().quoted_annotation_references(
-                self.name
-            )
-        }
+        index = tools.pymodule.get_source_binding_index()
+        references = index.quoted_annotation_references(self.name)
+        if self.exports:
+            references += index.exported_name_references(self.name)
+        quoted = {reference[0]: reference for reference in references}
         offsets = set(self._textual_finder.find_offsets(tools.pymodule)) | quoted.keys()
         for offset in sorted(offsets):
             occurrence = Occurrence(tools, offset, quoted.get(offset))
@@ -183,12 +185,14 @@ def create_finder(
     instance=None,
     in_hierarchy=False,
     keywords=True,
+    exports=False,
 ):
     """A factory for `Finder`
 
     Based on the arguments it creates a list of filters.  `instance`
     argument is needed only when you want implicit interfaces to be
-    considered.
+    considered.  `exports` also finds the entries of ``__all__``, which
+    only a refactoring that writes another name there can use.
 
     """
     pynames_ = {pyname}
@@ -215,7 +219,14 @@ def create_finder(
             filters.append(InHierarchyFilter(pyname))
     if unsure:
         filters.append(UnsureFilter(unsure))
-    return Finder(project, name, filters=filters, docs=docs, pynames=pynames_)
+    return Finder(
+        project,
+        name,
+        filters=filters,
+        docs=docs,
+        pynames=pynames_,
+        exports=exports,
+    )
 
 
 class Occurrence:

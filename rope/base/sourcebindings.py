@@ -2699,6 +2699,64 @@ class SourceBindingIndex:
         cache[name] = tuple(references)
         return cache[name]
 
+    def exported_name_references(self, name):
+        """Locate the entries of the module's ``__all__`` that spell `name`"""
+        self._complete()
+        return tuple(
+            reference
+            for value in self._export_values()
+            for node in self._export_entries(value)
+            if node.value == name
+            for reference in self._quoted_type_operands(
+                node, self.source, None, self.context_for_node(node), name
+            )
+        )
+
+    def _export_values(self):
+        """Yield the values that module-level statements put in ``__all__``"""
+
+        def is_exports(node):
+            return isinstance(node, ast.Name) and node.id == "__all__"
+
+        pending = list(self.pymodule.get_ast().body)
+        while pending:
+            node = pending.pop()
+            if isinstance(node, ast.Assign):
+                if any(is_exports(target) for target in node.targets):
+                    yield node.value
+            elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+                if is_exports(node.target) and node.value is not None:
+                    yield node.value
+            elif isinstance(node, ast.Expr):
+                call = node.value
+                if (
+                    isinstance(call, ast.Call)
+                    and isinstance(call.func, ast.Attribute)
+                    and is_exports(call.func.value)
+                ):
+                    yield from call.args
+            elif not isinstance(
+                node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+            ):
+                pending.extend(
+                    child
+                    for child in ast.iter_child_nodes(node)
+                    if not isinstance(child, ast.expr)
+                )
+
+    def _export_entries(self, value):
+        """Yield the strings that are entries of a literal ``__all__`` value"""
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            yield value
+        elif isinstance(value, (ast.List, ast.Tuple, ast.Set)):
+            for entry in value.elts:
+                yield from self._export_entries(entry)
+        elif isinstance(value, ast.Starred):
+            yield from self._export_entries(value.value)
+        elif isinstance(value, ast.BinOp) and isinstance(value.op, ast.Add):
+            yield from self._export_entries(value.left)
+            yield from self._export_entries(value.right)
+
     def quoted_annotation_lines(self):
         """Locate annotation roots containing strings in type positions."""
         self._complete()

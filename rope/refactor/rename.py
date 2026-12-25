@@ -239,6 +239,7 @@ class Rename:
             docs=docs,
             instance=self.old_instance,
             in_hierarchy=in_hierarchy and self.is_method(),
+            exports=True,
         )
         if self._is_project_resource(self.resource) and self._is_external(
             self.old_pyname
