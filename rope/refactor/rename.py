@@ -127,6 +127,7 @@ class Rename:
                 new_name,
                 resource=file_,
                 preserve_imports=self._get_preserved_imports(file_),
+                redundant_aliases=self._get_redundant_aliases(file_, new_name),
             )
             if new_content is not None:
                 changes.add_change(ChangeContents(file_, new_content))
@@ -166,6 +167,38 @@ class Rename:
             for alias in names:
                 start, _ = lines[alias]
                 yield start, alias.asname is None
+
+    def _get_redundant_aliases(self, resource, new_name):
+        """Find imports that the rename would turn into ``x as x``.
+
+        Imports that are already written that way are left alone, since a
+        redundant alias can be a deliberate re-export.  So are imports with
+        a comment before the alias, since collapsing them would drop it.
+
+        This is a generator so that modules without a renamed occurrence
+        are not walked; see `rename_in_module()`.
+        """
+        pymodule = self.project.get_pymodule(resource)
+        source_code = pymodule.source_code
+        lines = codeanalyze.ASTLinesAdapter(source_code)
+        for node in ast.walk(pymodule.get_ast()):
+            if not isinstance(node, (ast.Import, ast.ImportFrom)):
+                continue
+            for alias in node.names:
+                if alias.name == alias.asname:
+                    continue
+                start, end = lines[alias]
+                if (alias.name, alias.asname) == (new_name, self.old_name):
+                    offset = end - len(self.old_name)
+                elif (alias.name, alias.asname) == (self.old_name, new_name):
+                    offset = start
+                else:
+                    continue
+                region = source_code[start:end]
+                # AST columns don't count a BOM, so the region can be off by
+                # one on the first line; don't replace it in that case.
+                if region.startswith(alias.name) and "#" not in region:
+                    yield offset, (start, end)
 
     def validate_changes(
         self,
@@ -281,6 +314,7 @@ def rename_in_module(
     writes=True,
     preserve_imports=None,
     is_expression=False,
+    redundant_aliases=None,
 ):
     """Returns the changed source or `None` if there is no changes
 
@@ -300,6 +334,12 @@ def rename_in_module(
     ``project.get_pymodule()``) only for modules that import the renamed
     name.  Keep it lazy: building a list or dict up front would parse
     every module in the project on each rename.
+
+    `redundant_aliases` is an optional iterable of
+    ``(offset, (start, end))`` pairs, one for each ``name as alias`` that
+    would become ``x as x`` when the occurrence at `offset` is renamed.
+    The whole region is replaced with `new_name` instead.  It is only
+    consumed once there is an occurrence to rename.
     """
     if resource is not None:
         source_code = resource.read()
@@ -307,6 +347,7 @@ def rename_in_module(
         source_code = pymodule.source_code
     change_collector = codeanalyze.ChangeCollector(source_code)
     preserved_imports = None
+    collapsed_aliases = None
     for occurrence in occurrences_finder.find_occurrences(resource, pymodule):
         if replace_primary and occurrence.is_a_fixed_primary():
             continue
@@ -332,6 +373,10 @@ def rename_in_module(
                 replacement = sourceutils.group_expression(
                     source_code, start, end, new_name
                 )
+            if redundant_aliases is not None:
+                if collapsed_aliases is None:
+                    collapsed_aliases = dict(redundant_aliases)
+                start, end = collapsed_aliases.get(start, (start, end))
             change_collector.add_change(start, end, replacement)
     return change_collector.get_changed()
 
