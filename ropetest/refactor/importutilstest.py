@@ -2091,6 +2091,27 @@ class ImportUtilsTest(unittest.TestCase):
             self.import_tools.expand_stars(pymod, self._line_filter(2)),
         )
 
+    def test_filtered_duplicate_removal_preserves_submodule_import(self):
+        source = "import pkg2\nimport pkg2.mod2\n"
+        self.mod.write(source)
+        pymod = self.project.get_pymodule(self.mod)
+        module_imports = self.import_tools.module_imports(pymod, self._line_filter(2))
+        module_imports.remove_duplicates()
+        self.assertEqual(source, module_imports.get_changed_source())
+
+    def test_filtered_duplicate_removal_removes_covered_normal_import(self):
+        for duplicate in ("pkg2", "pkg2.mod2"):
+            with self.subTest(duplicate=duplicate):
+                self.mod.write(f"import pkg2.mod2\nimport {duplicate}\n")
+                pymod = self.project.get_pymodule(self.mod)
+                module_imports = self.import_tools.module_imports(
+                    pymod, self._line_filter(2)
+                )
+                module_imports.remove_duplicates()
+                self.assertEqual(
+                    "import pkg2.mod2\n", module_imports.get_changed_source()
+                )
+
     def test_filtered_relative_to_absolute(self):
         self.mod3.write("var = 1")
         self.mod2.write("import mod3\n\nprint(mod3.var)\n")
