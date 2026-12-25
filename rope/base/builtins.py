@@ -780,18 +780,102 @@ def _sorted_function(args):
     return _create_builtin(args, get_list)
 
 
+def _super_mro(cls, cache):
+    """Return the C3 order, or None for an incomplete or inconsistent hierarchy."""
+    if not isinstance(cls, pyobjects.AbstractClass):
+        return None
+    if cls in cache:
+        return cache[cls]
+    # A cycle can occur while editing a class definition.
+    cache[cls] = None
+    bases = cls.get_superclasses()
+    if not bases and not isinstance(cls, BuiltinObject):
+        bases = [builtins["object"].get_object()]
+
+    orders = []
+    for base in bases:
+        order = _super_mro(base, cache)
+        if order is None:
+            return None
+        orders.append(order)
+    if len(bases) > 1:
+        orders.append(bases)
+
+    result = [cls]
+    while len(orders) > 1:
+        # A head can be selected only if no other order puts a class before it.
+        for order in orders:
+            head = order[0]
+            if all(head not in other[1:] for other in orders):
+                break
+        else:
+            return None
+        result.append(head)
+        orders = [order[1:] if order[0] is head else order for order in orders]
+        orders = [order for order in orders if order]
+    if orders:
+        result.extend(orders[0])
+    cache[cls] = result
+    return result
+
+
+class _Super(pyobjects.PyObject):
+    def __init__(self, parents):
+        super().__init__(parents[0])
+        self.parents = parents
+
+    @staticmethod
+    def _defined_attributes(parent):
+        if isinstance(parent, pyobjects.PyClass):
+            return parent.get_scope().get_defined_names()
+        attributes = parent.get_attributes()
+        if not isinstance(parent, BuiltinClass) or parent.builtin is object:
+            return attributes
+
+        # A builtin's attributes also include methods inherited from object.
+        inherited = {
+            name
+            for name, value in vars(object).items()
+            if inspect.getattr_static(parent.builtin, name, None) is value
+        }
+        return {
+            name: attr for name, attr in attributes.items() if name not in inherited
+        }
+
+    @utils.saveit
+    def get_attributes(self):
+        result = {}
+        for parent in reversed(self.parents):
+            # Inherited attributes would mask overrides in sibling classes.
+            result.update(self._defined_attributes(parent))
+        return result
+
+
 def _super_function(args):
     passed_class, passed_self = args.get_arguments(["type", "self"])
     if passed_self is None:
         return passed_class
-    else:
-        # pyclass = passed_self.get_type()
-        pyclass = passed_class
-        if isinstance(pyclass, pyobjects.AbstractClass):
-            supers = pyclass.get_superclasses()
-            if supers:
-                return pyobjects.PyObject(supers[0])
+    if not isinstance(passed_class, pyobjects.AbstractClass):
         return passed_self
+
+    receiver = passed_self
+    if not isinstance(receiver, pyobjects.AbstractClass):
+        receiver = receiver.get_type()
+    cache = {}
+    order = _super_mro(receiver, cache)
+    if not order or passed_class not in order:
+        # A builtin __new__ may infer the base type instead of its subclass.
+        order = _super_mro(passed_class, cache)
+    if order:
+        parents = order[order.index(passed_class) + 1 :]
+        if parents:
+            if all(len(cls.get_superclasses()) <= 1 for cls in order):
+                return pyobjects.PyObject(parents[0])
+            return _Super(parents)
+
+    # Keep the first-base approximation for unresolved hierarchies.
+    bases = passed_class.get_superclasses()
+    return pyobjects.PyObject(bases[0]) if bases else passed_self
 
 
 def _zip_function(args):

@@ -401,6 +401,94 @@ class BuiltinTypesTest(unittest.TestCase):
         a_var = pymod["a_var"].get_object()
         self.assertEqual(c_class, a_var.get_type())
 
+    def test_super_starts_after_the_named_class_in_the_receivers_mro(self):
+        self.mod.write(dedent("""\
+            class Root:
+                def method(self): pass
+            class Left(Root):
+                def method(self): pass
+            class Right(Root):
+                def method(self): pass
+            class Child(Left, Right):
+                pass
+            first = super(Child, Child())
+            second = super(Left, Child())
+            second_class = super(Left, Child)
+            last = super(Right, Child())
+        """))
+        pymod = self.project.get_pymodule(self.mod)
+        for name, owner in [
+            ("first", "Left"),
+            ("second", "Right"),
+            ("second_class", "Right"),
+            ("last", "Root"),
+        ]:
+            with self.subTest(name=name):
+                method = pymod[name].get_object()["method"]
+                self.assertIs(method, pymod[owner].get_object()["method"])
+
+    def test_super_keeps_independent_base_chains_in_order(self):
+        self.mod.write(dedent("""\
+            class First:
+                def method(self): pass
+            class Left(First):
+                pass
+            class Right:
+                def method(self): pass
+            class Child(Left, Right):
+                pass
+            parent = super(Child, Child())
+        """))
+        pymod = self.project.get_pymodule(self.mod)
+        method = pymod["parent"].get_object()["method"]
+        self.assertIs(method, pymod["First"].get_object()["method"])
+
+    def test_super_with_a_builtin_base_and_a_mixin(self):
+        self.mod.write(dedent("""\
+            class Mixin:
+                def __str__(self): pass
+            class First(Mixin, list):
+                pass
+            class Last(list, Mixin):
+                pass
+            first = super(First, First())
+            last = super(Last, Last)
+        """))
+        pymod = self.project.get_pymodule(self.mod)
+        first = pymod["first"].get_object()
+        last = pymod["last"].get_object()
+        list_type = builtins.get_list_type()
+        self.assertIs(first["__len__"], list_type["__len__"])
+        self.assertIs(first["__init__"], list_type["__init__"])
+        self.assertIs(last["__str__"], pymod["Mixin"].get_object()["__str__"])
+
+    def test_super_falls_back_to_first_base_in_invalid_hierarchies(self):
+        self.mod.write(dedent("""\
+            from missing import Unknown
+            class First(Second):
+                def method(self): pass
+            class Second(First):
+                pass
+            class Base:
+                def method(self): pass
+            class Repeated(Base, Base):
+                pass
+            class Incomplete(Base, Unknown):
+                pass
+            cyclic = super(Second, Second())
+            repeated = super(Repeated, Repeated())
+            incomplete = super(Incomplete, Incomplete())
+        """))
+        pymod = self.project.get_pymodule(self.mod)
+        for name, owner in [
+            ("cyclic", "First"),
+            ("repeated", "Base"),
+            ("incomplete", "Base"),
+        ]:
+            with self.subTest(name=name):
+                method = pymod[name].get_object()["method"]
+                self.assertIs(method, pymod[owner].get_object()["method"])
+
     def test_file_builtin_type(self):
         self.mod.write(dedent("""\
             for line in open("file.txt"):
