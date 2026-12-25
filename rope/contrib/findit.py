@@ -1,4 +1,12 @@
-from rope.base import evaluate, exceptions, pyobjects, taskhandle, worder
+from rope.base import (
+    ast,
+    evaluate,
+    exceptions,
+    pynamesdef,
+    pyobjects,
+    taskhandle,
+    worder,
+)
 from rope.contrib import fixsyntax
 from rope.refactor import occurrences
 
@@ -51,12 +59,14 @@ def find_implementations(
 ):
     """Find the places a given method is overridden.
 
-    Finds the places a method is implemented.  Returns a list of
-    `Location`.
+    At an attribute access on a receiver assigned a single constructor
+    call, return the resolved method definition. At a declaration or
+    when the receiver's concrete class is uncertain, find overrides.
+    Returns a list of `Location`.
     """
     name = worder.get_name_at(resource, offset)
     this_pymodule = project.get_pymodule(resource)
-    pyname = evaluate.eval_location(this_pymodule, offset)
+    primary, pyname = evaluate.eval_location2(this_pymodule, offset)
     if pyname is not None:
         pyobject = pyname.get_object()
         if (
@@ -75,12 +85,37 @@ def find_implementations(
         if occurrence.get_pyname().get_object() == pyname.get_object():
             return False
 
-    filters = [is_defined, not_self, occurrences.InHierarchyFilter(pyname, True)]
+    if _is_constructed_receiver(primary):
+        filters = [is_defined, occurrences.PyNameFilter(pyname)]
+    else:
+        filters = [is_defined, not_self, occurrences.InHierarchyFilter(pyname, True)]
     finder = occurrences.Finder(project, name, filters=filters)
     if resources is None:
         resources = project.get_python_files()
     job_set = task_handle.create_jobset("Finding Implementations", count=len(resources))
     return _find_locations(finder, resources, job_set)
+
+
+def _is_constructed_receiver(primary):
+    if not isinstance(primary, pynamesdef.AssignedName):
+        return False
+    if len(primary.assignments) != 1:
+        return False
+    assignment = primary.assignments[0]
+    if assignment.levels or assignment.evaluation:
+        return False
+    if not isinstance(assignment.ast_node, ast.Call):
+        return False
+    module, lineno = primary.get_definition_location()
+    scope = module.get_scope().get_inner_scope_for_line(lineno)
+    constructor = evaluate.eval_node(scope, assignment.ast_node.func)
+    if constructor is None:
+        return False
+    constructor_object = constructor.get_object()
+    return (
+        isinstance(constructor_object, pyobjects.PyClass)
+        and primary.get_object().get_type() == constructor_object
+    )
 
 
 def find_definition(project, code, offset, resource=None, maxfixes=1):
