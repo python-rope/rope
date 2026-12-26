@@ -346,9 +346,9 @@ def rename_in_module(
     change_collector = codeanalyze.ChangeCollector(source_code)
     for start, end in extra_ranges:
         change_collector.add_change(start, end, new_name)
-    fstrings = []
-    if "'" in new_name or '"' in new_name:
-        fstrings = [f for f in _fstring_spans(source_code) if len(f[2]) == 1]
+    # Tokenized only once an occurrence is kept, so a broken module that has
+    # none is never tokenized.
+    fstrings = None if "'" in new_name or '"' in new_name else []
     preserved_imports = None
     for occurrence in occurrences_finder.find_occurrences(resource, pymodule):
         if replace_primary and occurrence.is_a_fixed_primary():
@@ -363,6 +363,8 @@ def rename_in_module(
             continue
         if region is None or region[0] <= start < region[1]:
             replacement = new_name
+            if fstrings is None:
+                fstrings = [f for f in _fstring_spans(source_code) if len(f[2]) == 1]
             quotes = {quote for s, e, quote in fstrings if s <= start < e}
             if len(quotes) == 1:
                 # Before Python 3.12 an f-string expression cannot reuse its quote.

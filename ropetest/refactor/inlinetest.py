@@ -1631,6 +1631,17 @@ class InlineTest(unittest.TestCase):
             self.mod2.read(),
         )
 
+    def test_inlining_string_with_a_broken_unrelated_module(self):
+        self.project.prefs["ignore_syntax_errors"] = True
+        self.mod.write(dedent("""\
+            msg = "hello"
+            print(f"foo: {msg}")
+        """))
+        self.mod2.write("x = (1\n")
+        self._inline2(self.mod, self.mod.read().index("msg"))
+        self.assertEqual("print(f\"foo: {'hello'}\")\n", self.mod.read())
+        self.assertEqual("x = (1\n", self.mod2.read())
+
     def test_parameters_with_the_same_name_as_passed_with_type_hints(self):
         self.mod.write(dedent("""\
             def a_func(var: int):
