@@ -114,10 +114,10 @@ class ASTLinesAdapter:
 
     @classmethod
     def _initialize_line_starts(cls, pattern, source) -> list[int]:
-        matches = list(pattern.finditer(source))
-        if len(matches) > 1 and matches[-1].start() == matches[-1].end():
-            matches.pop()
-        starts = [m.start() for m in matches]
+        starts = [m.start() for m in pattern.finditer(source)]
+        # Drop the empty match at EOF unless it represents the only line.
+        if len(starts) > 1 and starts[-1] == len(source):
+            starts.pop()
         if source[-1:] in [b"\n", b"\r", "\n", "\r"]:
             starts.append(len(source))
         else:
