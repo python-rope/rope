@@ -1,5 +1,7 @@
 import os.path
 import pathlib
+import shutil
+import subprocess
 import tempfile
 import unittest
 from textwrap import dedent
@@ -11,6 +13,7 @@ from rope.base.libutils import path_to_resource
 from rope.base.project import NoProject, Project, _realpath
 from rope.base.resourceobserver import FilteredResourceObserver
 from rope.base.resources import File, Folder
+from rope.refactor.rename import Rename
 from ropetest import testutils
 
 
@@ -1008,6 +1011,71 @@ class _DeprecatedFSCommands:
     def remove(self, path):
         self.log += "remove "
         self.fscommands.remove(path)
+
+
+@unittest.skipUnless(shutil.which("git"), "requires git")
+class GITCommandsTest(unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        tmpdir = tempfile.TemporaryDirectory(dir=testutils.RUN_TMP_DIR)
+        self.addCleanup(tmpdir.cleanup)
+        self._git(tmpdir.name, "init", "-q")
+        self.project = Project(tmpdir.name, ropefolder=None)
+        self.addCleanup(self.project.close)
+        self.root = self.project.root
+
+    def _git(self, address, *args):
+        return subprocess.run(
+            ["git", *args], cwd=address, check=True, capture_output=True, text=True
+        ).stdout
+
+    def _create_untracked(self, name, contents):
+        path = os.path.join(self.project.address, name)
+        with open(path, "w") as file_:
+            file_.write(contents)
+        return self.project.get_file(name)
+
+    def test_renaming_an_untracked_module(self):
+        old = self._create_untracked("old.py", "x = 1\n")
+        user = self._create_untracked("user.py", "import old\n")
+        self.project.do(Rename(self.project, old).get_changes("new"))
+        self.assertEqual("import new\n", user.read())
+        self.assertFalse(old.exists())
+        self.assertEqual("x = 1\n", self.root.get_child("new.py").read())
+
+        self.project.history.undo()
+        self.assertEqual("import old\n", user.read())
+        self.assertEqual("x = 1\n", old.read())
+
+    def test_moving_a_tracked_file_uses_git(self):
+        self.root.create_file("old.py").move("new.py")
+        self.assertEqual("new.py\n", self._git(self.project.address, "ls-files"))
+
+    def test_moving_does_not_overwrite_an_existing_file(self):
+        old = self._create_untracked("old.py", "x = 1\n")
+        existing = self._create_untracked("existing.py", "y = 1\n")
+        with self.assertRaises(RopeError):
+            old.move("existing.py")
+        self.assertEqual("x = 1\n", old.read())
+        self.assertEqual("y = 1\n", existing.read())
+
+    def test_undoing_creation_of_files_and_folders(self):
+        folder = self.root.create_folder("folder")
+        file_ = folder.create_file("file.py")
+        self.project.history.undo()
+        self.assertFalse(file_.exists())
+        self.assertTrue(folder.exists())
+        self.project.history.undo()
+        self.assertFalse(folder.exists())
+
+    def test_undoing_creation_of_a_folder_already_removed_by_git(self):
+        folder = self.root.create_folder("folder")
+        folder.create_file("file.py")
+        identity = ["-c", "user.name=rope", "-c", "user.email=rope@example.com"]
+        self._git(self.project.address, *identity, "commit", "-q", "-m", "Add file")
+        self.project.history.undo()
+        self.project.history.undo()
+        self.assertFalse(folder.exists())
 
 
 class RopeFolderTest(unittest.TestCase):
