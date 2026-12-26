@@ -200,14 +200,21 @@ class ArgumentMapping:
         Their number is unknown, so they are only safe if the parameters
         they may fill are still next to each other, in the same order, and
         if the call passes all the parameters before those by position.
+        `*args` takes the remaining ones, so it has to stay right after them.
         """
+        if self.unpacking_index == sys.maxsize:
+            return
         old_names = [name for name, _ in old_definition.args_with_defaults]
         new_names = [name for name, _ in new_definition.args_with_defaults]
         unpacked = old_names[self.unpacking_index :]
-        if not set(unpacked).intersection(new_names):
+        if old_definition.args_arg is not None:
+            start = max(len(new_names) - len(unpacked), 0)
+            kept = len(unpacked)
+        elif set(unpacked).intersection(new_names):
+            start = next(i for i, name in enumerate(new_names) if name in unpacked)
+            kept = sum(name in unpacked for name in new_names)
+        else:
             return
-        start = next(i for i, name in enumerate(new_names) if name in unpacked)
-        kept = sum(name in unpacked for name in new_names)
         added_names = self.param_dict.keys() - self._passed_names
         if (
             new_names[start : start + kept] != unpacked[:kept]

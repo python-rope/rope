@@ -1053,3 +1053,50 @@ class ChangeSignatureTest(unittest.TestCase):
         """))
         with self.assertRaises(rope.base.exceptions.RefactoringError):
             self._change_signature(change_signature.ArgumentDefaultInliner(1))
+
+    def test_adding_argument_before_args_filled_by_unpacking(self):
+        for call in ("a_func(*[1, 2])", "obj.a_func(*[1, 2])"):
+            for changer in (
+                change_signature.ArgumentAdder(-1, "p2", None, "0"),
+                change_signature.ArgumentAdder(-1, "p2", "0"),
+            ):
+                with self.subTest(call=call, value=changer.value):
+                    is_method = call.startswith("obj")
+                    if is_method:
+                        code = dedent(f"""\
+                            class A:
+                                def a_func(self, p1, *args):
+                                    pass
+                            obj = A()
+                            {call}
+                        """)
+                    else:
+                        code = f"def a_func(p1, *args):\n    pass\n{call}\n"
+                    changer.index = 2 if is_method else 1
+                    self.mod.write(code)
+                    with self.assertRaises(rope.base.exceptions.RefactoringError):
+                        self._change_signature(changer)
+                    self.assertEqual(code, self.mod.read())
+
+    def test_adding_argument_before_args_and_unpacking(self):
+        self.mod.write(dedent("""\
+            def a_func(p1, *args):
+                pass
+            a_func(1, *[2, 3])
+            a_func(1, 2, *[3])
+        """))
+        self._change_signature(change_signature.ArgumentAdder(1, "p2", None, "0"))
+        expected = dedent("""\
+            def a_func(p1, p2, *args):
+                pass
+            a_func(1, 0, *[2, 3])
+            a_func(1, 0, 2, *[3])
+        """)
+        self.assertEqual(expected, self.mod.read())
+
+    def test_removing_argument_filled_by_unpacking_before_args(self):
+        code = "def a_func(p1, p2, *args):\n    pass\na_func(*[1, 2, 3])\n"
+        self.mod.write(code)
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self._change_signature(change_signature.ArgumentRemover(1))
+        self.assertEqual(code, self.mod.read())
