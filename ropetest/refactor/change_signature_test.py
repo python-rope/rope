@@ -988,3 +988,68 @@ class ChangeSignatureTest(unittest.TestCase):
             f(2, 1)
         """)
         self.assertEqual(expected, self.mod.read())
+
+    def _change_signature(self, *changers):
+        signature = change_signature.ChangeSignature(
+            self.project, self.mod, self.mod.read().index("a_func") + 1
+        )
+        self.project.do(signature.get_changes(changers))
+
+    def test_reordering_parameters_filled_by_unpacking(self):
+        for call in ("a_func(*[1, 2], 3)", "a_func(1, *[2, 3])", "a_func(*[1, 2, 3])"):
+            with self.subTest(call=call):
+                code = f"def a_func(p1, p2, p3):\n    pass\n{call}\n"
+                self.mod.write(code)
+                with self.assertRaises(rope.base.exceptions.RefactoringError):
+                    self._change_signature(
+                        change_signature.ArgumentReorderer([2, 0, 1])
+                    )
+                self.assertEqual(code, self.mod.read())
+
+    def test_reordering_parameters_before_unpacking(self):
+        self.mod.write(dedent("""\
+            def a_func(p1, p2, p3, p4):
+                pass
+            a_func(1, 2, *[3], 4)
+            a_func(1, 2, *[3, 4])
+        """))
+        self._change_signature(change_signature.ArgumentReorderer([1, 0, 2, 3]))
+        expected = dedent("""\
+            def a_func(p2, p1, p3, p4):
+                pass
+            a_func(2, 1, *[3], 4)
+            a_func(2, 1, *[3, 4])
+        """)
+        self.assertEqual(expected, self.mod.read())
+
+    def test_adding_argument_before_unpacking(self):
+        self.mod.write(dedent("""\
+            def a_func(p1, p2):
+                pass
+            a_func(1, *[2])
+        """))
+        self._change_signature(change_signature.ArgumentAdder(1, "p3", None, "3"))
+        expected = dedent("""\
+            def a_func(p1, p3, p2):
+                pass
+            a_func(1, 3, *[2])
+        """)
+        self.assertEqual(expected, self.mod.read())
+
+    def test_adding_argument_without_a_value_before_unpacking(self):
+        self.mod.write(dedent("""\
+            def a_func(p1, p2=2):
+                pass
+            a_func(1, *[2])
+        """))
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self._change_signature(change_signature.ArgumentAdder(1, "p3", "3"))
+
+    def test_inlining_default_of_a_parameter_filled_by_unpacking(self):
+        self.mod.write(dedent("""\
+            def a_func(p1, p2=2):
+                pass
+            a_func(*[1, 3])
+        """))
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self._change_signature(change_signature.ArgumentDefaultInliner(1))
