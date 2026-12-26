@@ -185,6 +185,28 @@ class SuiteTest(unittest.TestCase):
         self.assertEqual(3, suites.find_visible_for_suite(root, [3, 5]))
         self.assertEqual(3, suites.find_visible_for_suite(root, [4, 5]))
 
+    def test_find_visible_does_not_return_elif_lines(self):
+        node = ast.parse(dedent("""\
+            a = 1
+            if a:
+                pass
+            elif a == 2:
+                pass
+            elif a == 3:
+                pass
+            else:
+                if a == 4:
+                    pass
+                elif a == 5:
+                    pass
+        """))
+        self.assertEqual(2, suites.find_visible(node, [4]))
+        self.assertEqual(2, suites.find_visible(node, [6]))
+        self.assertEqual(2, suites.find_visible(node, [6, 7]))
+        self.assertEqual(5, suites.find_visible(node, [5]))
+        self.assertEqual(9, suites.find_visible(node, [9]))
+        self.assertEqual(9, suites.find_visible(node, [11]))
+
     def test_ignoring_functions(self):
         root = source_suite_tree(dedent("""\
             def f():

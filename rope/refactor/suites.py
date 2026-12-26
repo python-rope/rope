@@ -6,7 +6,13 @@ from rope.base import ast
 def find_visible(node, lines):
     """Return the line which is visible from all `lines`"""
     root = ast_suite_tree(node)
-    return find_visible_for_suite(root, lines)
+    line = find_visible_for_suite(root, lines)
+    suite = root.find_suite(line)
+    # Nothing can be put between an ``if`` and its ``elif``.
+    while suite is not None and suite.is_elif and line == suite.local_start():
+        line = suite.get_start()
+        suite = suite.parent
+    return line
 
 
 def find_visible_for_suite(root, lines):
@@ -52,12 +58,13 @@ def ast_suite_tree(node):
 
 
 class Suite:
-    def __init__(self, child_nodes, lineno, parent=None, ignored=False):
+    def __init__(self, child_nodes, lineno, parent=None, ignored=False, is_elif=False):
         self.parent = parent
         self.lineno = lineno
         self.child_nodes = child_nodes
         self._children = None
         self.ignored = ignored
+        self.is_elif = is_elif
 
     def get_start(self):
         if self.parent is None:
@@ -104,7 +111,13 @@ class _SuiteWalker(ast.RopeNodeVisitor):
         self.suites = []
 
     def _If(self, node):
-        self._add_if_like_node(node)
+        self.suites.append(Suite(node.body, node.lineno, self.suite))
+        if node.orelse:
+            # Only the ``if`` node of an ``elif`` is not indented.
+            is_elif = node.orelse[0].col_offset == node.col_offset
+            self.suites.append(
+                Suite(node.orelse, node.lineno, self.suite, is_elif=is_elif)
+            )
 
     def _For(self, node):
         self._add_if_like_node(node)
