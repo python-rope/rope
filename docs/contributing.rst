@@ -176,3 +176,65 @@ To re-generate the cache key, run this command:
     $ pip-compile --extra dev --generate-hashes -o gha-cache-key.txt
     $ git add gha-cache-key.txt
     $ git commit
+
+
+Writing a pluggable type-hinting provider
+========================================
+
+When Rope cannot infer an object's type from the source or recorded calls, it
+can consult type hints. A project can provide additional hints without
+replacing Rope's object inference or changing the code being analysed.
+
+A type-hinting factory implements
+``rope.base.oi.type_hinting.interfaces.ITypeHintingFactory``. Its
+``make_param_provider()``, ``make_return_provider()`` and
+``make_assignment_provider()`` methods return callables with different inputs:
+
+* A parameter provider accepts a ``PyFunction`` and a parameter name.
+* A return provider accepts a ``PyFunction``.
+* An assignment provider accepts an ``AssignedName``.
+
+Providers return a Rope type object, not a native Python type or instance.
+Return ``None`` when your provider cannot supply a type. A resolver such as
+the default factory's ``make_resolver()`` result turns a textual type hint
+into a Rope object in the context of the function or class being analysed.
+
+For example, to recognise a custom ``returns-type:`` docstring convention,
+put the following in an importable module named ``custom_type_hinting.py``:
+
+.. literalinclude:: examples/custom_type_hinting.py
+   :language: python
+
+The custom provider runs first in this composite. If it returns ``None``,
+the original return provider is tried next. The default parameter and
+assignment providers, including their inheritance handling, are unchanged.
+
+Then configure each project with the dotted name of the factory instance::
+
+    from rope.base.project import Project
+
+    project = Project(
+        "/path/to/project",
+        type_hinting_factory="custom_type_hinting.factory",
+    )
+
+Alternatively, set the same preference in your ``.ropeproject/config.py``
+``set_prefs(prefs)`` function::
+
+    prefs["type_hinting_factory"] = "custom_type_hinting.factory"
+
+Rope imports this module in its own Python process, so it must be installed
+or otherwise importable there (adding a file only to the analysed project
+does not make it importable).
+
+Rope can now infer the return type of this function, even though its body
+does not reveal the type::
+
+    def get_worker():
+        """returns-type: threading.Thread"""
+        pass
+
+Calling code that uses ``get_worker().is_a`` can receive the
+``is_alive`` completion from ``threading.Thread``. Existing docstrings
+such as ``:rtype: threading.Thread`` still work through the default
+provider. Restore the default factory preference to disable the extension.
