@@ -1222,6 +1222,16 @@ class TestASTLinesAdapter:
             with pytest.raises(ASTLinesAdapter.LineNumberOutOfRange):
                 ast_adapter.get_line(3)
 
+        @pytest.mark.parametrize("ending", ["", "\n"])
+        def test_blank_line_between_multibyte_lines(self, ending):
+            source = textwrap.dedent("é\r\n\nλ") + ending
+            ast_adapter = ASTLinesAdapter(source)
+            assert len(ast_adapter) == 3
+            assert ast_adapter._starts_str == [0, 3, 4, 6]
+            assert ast_adapter._starts_bytes == [0, 4, 5, 8]
+            assert ast_adapter.get_line(2) == ""
+            assert ast_adapter.get_line(3) == "λ"
+
         def test_multiple_lines_lf(self):
             ast_adapter = ASTLinesAdapter("a\nbb\nccc\n")
             assert ast_adapter._starts_str == [0, 2, 5, 9]
