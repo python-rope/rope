@@ -310,6 +310,103 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
             refactored,
         )
 
+    @testutils.only_for_versions_higher("3.12")
+    def test_renaming_type_alias_type_parameter(self):
+        code = dedent("""\
+            old_name = 1
+            type Alias[old_name] = list[old_name]
+            print(old_name)
+        """)
+        offset = code.index("[old_name]") + 1
+        refactored = self._local_rename(code, offset, "new_name")
+        self.assertEqual(
+            dedent("""\
+                old_name = 1
+                type Alias[new_name] = list[new_name]
+                print(old_name)
+            """),
+            refactored,
+        )
+
+    @testutils.only_for_versions_higher("3.12")
+    def test_renaming_variable_shadowed_by_type_alias_type_parameter(self):
+        code = dedent("""\
+            old_name = 1
+            type Alias[old_name] = list[old_name]
+            print(old_name)
+        """)
+        refactored = self._local_rename(code, 1, "new_name")
+        self.assertEqual(
+            dedent("""\
+                new_name = 1
+                type Alias[old_name] = list[old_name]
+                print(new_name)
+            """),
+            refactored,
+        )
+
+    @testutils.only_for_versions_higher("3.12")
+    def test_renaming_type_var_tuple_type_alias_type_parameter(self):
+        code = dedent("""\
+            type Alias[*Ts] = (
+                tuple[*Ts]
+            )
+        """)
+        refactored = self._local_rename(code, code.rindex("Ts") + 1, "Us")
+        self.assertEqual(
+            dedent("""\
+                type Alias[*Us] = (
+                    tuple[*Us]
+                )
+            """),
+            refactored,
+        )
+
+    @testutils.only_for_versions_higher("3.12")
+    def test_renaming_param_spec_type_alias_type_parameter(self):
+        code = dedent("""\
+            type Alias[**P] = Callable[P, int]
+        """)
+        refactored = self._local_rename(code, code.index("P]") + 1, "Q")
+        self.assertEqual(
+            dedent("""\
+                type Alias[**Q] = Callable[Q, int]
+            """),
+            refactored,
+        )
+
+    @testutils.only_for_versions_higher("3.12")
+    def test_renaming_type_alias_with_type_parameter_of_the_same_name(self):
+        code = dedent("""\
+            type old_name[old_name] = list[old_name]
+            x: old_name[int] = []
+        """)
+        refactored = self._local_rename(code, code.index("old_name") + 1, "new_name")
+        self.assertEqual(
+            dedent("""\
+                type new_name[old_name] = list[old_name]
+                x: new_name[int] = []
+            """),
+            refactored,
+        )
+
+    @testutils.only_for_versions_higher("3.12")
+    def test_renaming_class_attribute_used_in_generic_type_alias(self):
+        code = dedent("""\
+            class A:
+                old_name = int
+                type Alias[T] = dict[old_name, T]
+        """)
+        refactored = self._local_rename(code, code.index("old_name") + 1, "new_name")
+        self.assertEqual(
+            dedent("""\
+                class A:
+                    new_name = int
+                    type Alias[T] = dict[new_name, T]
+            """),
+            refactored,
+        )
+
     def test_renaming_arguments_for_normal_args_changing_calls(self):
         code = dedent("""\
             def a_func(p1=None, p2=None):
