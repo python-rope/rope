@@ -13,6 +13,8 @@ import shutil
 import subprocess
 import typing
 
+from rope.base import exceptions
+
 FileContent = typing.NewType("FileContent", bytes)
 
 
@@ -155,10 +157,17 @@ class GITCommands:
         self.normal_actions.create_folder(path)
 
     def move(self, path, new_location):
-        self._do(["mv", self._in_dir(path), self._in_dir(new_location)])
+        if self._do(["mv", self._in_dir(path), self._in_dir(new_location)]) == 0:
+            return
+        # Git refuses to move files that it doesn't track.
+        if os.path.exists(new_location):
+            raise exceptions.RopeError(f"Resource <{new_location}> already exists")
+        self.normal_actions.move(path, new_location)
 
     def remove(self, path):
-        self._do(["rm", self._in_dir(path)])
+        if self._do(["rm", self._in_dir(path)]) != 0 and os.path.exists(path):
+            # Git refuses to remove folders and untracked or modified files.
+            self.normal_actions.remove(path)
 
     def write(self, path, data):
         # XXX: should we use ``git add``?
@@ -168,7 +177,7 @@ class GITCommands:
         return self.normal_actions.read(path)
 
     def _do(self, args):
-        _execute(["git"] + args, cwd=self.root)
+        return _execute(["git"] + args, cwd=self.root)
 
     def _in_dir(self, path):
         if path.startswith(self.root):
