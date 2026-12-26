@@ -1,3 +1,4 @@
+import sys
 from typing import List, Tuple
 
 from rope.base import ast, exceptions, pyobjects, worder
@@ -164,8 +165,12 @@ class ArgumentMapping:
         self.param_dict = {}
         self.keyword_args = []
         self.args_arg = []
+        # The parameters from here on may be filled by an unpacked argument.
+        self.unpacking_index = self._get_unpacking_index(call_info)
         for index, value in enumerate(call_info.args):
-            if index < len(definition_info.args_with_defaults):
+            if index < min(
+                len(definition_info.args_with_defaults), self.unpacking_index
+            ):
                 name = definition_info.args_with_defaults[index][0]
                 self.param_dict[name] = value
             else:
@@ -178,6 +183,48 @@ class ArgumentMapping:
                     break
             else:
                 self.keyword_args.append((name, value))
+        self._passed_names = set(self.param_dict)
+
+    @staticmethod
+    def _get_unpacking_index(call_info):
+        for index, value in enumerate(call_info.args):
+            if value.startswith("*"):
+                return index
+        if call_info.args_arg is not None:
+            return len(call_info.args)
+        return sys.maxsize
+
+    def check_unpacking(self, old_definition, new_definition):
+        """Raise if unpacked arguments would go to other parameters
+
+        Their number is unknown, so they are only safe if the parameters
+        they may fill are still next to each other, in the same order, and
+        if the call passes all the parameters before those by position.
+        `*args` takes the remaining ones, so it has to stay right after them.
+        """
+        if self.unpacking_index == sys.maxsize:
+            return
+        old_names = [name for name, _ in old_definition.args_with_defaults]
+        new_names = [name for name, _ in new_definition.args_with_defaults]
+        unpacked = old_names[self.unpacking_index :]
+        if old_definition.args_arg is not None:
+            start = max(len(new_names) - len(unpacked), 0)
+            kept = len(unpacked)
+        elif set(unpacked).intersection(new_names):
+            start = next(i for i, name in enumerate(new_names) if name in unpacked)
+            kept = sum(name in unpacked for name in new_names)
+        else:
+            return
+        added_names = self.param_dict.keys() - self._passed_names
+        if (
+            new_names[start : start + kept] != unpacked[:kept]
+            or not all(name in self.param_dict for name in new_names[:start])
+            or added_names.intersection(unpacked)
+        ):
+            raise exceptions.RefactoringError(
+                "Cannot change the parameters that positional argument unpacking"
+                " may fill in the call to <%s>." % self.call_info.function_name
+            )
 
     def to_call_info(self, definition_info):
         args = []
