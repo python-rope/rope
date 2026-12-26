@@ -178,14 +178,24 @@ class ArgumentMapping:
                     break
             else:
                 self.keyword_args.append((name, value))
+        param_count = len(definition_info.args_with_defaults)
+        # Does the call pass arguments, or may it, to the `*args` parameter?
+        self.fills_args_arg = definition_info.args_arg is not None and (
+            len(call_info.args) > param_count
+            or (
+                len(call_info.args) == param_count and call_info.args_arg is not None
+            )
+        )
 
     def to_call_info(self, definition_info):
         args = []
         keywords = []
-        for index in range(len(definition_info.args_with_defaults)):
-            name = definition_info.args_with_defaults[index][0]
+        fill_all = self.fills_args_arg and definition_info.args_arg is not None
+        for index, (name, default) in enumerate(definition_info.args_with_defaults):
             if name in self.param_dict:
                 args.append(self.param_dict[name])
+            elif fill_all:
+                args.append(self._get_omitted_argument(name, default))
             else:
                 for i in range(index, len(definition_info.args_with_defaults)):
                     name = definition_info.args_with_defaults[i][0]
@@ -203,6 +213,24 @@ class ArgumentMapping:
             self.call_info.implicit_arg,
             self.call_info.constructor,
         )
+
+    def _get_omitted_argument(self, name, default):
+        """The value to pass for a parameter that the call leaves out"""
+        if default is None or not _is_constant(default):
+            raise exceptions.RefactoringError(
+                "The call to <%s> has to pass <%s> by position, but omits it."
+                % (self.call_info.function_name, name)
+            )
+        return default
+
+
+def _is_constant(expression):
+    """Does it have the same value at every place where it's evaluated"""
+    try:
+        hash(ast.literal_eval(expression))
+    except (SyntaxError, TypeError, ValueError):
+        return False
+    return True
 
 
 class _BaseFunctionParser:

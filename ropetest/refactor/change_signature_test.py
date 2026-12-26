@@ -988,3 +988,45 @@ class ChangeSignatureTest(unittest.TestCase):
             f(2, 1)
         """)
         self.assertEqual(expected, self.mod.read())
+
+    def _add_argument_before_args(self, default, value=None):
+        self.mod.write(dedent("""\
+            def a_func(p1, *args):
+                pass
+            a_func(1)
+            a_func(1, 2, 3)
+            a_func(1, *[2, 3])
+        """))
+        signature = change_signature.ChangeSignature(
+            self.project, self.mod, self.mod.read().index("a_func") + 1
+        )
+        adder = change_signature.ArgumentAdder(1, "p2", default, value)
+        self.project.do(signature.get_changes([adder]))
+
+    def test_adding_argument_before_args_passes_its_default(self):
+        self._add_argument_before_args("None")
+        expected = dedent("""\
+            def a_func(p1, p2=None, *args):
+                pass
+            a_func(1)
+            a_func(1, None, 2, 3)
+            a_func(1, None, *[2, 3])
+        """)
+        self.assertEqual(expected, self.mod.read())
+
+    def test_adding_argument_before_args_passes_its_value(self):
+        self._add_argument_before_args("None", "0")
+        expected = dedent("""\
+            def a_func(p1, p2=None, *args):
+                pass
+            a_func(1, 0)
+            a_func(1, 0, 2, 3)
+            a_func(1, 0, *[2, 3])
+        """)
+        self.assertEqual(expected, self.mod.read())
+
+    def test_adding_argument_before_args_without_a_constant_default(self):
+        for default in (None, "[]", "p0"):
+            with self.subTest(default=default):
+                with self.assertRaises(rope.base.exceptions.RefactoringError):
+                    self._add_argument_before_args(default)
