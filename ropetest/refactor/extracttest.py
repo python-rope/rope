@@ -616,6 +616,42 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
+    def test_extract_method_in_nested_class_body_to_an_existing_function_name(self):
+        code = dedent("""\
+            def helper():
+                return 42
+
+            class A:
+                class B:
+                    a = 1 + 2
+        """)
+        start = code.index("1 + 2")
+        end = start + len("1 + 2")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_method(code, start, end, "helper")
+
+    def test_extract_method_in_nested_class_body_to_an_outer_attribute_name(self):
+        code = dedent("""\
+            class A:
+                helper = 5
+                class B:
+                    a = 1 + 2
+        """)
+        start = code.index("1 + 2")
+        end = start + len("1 + 2")
+        refactored = self.do_extract_method(code, start, end, "helper")
+        expected = dedent("""\
+
+            def helper():
+                return 1 + 2
+
+            class A:
+                helper = 5
+                class B:
+                    a = helper()
+        """)
+        self.assertEqual(expected, refactored)
+
     def test_extract_variable_to_an_existing_parameter_name(self):
         code = dedent("""\
             def a_func(a, b):

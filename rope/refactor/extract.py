@@ -581,6 +581,8 @@ class _ExceptionalConditionChecker:
             scope = info.global_scope
         elif info.variable or info.global_:
             scope = info.scope
+        elif info.class_to_define_before is not None:
+            scope = info.class_to_define_before.parent
         else:
             scope = info.scope.parent
         sourceutils.check_new_name(info.pymodule, scope, info.new_name)
