@@ -628,6 +628,105 @@ class ChangeSignatureTest(unittest.TestCase):
             self.mod.read(),
         )
 
+    def test_reordering_arguments_in_nested_calls(self):
+        code = dedent("""\
+            def subtract(left, right):
+                return left - right
+            result = subtract(subtract(10, 3), subtract(5, 2))
+        """)
+        self.mod.write(code)
+        signature = change_signature.ChangeSignature(
+            self.project, self.mod, code.index("subtract")
+        )
+        self.project.do(
+            signature.get_changes([change_signature.ArgumentReorderer([1, 0])])
+        )
+        self.assertEqual(
+            dedent("""\
+                def subtract(right, left):
+                    return left - right
+                result = subtract(subtract(2, 5), subtract(3, 10))
+            """),
+            self.mod.read(),
+        )
+
+    def test_removing_argument_containing_another_call(self):
+        code = dedent("""\
+            def double(value, unused=None):
+                return value * 2
+            result = double(double(3, 0), unused=double(4))
+        """)
+        self.mod.write(code)
+        signature = change_signature.ChangeSignature(
+            self.project, self.mod, code.index("double")
+        )
+        self.project.do(signature.get_changes([change_signature.ArgumentRemover(1)]))
+        self.assertEqual(
+            dedent("""\
+                def double(value):
+                    return value * 2
+                result = double(double(3))
+            """),
+            self.mod.read(),
+        )
+
+    def test_refusing_overlapping_calls_in_a_method_receiver(self):
+        for chain in (
+            "obj.step(8, 5).step(7, 3).step(6, 1)",
+            "obj.step(obj.step(1, 2).value, 1).step(4, 5)",
+        ):
+            with self.subTest(chain=chain):
+                code = dedent(f"""\
+                    class Builder:
+                        def step(self, left, right):
+                            self.value = self.value * 10 + left - right
+                            return self
+                    obj = Builder()
+                    obj.value = 0
+                    result = {chain}.value
+                """)
+                self.mod.write(code)
+                signature = change_signature.ChangeSignature(
+                    self.project, self.mod, code.index("step")
+                )
+                with self.assertRaises(rope.base.exceptions.RefactoringError):
+                    signature.get_changes(
+                        [change_signature.ArgumentReorderer([0, 2, 1])]
+                    )
+                self.assertEqual(code, self.mod.read())
+
+    def test_chained_call_to_a_different_method_with_the_same_name(self):
+        code = dedent("""\
+            class Other:
+                def step(self, left, right):
+                    return left - right
+            class Builder:
+                def step(self, left, right):
+                    return Other()
+            obj = Builder()
+            result = obj.step(8, 5).step(7, 3)
+        """)
+        self.mod.write(code)
+        signature = change_signature.ChangeSignature(
+            self.project, self.mod, code.index("step", code.index("Builder"))
+        )
+        self.project.do(
+            signature.get_changes([change_signature.ArgumentReorderer([0, 2, 1])])
+        )
+        self.assertEqual(
+            dedent("""\
+                class Other:
+                    def step(self, left, right):
+                        return left - right
+                class Builder:
+                    def step(self, right, left):
+                        return Other()
+                obj = Builder()
+                result = obj.step(5, 8).step(7, 3)
+            """),
+            self.mod.read(),
+        )
+
     def test_reordering_multi_line_function_headers(self):
         self.mod.write(dedent("""\
             def a_func(p1,

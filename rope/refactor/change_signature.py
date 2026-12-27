@@ -59,6 +59,7 @@ class ChangeSignature:
             self.project,
             self.name,
             self.pyname,
+            unsure=occurrences.Occurrence.is_called if self.is_method() else None,
             instance=self.primary,
             in_hierarchy=in_hierarchy and self.is_method(),
         )
@@ -325,23 +326,56 @@ class _ChangeCallsInModule:
 
     def get_changed_module(self):
         word_finder = worder.Worder(self.source)
-        change_collector = codeanalyze.ChangeCollector(self.source)
+        calls = []
         for occurrence in self.occurrence_finder.find_occurrences(self.resource):
             if not occurrence.is_called() and not occurrence.is_defined():
                 continue
             start, end = occurrence.get_primary_range()
+            if occurrence.is_unsure():
+                # Check the receiver only. Never rewrite an unresolved call.
+                calls.append((start, None, end, occurrence))
+                continue
             begin_parens, end_parens = word_finder.get_word_parens_range(end - 1)
-            if occurrence.is_called():
+            calls.append((start, begin_parens, end_parens, occurrence))
+
+        # Inner calls end first. Apply their changes before the enclosing
+        # call moves or removes the arguments containing them.
+        calls.sort(key=lambda call: call[2])
+        pending = []
+        last_nested_end = 0
+        for start, opening, end, occurrence in calls:
+            if opening is None:
+                # In end order, a nested edit ending after the receiver
+                # starts must be inside that receiver.
+                if last_nested_end > start:
+                    raise rope.base.exceptions.RefactoringError(
+                        "Cannot resolve a chained call after nested calls."
+                    )
+                continue
+            is_call = occurrence.is_called()
+            call = self.source[start:end]
+            nested = codeanalyze.ChangeCollector(call)
+            while pending and pending[-1][1] > start:
+                left, right, replacement = pending.pop()
+                if not is_call or left <= opening or right >= end:
+                    raise rope.base.exceptions.RefactoringError(
+                        "Cannot change overlapping calls outside the argument list."
+                    )
+                nested.add_change(left - start, right - start, replacement)
+                last_nested_end = end
+            if is_call:
                 primary, pyname = occurrence.get_primary_and_pyname()
                 changed_call = self.call_changer.change_call(
-                    primary, pyname, self.source[start:end_parens]
+                    primary, pyname, nested.get_changed() or call
                 )
             else:
-                changed_call = self.call_changer.change_definition(
-                    self.source[start:end_parens]
-                )
+                changed_call = self.call_changer.change_definition(call)
             if changed_call is not None:
-                change_collector.add_change(start, end_parens, changed_call)
+                pending.append((start, end, changed_call))
+
+        change_collector = codeanalyze.ChangeCollector(self.source)
+        for start, end, changed_call in pending:
+            change_collector.add_change(start, end, changed_call)
         return change_collector.get_changed()
 
     @property
