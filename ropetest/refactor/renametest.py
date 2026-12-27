@@ -1041,6 +1041,76 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
             mod2.read(),
         )
 
+    def test_rename_attribute_in_class_pattern(self):
+        code = dedent("""\
+            class Point:
+                def __init__(self, x):
+                    self.x = x
+
+            match Point(x=1):
+                case Point(x=value):
+                    print(value)
+        """)
+        result = self._local_rename(code, code.index("self.x") + 5, "width")
+        self.assertEqual(
+            result,
+            dedent("""\
+                class Point:
+                    def __init__(self, x):
+                        self.width = x
+
+                match Point(x=1):
+                    case Point(width=value):
+                        print(value)
+            """),
+        )
+
+    def test_rename_constructor_parameter_leaves_class_pattern_alone(self):
+        code = dedent("""\
+            class Point:
+                def __init__(self, x):
+                    self.x = x
+
+            match Point(x=1):
+                case Point(x=value):
+                    print(value)
+        """)
+        result = self._local_rename(code, code.index("x"), "width")
+        self.assertEqual(
+            result,
+            dedent("""\
+                class Point:
+                    def __init__(self, width):
+                        self.x = width
+
+                match Point(width=1):
+                    case Point(x=value):
+                        print(value)
+            """),
+        )
+
+    def test_rename_from_nested_class_pattern(self):
+        code = dedent("""\
+            class Inner:
+                value = 1
+
+            class Outer:
+                __match_args__ = ("label",)
+                label = "é"
+                value = Inner()
+
+            match Outer():
+                case Outer("é", value=Inner(
+                    value=1
+                )):
+                    pass
+        """)
+        result = self._local_rename(code, code.rindex("value"), "number")
+        self.assertEqual(
+            result,
+            code.replace("value = 1", "number = 1").replace("value=1", "number=1"),
+        )
+
     def test_renaming_class_attributes(self):
         mod1 = testutils.create_module(self.project, "mod1")
         mod1.write(dedent("""\

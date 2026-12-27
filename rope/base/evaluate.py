@@ -7,10 +7,12 @@ import rope.base.pyobjects
 from rope.base import (
     arguments,
     ast,
+    codeanalyze,
     exceptions,
     nameanalyze,
     pyobjects,
     pyobjectsdef,
+    utils,
     worder,
 )
 
@@ -84,6 +86,29 @@ class ScopeNameFinder:
             and self.worder.is_a_class_or_function_name_in_header(offset)
         )
 
+    @utils.saveit
+    def _class_pattern_keywords(self):
+        """Index the gaps containing class pattern keywords by attribute name."""
+        module = self.module_scope.pyobject
+        keywords = {}
+        if "case" not in module.source_code:
+            return keywords
+        lines = None
+        for node in ast.walk(module.get_ast()):
+            if not isinstance(node, ast.MatchClass) or not node.kwd_attrs:
+                continue
+            if lines is None:
+                lines = codeanalyze.ASTLinesAdapter(module.source_code)
+            # kwd_attrs are strings without positions. Each keyword lies
+            # between the previous pattern (or class) and its own pattern.
+            previous = node.patterns[-1] if node.patterns else node.cls
+            for name, pattern in zip(node.kwd_attrs, node.kwd_patterns):
+                start = lines[previous][1]
+                end = lines[pattern][0]
+                keywords.setdefault(name, []).append((start, end, node.cls))
+                previous = pattern
+        return keywords
+
     def get_pyname_at(self, offset):
         return self.get_primary_and_pyname_at(offset)[1]
 
@@ -96,6 +121,13 @@ class ScopeNameFinder:
         # function keyword parameter
         if self.worder.is_function_keyword_parameter(offset):
             keyword_name = self.worder.get_word_at(offset)
+            # Point(x=...) in a case reads an attribute, not an __init__ parameter.
+            for start, end, cls in self._class_pattern_keywords().get(keyword_name, ()):
+                if start <= offset < end:
+                    attribute = ast.Attribute(
+                        value=cls, attr=keyword_name, ctx=ast.Load()
+                    )
+                    return eval_node2(holding_scope, attribute)
             pyobject = self.get_enclosing_function(offset)
             if isinstance(pyobject, pyobjectsdef.PyFunction):
                 parameter_name = pyobject.get_parameters().get(keyword_name, None)
