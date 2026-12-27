@@ -55,6 +55,18 @@ class IntroduceParameter:
         word_finder = worder.Worder(self.resource.read())
         return word_finder.get_primary_at(self.offset)
 
+    def _get_default(self):
+        primary = self._get_primary()
+        if primary and primary in self.pyfunction.get_scope().get_names():
+            # A default is evaluated where the function is defined, so a name
+            # bound inside the function cannot be used there.
+            raise exceptions.RefactoringError(
+                "Cannot introduce parameter <%s> with <%s> as its default, "
+                "because <%s> is only defined inside the function"
+                % (self.name, primary, primary)
+            )
+        return primary
+
     def _get_name_and_pyname(self):
         return (
             worder.get_name_at(self.resource, self.offset),
@@ -63,7 +75,9 @@ class IntroduceParameter:
 
     def get_changes(self, new_parameter):
         definition_info = functionutils.DefinitionInfo.read(self.pyfunction)
-        definition_info.args_with_defaults.append((new_parameter, self._get_primary()))
+        definition_info.args_with_defaults.append(
+            (new_parameter, self._get_default())
+        )
         collector = codeanalyze.ChangeCollector(self.resource.read())
         header_start, header_end = self._get_header_offsets()
         body_start, body_end = sourceutils.get_body_region(self.pyfunction)

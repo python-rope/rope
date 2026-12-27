@@ -1010,6 +1010,19 @@ class IntroduceParameterTest(unittest.TestCase):
             self.project, self.mod, offset
         ).get_changes(name).do()
 
+    def test_refusing_a_default_that_is_a_parameter_of_the_function(self):
+        code = dedent("""\
+            def relative(root, path):
+                return path.startswith(root)
+
+            def f(project, path):
+                return relative(project.address, path)
+        """)
+        self.mod.write(code)
+        offset = self.mod.read().rindex("project.address")
+        with self.assertRaises(RefactoringError):
+            self._introduce_parameter(offset, "root_path")
+
     def test_simple_case(self):
         code = dedent("""\
             var = 1
