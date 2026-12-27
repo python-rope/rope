@@ -56,6 +56,45 @@ class NamespacePackageRenameTest(unittest.TestCase):
         self.project.do(changes)
         self.assertEqual("untouched\n", (self.root / "sentinel.txt").read_text())
 
+    def test_hierarchy_rename_reaches_calls_in_sibling_namespace(self):
+        base = self._file(
+            "main/base.py",
+            dedent(
+                """\
+                from abc import ABC, abstractmethod
+
+                class Base(ABC):
+                    @abstractmethod
+                    def tokenize(self, text):
+                        pass
+
+                class Words(Base):
+                    def tokenize(self, text):
+                        return text.split()
+                """
+            ),
+        )
+        caller = self._file(
+            "client/run.py",
+            dedent(
+                """\
+                from main import base
+                from main.base import Words
+
+                print(Words().tokenize("one two"))
+                print(base.Words().tokenize("three"))
+                """
+            ),
+        )
+        self._run("client.run", "['one', 'two']\n['three']\n")
+
+        rename = Rename(self.project, base, base.read().index("tokenize"))
+        self.project.do(rename.get_changes("split_words", in_hierarchy=True))
+
+        self.assertEqual(2, base.read().count("def split_words("))
+        self.assertEqual(2, caller.read().count(".split_words("))
+        self._run("client.run", "['one', 'two']\n['three']\n")
+
     def test_namespace_directory_rename_preserves_saved_module_value(self):
         foreign = dedent("""\
                       class Foreign:

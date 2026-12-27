@@ -257,19 +257,40 @@ class Project(_Project):
 
         returns None if it can not be found
         """
-        for src in self.get_source_folders():
+        source_folders = self.get_source_folders()
+        for src in source_folders:
             module = _find_module_in_folder(src, modname)
             if module is not None:
                 return module
-        for src in self.get_python_path_folders():
-            module = _find_module_in_folder(src, modname)
-            if module is not None:
-                return module
+        other_folders = self.get_python_path_folders()
         if folder is not None:
-            module = _find_module_in_folder(folder, modname)
+            other_folders.append(folder)
+        for src in other_folders:
+            module = _find_module_in_folder(src, modname)
             if module is not None:
                 return module
-        return None
+
+        # With only main/base.py and tests/test.py, source discovery finds
+        # main and tests but not their parent. Keep unqualified imports working
+        # and allow main.base as a last resort, without exposing data folders.
+        if self.root is None or self.root in source_folders:
+            return None
+        top, dot, _ = modname.partition(".")
+        if not top or not any(
+            src.path.partition("/")[0] == top for src in source_folders
+        ):
+            return None
+        module = _find_module_in_folder(self.root, modname)
+        if module is None or self.is_ignored(module):
+            return None
+        # A real module or package found earlier owns that name even if it
+        # does not contain the requested child.
+        if dot and any(
+            _find_module_in_folder(src, top) is not None
+            for src in source_folders + other_folders
+        ):
+            return None
+        return module
 
     def get_module(
         self,
