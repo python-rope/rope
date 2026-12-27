@@ -177,10 +177,26 @@ class _FunctionChangers:
     def _get_changed_definition_infos(self):
         definition_info = self.definition_info
         result = [definition_info]
+        added_default = False
         for changer in self.changers:
             definition_info = copy.deepcopy(definition_info)
             changer.change_definition_info(definition_info)
             result.append(definition_info)
+            if isinstance(changer, ArgumentAdder) and changer.default is not None:
+                added_default = True
+
+        # A later changer may reorder or remove parameters before we emit the definition.
+        if added_default:
+            seen_default = False
+            for name, default in definition_info.args_with_defaults:
+                if name.startswith("*"):
+                    break
+                if default is not None:
+                    seen_default = True
+                elif seen_default:
+                    raise rope.base.exceptions.RefactoringError(
+                        f"Required parameter <{name}> follows a parameter with a default."
+                    )
         return result
 
     def change_definition(self, call):

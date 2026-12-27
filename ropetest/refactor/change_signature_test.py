@@ -512,6 +512,26 @@ class ChangeSignatureTest(unittest.TestCase):
             self.mod.read(),
         )
 
+    def test_adding_default_before_required_parameter(self):
+        code = "def f(a): pass\nf(1)\n"
+        self.mod.write(code)
+        signature = change_signature.ChangeSignature(
+            self.project, self.mod, code.index("f(")
+        )
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            signature.get_changes([change_signature.ArgumentAdder(0, "b", "None")])
+
+    def test_reordering_after_adding_default_before_required_parameter(self):
+        code = "def f(a): pass\nf(1)\n"
+        self.mod.write(code)
+        signature = change_signature.ChangeSignature(
+            self.project, self.mod, code.index("f(")
+        )
+        adder = change_signature.ArgumentAdder(0, "b", "None")
+        reorder = change_signature.ArgumentReorderer([1, 0])
+        self.project.do(signature.get_changes([adder, reorder]))
+        self.assertEqual("def f(a, b=None): pass\nf(1)\n", self.mod.read())
+
     def test_adding_duplicate_parameter_and_raising_exceptions(self):
         self.mod.write(dedent("""\
             def a_func(p1):
