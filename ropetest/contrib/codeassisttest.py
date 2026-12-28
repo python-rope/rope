@@ -499,7 +499,6 @@ class CodeAssistTest(unittest.TestCase):
         result = get_definition_location(self.project, code, len(code) - 3)
         self.assertEqual((None, 2), result)
 
-    @testutils.only_for_versions_higher("3.5")
     def test_get_definition_location_dotted_names_async_def(self):
         code = dedent("""\
             class AClass(object):
