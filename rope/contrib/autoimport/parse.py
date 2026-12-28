@@ -43,7 +43,10 @@ def get_names_from_file(
     underlined: bool = False,
     process_imports: bool = False,
 ) -> Generator[PartialName, None, None]:
-    """Get all the names from a given file using ast."""
+    """Get all the names from a given file using ast.
+
+    ``package_name`` is retained for compatibility with callers.
+    """
     try:
         root_node = ast.parse(module.read_bytes())
     except SyntaxError as error:
@@ -69,10 +72,8 @@ def get_names_from_file(
                     get_type_ast(node),
                 )
         elif process_imports and isinstance(node, ast.ImportFrom):
-            # When we process imports, we want to include names in it's own package.
-            if node.level == 0:
-                continue
-            if not node.module or package_name is node.module.split(".")[0]:
+            # Only index names re-exported from relative submodules.
+            if node.level == 0 or not node.module:
                 continue
             for name in node.names:
                 if isinstance(name, ast.alias):
