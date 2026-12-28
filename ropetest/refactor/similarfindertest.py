@@ -440,6 +440,22 @@ class TemplateTest(unittest.TestCase):
         template = similarfinder.CodeTemplate('f"{{#}}${a}" + ${b}  # ${c}\n')
         self.assertEqual({"a", "b"}, set(template.get_names()))
 
+    def test_finding_names_after_fstrings_with_backslash_before_field(self):
+        for prefix in ("f", "rf"):
+            code = prefix + '"\\{d["#"]}${a}" + ${b}  # ${c}\n'
+            template = similarfinder.CodeTemplate(code)
+            self.assertEqual({"a", "b"}, set(template.get_names()), code)
+
+    def test_finding_names_after_fstrings_with_backslash_before_escaped_brace(self):
+        template = similarfinder.CodeTemplate('rf"\\{{#}}${a}" + ${b}  # ${c}\n')
+        self.assertEqual({"a", "b"}, set(template.get_names()))
+
+    def test_finding_names_after_format_specs_with_backslash_before_field(self):
+        for prefix in ("f", "rf"):
+            code = prefix + '"{x:\\{d["#"]}}${a}" + ${b}  # ${c}\n'
+            template = similarfinder.CodeTemplate(code)
+            self.assertEqual({"a", "b"}, set(template.get_names()), code)
+
     def test_finding_names_after_fstrings_with_comments_in_fields(self):
         template = similarfinder.CodeTemplate('f"""{x  # "\n}#${a}""" + ${b}  # ${c}\n')
         self.assertEqual({"a", "b"}, set(template.get_names()))

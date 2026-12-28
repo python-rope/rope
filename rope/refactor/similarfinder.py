@@ -351,7 +351,8 @@ def _find_string_end(text, pos, quote, formatted):
     while pos < len(text):
         char = text[pos]
         if char == "\\":
-            pos += 2
+            # A backslash does not escape the brace of a replacement field
+            pos += 1 if formatted and text.startswith(("{", "}"), pos + 1) else 2
         elif text.startswith(quote, pos):
             return pos + len(quote)
         elif char == "\n" and len(quote) == 1:
@@ -417,7 +418,8 @@ def _find_format_spec_end(text, pos, quote):
     while pos < len(text):
         char = text[pos]
         if char == "\\":
-            pos += 2
+            # A backslash does not escape the brace of a replacement field
+            pos += 1 if text.startswith(("{", "}"), pos + 1) else 2
         elif text.startswith(quote, pos) or (char == "\n" and len(quote) == 1):
             return pos
         elif char == "{":
