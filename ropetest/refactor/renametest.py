@@ -63,6 +63,56 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
             refactored,
         )
 
+    def test_renaming_other_unicode_spellings_of_the_name(self):
+        # Python compares names in NFKC form (PEP 3131)
+        for spelling, other in [
+            ("\N{MICRO SIGN}", "\N{GREEK SMALL LETTER MU}"),
+            ("x", "\N{FULLWIDTH LATIN SMALL LETTER X}"),
+            ("\N{LATIN SMALL LIGATURE FI}", "fi"),
+        ]:
+            for first, second in [(spelling, other), (other, spelling)]:
+                with self.subTest(first=first, second=second):
+                    refactored = self._local_rename(
+                        f"def f({first}):\n"
+                        f'    return {second} + a.{second}, f"{{{second}}}"\n'
+                        f"f({second}=1)\n",
+                        6,
+                        "new",
+                    )
+                    self.assertEqual(
+                        "def f(new):\n"
+                        f'    return new + a.{second}, f"{{new}}"\n'
+                        "f(new=1)\n",
+                        refactored,
+                    )
+                    self.project.get_file("testmod.py").remove()
+
+    def test_renaming_other_unicode_spellings_of_functions_and_methods(self):
+        micro, mu = "\N{MICRO SIGN}", "\N{GREEK SMALL LETTER MU}"
+        refactored = self._local_rename(
+            f"def {micro}():\n    pass\n{mu}()\n{micro}()\n", 4, "new"
+        )
+        self.assertEqual("def new():\n    pass\nnew()\nnew()\n", refactored)
+        self.project.get_file("testmod.py").remove()
+        refactored = self._local_rename(
+            f"class A:\n    def {micro}(self):\n        self.{mu}()\nA().{micro}()\n",
+            17,
+            "new",
+        )
+        self.assertEqual(
+            "class A:\n    def new(self):\n        self.new()\nA().new()\n",
+            refactored,
+        )
+
+    def test_renaming_other_unicode_spellings_in_comments(self):
+        refactored = self._local_rename(
+            "\N{MICRO SIGN} = 1  # \N{GREEK SMALL LETTER MU} and \N{MICRO SIGN}s\n",
+            0,
+            "new",
+            docs=True,
+        )
+        self.assertEqual("new = 1  # new and \N{MICRO SIGN}s\n", refactored)
+
     def test_simple_global_variable_renaming(self):
         refactored = self._local_rename("a_var = 20\n", 2, "new_var")
         self.assertEqual("new_var = 20\n", refactored)

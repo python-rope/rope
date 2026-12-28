@@ -37,8 +37,10 @@ calling the `create_finder()` function.
 
 import contextlib
 import io
+import re
 import sys
 import tokenize
+import unicodedata
 from typing import Iterator
 
 from rope.base import (
@@ -311,7 +313,8 @@ class NoKeywordsFilter:
 
 class _TextualFinder:
     def __init__(self, name, docs=False):
-        self.name = name
+        # Python compares names in this form (PEP 3131)
+        self.name = unicodedata.normalize("NFKC", name)
         self.docs = docs
 
     def find_offsets(self, source: str) -> Iterator[int]:
@@ -333,7 +336,7 @@ class _TextualFinder:
         lines = codeanalyze.SourceLinesAdapter(source)
         for item in tokenize.generate_tokens(io.StringIO(source).readline):
             row, column = item.start
-            if item.type == tokenize.NAME and item.string == self.name:
+            if item.type == tokenize.NAME and self._is_name(item.string):
                 yield lines.get_line_start(row) + column
             elif item.type == tokenize.STRING and item.string.lower().startswith(
                 ("f", "rf")
@@ -360,13 +363,19 @@ class _TextualFinder:
                 case ast.Name(id=self.name) if start is not None:
                     yield start
                 case ast.Attribute(attr=self.name) if end is not None:
-                    yield end - len(n.attr)
+                    # `n.attr` is normalized, so the source can have another length
+                    yield end - len(re.search(r"\w+\Z", source[:end]).group())
                 case ast.keyword(arg=self.name) if start is not None:
                     yield start
                 case _:
                     continue
 
     def _normal_search(self, source: str) -> Iterator[int]:
+        if not source.isascii():
+            for word in re.finditer(r"\w+", source):
+                if self._is_name(word.group()):
+                    yield word.start()
+            return
         current = 0
         while True:
             try:
@@ -382,8 +391,15 @@ class _TextualFinder:
     def _is_id_char(self, c):
         return c.isalnum() or c == "_"
 
+    def _is_name(self, word):
+        return word == self.name or (
+            not word.isascii() and unicodedata.normalize("NFKC", word) == self.name
+        )
+
     def _fast_file_query(self, source):
-        return self.name in source
+        return self.name in source or (
+            not source.isascii() and self.name in unicodedata.normalize("NFKC", source)
+        )
 
 
 class _OccurrenceToolsCreator:
