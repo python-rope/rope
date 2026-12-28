@@ -96,6 +96,10 @@ class IntroduceParameter:
         for token in tokenize.generate_tokens(io.StringIO(source[start:]).readline):
             if token.type in (tokenize.COMMENT, tokenize.NL):
                 continue
+            # Literal text in an f-string can look like a bracket or comma.
+            if token.type != tokenize.OP:
+                previous = None
+                continue
             row, column = token.start
             offset = lines.get_line_start(node.lineno + row - 1) + column
             if brackets == ["("] and token.string == ")":

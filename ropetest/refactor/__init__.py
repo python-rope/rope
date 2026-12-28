@@ -1002,6 +1002,21 @@ class IntroduceParameterTest(unittest.TestCase):
         )
         self.assertEqual(expected, self.mod.read())
 
+    def test_preserving_brackets_in_f_string_defaults(self):
+        for default in ("f'{V})'", "f'{V}]'", "f'[{V}'"):
+            with self.subTest(default=default):
+                code = (
+                    "V = 1\nclass A:\n    v = 2\n"
+                    f"def f(x={default}):\n    return A.v\n"
+                )
+                self.mod.write(code)
+                self._introduce_parameter(code.rindex("v"), "nv")
+                self.assertEqual(
+                    "V = 1\nclass A:\n    v = 2\n"
+                    f"def f(x={default}, nv=A.v):\n    return nv\n",
+                    self.mod.read(),
+                )
+
     def test_preserving_default_with_starred_lambda_parameter(self):
         code = "scale = 2\ndef f(x: int, /, fn=lambda y, *args: y,):\n    return fn(scale)\n"
         self.mod.write(code)
