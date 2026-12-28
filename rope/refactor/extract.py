@@ -578,6 +578,9 @@ class _ExceptionalConditionChecker:
         else:
             scope = info.scope.parent
         sourceutils.check_new_name(info.pymodule, scope, info.new_name)
+        # New methods are called as attributes, which local names cannot hide
+        if info.variable or scope.get_kind() != "Class":
+            sourceutils.check_name_not_hidden(info.scope, scope, info.new_name)
 
     def _is_region_on_a_word(self, info):
         if (

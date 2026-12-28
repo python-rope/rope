@@ -652,6 +652,167 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
+    def test_extract_method_to_the_name_of_a_local_variable(self):
+        code = dedent("""\
+            def a_func(a):
+                helper = a + 1
+                return helper
+        """)
+        start = code.index("a + 1")
+        end = start + len("a + 1")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_method(code, start, end, "helper")
+
+    def test_extract_method_to_the_name_of_a_parameter(self):
+        code = dedent("""\
+            def a_func(a, helper):
+                return a + 1
+        """)
+        start = code.index("a + 1")
+        end = start + len("a + 1")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_method(code, start, end, "helper")
+
+    def test_extract_method_to_a_name_in_the_nested_function(self):
+        code = dedent("""\
+            def a_func():
+                def inner(a, helper):
+                    return a + 1
+                return inner
+        """)
+        start = code.index("a + 1")
+        end = start + len("a + 1")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_method(code, start, end, "helper")
+
+    def test_global_extract_method_to_a_name_in_an_enclosing_function(self):
+        code = dedent("""\
+            def a_func(helper):
+                def inner(a):
+                    return a + 1
+                return inner
+        """)
+        start = code.index("a + 1")
+        end = start + len("a + 1")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_method(code, start, end, "helper", global_=True)
+
+    def test_global_extract_method_to_the_name_of_a_parameter(self):
+        code = dedent("""\
+            class AClass(object):
+                def a_func(self, a, helper):
+                    return a + 1
+        """)
+        start = code.index("a + 1")
+        end = start + len("a + 1")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_method(code, start, end, "helper", global_=True)
+
+    def test_global_extract_variable_to_the_name_of_a_parameter(self):
+        code = dedent("""\
+            def a_func(helper):
+                return 1 + 2
+        """)
+        start = code.index("1 + 2")
+        end = start + len("1 + 2")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_variable(code, start, end, "helper", global_=True)
+
+    def test_extract_method_in_class_body_to_the_name_of_an_attribute(self):
+        code = dedent("""\
+            class AClass(object):
+                helper = 5
+                a = 1 + 2
+        """)
+        start = code.index("1 + 2")
+        end = start + len("1 + 2")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_method(code, start, end, "helper")
+
+    def test_global_extract_method_with_the_name_of_another_method(self):
+        code = dedent("""\
+            class AClass(object):
+                def helper(self):
+                    pass
+                def a_func(self, a):
+                    return a + 1
+        """)
+        start = code.index("a + 1")
+        end = start + len("a + 1")
+        refactored = self.do_extract_method(code, start, end, "helper", global_=True)
+        expected = dedent("""\
+            class AClass(object):
+                def helper(self):
+                    pass
+                def a_func(self, a):
+                    return helper(a)
+
+            def helper(a):
+                return a + 1
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_method_with_the_name_of_a_local_variable(self):
+        code = dedent("""\
+            class AClass(object):
+                def a_func(self, a):
+                    helper = a + 1
+                    return helper
+        """)
+        start = code.index("a + 1")
+        end = start + len("a + 1")
+        refactored = self.do_extract_method(code, start, end, "helper")
+        expected = dedent("""\
+            class AClass(object):
+                def a_func(self, a):
+                    helper = self.helper(a)
+                    return helper
+
+                def helper(self, a):
+                    return a + 1
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_method_overriding_an_inherited_method(self):
+        code = dedent("""\
+            class Base(object):
+                def helper(self):
+                    pass
+
+            class AClass(Base):
+                def a_func(self):
+                    return 1 + 2
+        """)
+        start = code.index("1 + 2")
+        end = start + len("1 + 2")
+        refactored = self.do_extract_method(code, start, end, "helper")
+        expected = dedent("""\
+            class Base(object):
+                def helper(self):
+                    pass
+
+            class AClass(Base):
+                def a_func(self):
+                    return self.helper()
+
+                def helper(self):
+                    return 1 + 2
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_method_to_an_existing_method_name(self):
+        code = dedent("""\
+            class AClass(object):
+                def helper(self):
+                    pass
+                def a_func(self):
+                    return 1 + 2
+        """)
+        start = code.index("1 + 2")
+        end = start + len("1 + 2")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_method(code, start, end, "helper")
+
     def test_extract_variable_to_an_existing_parameter_name(self):
         code = dedent("""\
             def a_func(a, b):

@@ -218,8 +218,9 @@ def check_new_name(pymodule, scope, name, replaced=None):
     `name` is in use if it is defined in `scope`, or if defining it in
     `scope` would shadow a name that is used there.  Uses of `replaced`
     are ignored, because the refactoring replaces them with `name`.
+    Classes can override the names which they inherit.
     """
-    pyname = scope.get_names().get(name)
+    pyname = _get_own_names(scope).get(name)
     if pyname is not None and not isinstance(pyname, builtins.BuiltinName):
         raise exceptions.RefactoringError(
             f"Invalid refactoring target name. '{name}' is already defined"
@@ -242,3 +243,32 @@ def check_new_name(pymodule, scope, name, replaced=None):
                 f"Invalid refactoring target name. '{name}' would shadow"
                 " a name used in the target scope."
             )
+
+
+def check_name_not_hidden(scope, target_scope, name, names=None):
+    """Raise `RefactoringError` if `scope` cannot see `name` in `target_scope`
+
+    `target_scope` should be `scope` or one of the scopes around it, but not
+    a class.  `names` are the names defined in `scope`, if the refactoring
+    does not keep all of them.
+    """
+    if names is None:
+        names = _get_own_names(scope)
+    while scope is not target_scope:
+        if name in names:
+            raise exceptions.RefactoringError(
+                f"Invalid refactoring target name. '{name}' is already defined"
+                " in a scope which would use the new name."
+            )
+        scope = scope.parent
+        # The scopes in a class body do not see the names defined in it
+        while scope.get_kind() == "Class":
+            scope = scope.parent
+        names = scope.get_names()
+
+
+def _get_own_names(scope):
+    """Return the names of `scope` without those inherited by a class"""
+    if scope.get_kind() == "Class":
+        return scope.get_defined_names()
+    return scope.get_names()

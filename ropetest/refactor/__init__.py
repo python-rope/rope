@@ -194,6 +194,51 @@ class MethodObjectTest(unittest.TestCase):
         with self.assertRaises(RefactoringError):
             replacer.get_changes("_New")
 
+    def test_refusing_the_name_of_a_parameter(self):
+        code = dedent("""\
+            def func(_New):
+                return 1
+        """)
+        self.mod.write(code)
+        replacer = MethodObject(self.project, self.mod, code.index("func"))
+        with self.assertRaises(RefactoringError):
+            replacer.get_changes("_New")
+
+    def test_refusing_a_name_in_an_enclosing_function(self):
+        code = dedent("""\
+            def outer():
+                _New = 1
+                def func():
+                    return 1
+                return func, _New
+        """)
+        self.mod.write(code)
+        replacer = MethodObject(self.project, self.mod, code.index("func"))
+        with self.assertRaises(RefactoringError):
+            replacer.get_changes("_New")
+
+    def test_allowing_the_name_of_a_local_variable(self):
+        code = dedent("""\
+            def func():
+                _New = 1
+                return _New
+        """)
+        self.mod.write(code)
+        replacer = MethodObject(self.project, self.mod, code.index("func"))
+        self.project.do(replacer.get_changes("_New"))
+        expected = dedent("""\
+            def func():
+                return _New()()
+
+
+            class _New(object):
+
+                def __call__(self):
+                    _New = 1
+                    return _New
+        """)
+        self.assertEqual(expected, self.mod.read())
+
     def test_changing_the_module(self):
         code = dedent("""\
             def func():
