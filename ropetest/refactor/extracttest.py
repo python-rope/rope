@@ -813,6 +813,74 @@ class ExtractMethodTest(unittest.TestCase):
         with self.assertRaises(rope.base.exceptions.RefactoringError):
             self.do_extract_method(code, start, end, "helper")
 
+    def test_extract_similar_to_the_name_of_a_parameter_of_another_function(self):
+        code = dedent("""\
+            def f(a):
+                return a + 1
+            def g(a, helper):
+                return a + 1
+        """)
+        start = code.index("a + 1")
+        end = start + len("a + 1")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_method(code, start, end, "helper", similar=True)
+
+    def test_extract_similar_variable_to_the_name_of_a_nested_parameter(self):
+        code = dedent("""\
+            def f():
+                a = 1 + 2
+                def g(helper):
+                    return 1 + 2
+        """)
+        start = code.index("1 + 2")
+        end = start + len("1 + 2")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_variable(code, start, end, "helper", similar=True)
+
+    def test_extract_similar_with_a_name_in_an_unrelated_function(self):
+        code = dedent("""\
+            def f(a):
+                return a + 1
+            def g(helper):
+                return helper
+        """)
+        start = code.index("a + 1")
+        end = start + len("a + 1")
+        refactored = self.do_extract_method(code, start, end, "helper", similar=True)
+        expected = dedent("""\
+            def f(a):
+                return helper(a)
+
+            def helper(a):
+                return a + 1
+            def g(helper):
+                return helper
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_similar_method_with_the_name_of_a_parameter(self):
+        code = dedent("""\
+            class AClass(object):
+                def f(self, a):
+                    return a + 1
+                def g(self, a, helper):
+                    return a + 1
+        """)
+        start = code.index("a + 1")
+        end = start + len("a + 1")
+        refactored = self.do_extract_method(code, start, end, "helper", similar=True)
+        expected = dedent("""\
+            class AClass(object):
+                def f(self, a):
+                    return self.helper(a)
+
+                def helper(self, a):
+                    return a + 1
+                def g(self, a, helper):
+                    return self.helper(a)
+        """)
+        self.assertEqual(expected, refactored)
+
     def test_extract_variable_to_an_existing_parameter_name(self):
         code = dedent("""\
             def a_func(a, b):
