@@ -538,7 +538,8 @@ class _PatchingASTWalker:
         self._handle(node, children, eat_parens=True)
 
     def _comprehension(self, node):
-        children = ["for", node.target, "in", node.iter]
+        children = ["async"] if node.is_async else []
+        children.extend(["for", node.target, "in", node.iter])
         for if_ in node.ifs:
             children.extend(["if", if_])
         self._handle(node, children)
