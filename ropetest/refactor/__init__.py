@@ -808,6 +808,62 @@ class EncapsulateFieldTest(unittest.TestCase):
         """)
         self.assertEqual(expected, self.mod1.read())
 
+    def _assert_usage_changed(self, code, expected):
+        self.mod1.write(code)
+        self.mod.write(self.a_class)
+        self._encapsulate(self.mod, self.mod.read().index("attr") + 1)
+        self.assertEqual(expected, self.mod1.read())
+
+    def test_augmented_assignment_groups_value_only_if_needed(self):
+        code = dedent("""\
+            import mod
+            a_var = mod.A()
+            a_var.attr *= 1 + 2
+            a_var.attr -= 1 - 2
+            a_var.attr += 2 * 3
+            a_var.attr *= (1 + 2)
+            a_var.attr *= a_var.attr + 1
+            a_var.attr += 1 if a_var.attr else 2
+            a_var.attr = 1 if a_var.attr else 2
+        """)
+        expected = dedent("""\
+            import mod
+            a_var = mod.A()
+            a_var.set_attr(a_var.get_attr() * (1 + 2))
+            a_var.set_attr(a_var.get_attr() - (1 - 2))
+            a_var.set_attr(a_var.get_attr() + 2 * 3)
+            a_var.set_attr(a_var.get_attr() * (1 + 2))
+            a_var.set_attr(a_var.get_attr() * (a_var.get_attr() + 1))
+            a_var.set_attr(a_var.get_attr() + (1 if a_var.get_attr() else 2))
+            a_var.set_attr(1 if a_var.get_attr() else 2)
+        """)
+        self._assert_usage_changed(code, expected)
+
+    def test_augmented_assignment_keeps_trailing_comment(self):
+        code = dedent("""\
+            import mod
+            a_var = mod.A()
+            a_var.attr += 1  # one
+            a_var.attr *= 1 + 2  # two # three
+            a_var.attr += "# literal"
+            a_var.attr += "# literal"  # comment
+            a_var.attr *= (  # inner
+                1 + 2
+            ) + 3  # outer
+        """)
+        expected = dedent("""\
+            import mod
+            a_var = mod.A()
+            a_var.set_attr(a_var.get_attr() + 1)  # one
+            a_var.set_attr(a_var.get_attr() * (1 + 2))  # two # three
+            a_var.set_attr(a_var.get_attr() + "# literal")
+            a_var.set_attr(a_var.get_attr() + "# literal")  # comment
+            a_var.set_attr(a_var.get_attr() * ((  # inner
+                1 + 2
+            ) + 3))  # outer
+        """)
+        self._assert_usage_changed(code, expected)
+
     def test_changing_occurrences_inside_the_class(self):
         new_class = (
             self.a_class + "\n" "    def a_func(self):\n" "        self.attr = 1\n"
