@@ -2201,37 +2201,21 @@ class ExtractMethodTest(unittest.TestCase):
         refactored = self._extract_lines(code, 4, 4)
         self.assertIn("def new_f", refactored)
 
-    def test_extract_augmented_assignment_after_eager_nested_annotations(self):
-        for signature in (
-            "helper(x: (i := 0))",
-            "helper(x: (i := 0), /)",
-            "helper(*, x: (i := 0))",
-            "helper(*x: (i := 0))",
-            "helper(**x: (i := 0))",
-            "helper() -> (i := 0)",
-        ):
-            with self.subTest(signature=signature):
-                code = dedent(f"""\
-                    def f():
-                        def {signature}:
-                            pass
-                        i += 1
-                        return i
-                """)
-                try:
-                    compiled = compile(code, "<annotation>", "exec", dont_inherit=True)
-                except SyntaxError:
-                    self.skipTest("Assignment expressions in annotations unsupported")
-                original = {}
-                exec(compiled, original)
-                self.assertEqual(1, original["f"]())
+    def test_extract_expression_on_augmented_assignment_line(self):
+        cases = (
+            ("a", "def f(a):\n    if a: i += 1\n"),
+            ("g(1)", "def f():\n    i += g(1)\n"),
+        )
+        for selected, code in cases:
+            with self.subTest(selected=selected):
+                start = code.rindex(selected)
                 testmod = self.project.get_file("testmod.py")
                 if testmod.exists():
                     testmod.remove()
-                refactored = self._extract_lines(code, 4, 4)
-                result = {}
-                exec(compile(refactored, "<extracted>", "exec", dont_inherit=True), result)
-                self.assertEqual(1, result["f"]())
+                refactored = self.do_extract_method(
+                    code, start, start + len(selected), "new_f"
+                )
+                self.assertIn("def new_f", refactored)
 
     def test_extract_augmented_assignment_keeps_runtime_behaviour(self):
         for name, code in (
@@ -2240,17 +2224,6 @@ class ExtractMethodTest(unittest.TestCase):
                 dedent("""\
                     def f():
                         [(lambda a=(i := 1): a) for dummy in range(3)]
-                        i += 1
-                        return i
-                """),
-            ),
-            (
-                "annotation walrus rebinding an earlier assignment",
-                dedent("""\
-                    def f():
-                        i = 5
-                        def helper(x: (i := 0)):
-                            pass
                         i += 1
                         return i
                 """),

@@ -603,12 +603,18 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
         node = _parse_text(body)
         info_collector.visit(node)
         if not self.info.global_:
-            self._check_for_unbound_augmented_assignments(node, start_line, end_line)
+            scope_start = self.info.scope_region[0]
+            self._check_for_unbound_augmented_assignments(
+                node,
+                body,
+                self.info.region[0] - scope_start,
+                self.info.region[1] - scope_start,
+            )
         return info_collector
 
     @staticmethod
-    def _check_for_unbound_augmented_assignments(node, start_line, end_line):
-        names = _find_unbound_augmented_assignments(node, start_line, end_line)
+    def _check_for_unbound_augmented_assignments(node, source, start, end):
+        names = _find_unbound_augmented_assignments(node, source, start, end)
         if names:
             raise RefactoringError(
                 "Cannot extract: {} {} augmented but never assigned in the "
@@ -875,14 +881,6 @@ class _FunctionInformationCollector(ast.RopeNodeVisitor):
                 self.visit(child)
         else:
             self._written_variable(node.name, node.lineno)
-            for annotation in _iter_function_annotations(node):
-                if annotation.lineno < self.start:
-                    # Eager annotations can establish inputs to the region.
-                    # Do not descend into nested lexical scopes.
-                    bindings = _OwnScopeBindingFinder()
-                    bindings.visit(annotation)
-                    for name in sorted(bindings.bound):
-                        self._written_variable(name, annotation.lineno)
             visitor = _VariableReadsAndWritesFinder()
             for child in node.body:
                 visitor.visit(child)
@@ -1007,7 +1005,7 @@ class _FunctionInformationCollector(ast.RopeNodeVisitor):
             self.loop_depth -= 1
 
 
-def _find_unbound_augmented_assignments(node, start, end):
+def _find_unbound_augmented_assignments(node, source, start, end):
     """Find names that the region only ever augments, never binds
 
     Return the names that are the target of an augmented assignment
@@ -1030,10 +1028,20 @@ def _find_unbound_augmented_assignments(node, start, end):
     if finder.star_import:
         return []
     names = []
-    for name, lineno in finder.augmented:
+    source_lines = codeanalyze.SourceLinesAdapter(source)
+    for name, augmented in finder.augmented:
         if name in finder.bound or name in names:
             continue
-        if start <= lineno <= end:
+        line_start = source_lines.get_line_start(augmented.lineno)
+        line = source[line_start : source_lines.get_line_end(augmented.lineno)]
+        line_bytes = line.encode()
+        augmented_start = line_start + len(
+            line_bytes[: augmented.col_offset].decode()
+        )
+        augmented_end = line_start + len(
+            line_bytes[: augmented.end_col_offset].decode()
+        )
+        if start <= augmented_start and augmented_end <= end:
             names.append(name)
     return names
 
@@ -1074,10 +1082,6 @@ class _OwnScopeBindingFinder(ast.NodeVisitor):
             for default in node.args.defaults + node.args.kw_defaults:
                 if default is not None:
                     self.visit(default)
-            # An eager annotation can bind a name in the enclosing scope.
-            # This is a possible binding, not a runtime guarantee.
-            for annotation in _iter_function_annotations(node):
-                self.visit(annotation)
 
     def visit_Name(self, node):
         if not isinstance(node.ctx, ast.Load):
@@ -1085,7 +1089,7 @@ class _OwnScopeBindingFinder(ast.NodeVisitor):
 
     def visit_AugAssign(self, node):
         if isinstance(node.target, ast.Name):
-            self.augmented.append((node.target.id, node.target.lineno))
+            self.augmented.append((node.target.id, node))
         else:
             self.visit(node.target)
         self.visit(node.value)
@@ -1159,20 +1163,6 @@ class _OwnScopeBindingFinder(ast.NodeVisitor):
         if node.rest:
             self.bound.add(node.rest)
         self.generic_visit(node)
-
-
-def _iter_function_annotations(node):
-    arguments = node.args
-    for arg in (
-        list(getattr(arguments, "posonlyargs", []))
-        + arguments.args
-        + arguments.kwonlyargs
-        + [arguments.vararg, arguments.kwarg]
-    ):
-        if arg is not None and arg.annotation is not None:
-            yield arg.annotation
-    if node.returns is not None:
-        yield node.returns
 
 
 def _get_argnames(arguments):
