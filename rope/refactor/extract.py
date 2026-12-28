@@ -387,6 +387,7 @@ class _ExtractPerformer:
     def _find_matches(self, collector):
         regions = self._where_to_search()
         finder = similarfinder.SimilarFinder(self.info.pymodule)
+        hidden_nodes = self._find_nodes_not_seeing_variable()
         matches = []
         for start, end in regions:
             region_matches = finder.get_matches(
@@ -398,10 +399,33 @@ class _ExtractPerformer:
                 if self.info.one_line and self._is_assignment(region_match):
                     continue
                 start, end = region_match.get_region()
+                if (
+                    hidden_nodes
+                    and region_match.ast in hidden_nodes
+                    and (start, end) != self.info.region
+                ):
+                    continue
                 if last_match_end < start:
                     matches.append(region_match)
                     last_match_end = end
         collector.matches = matches
+
+    def _find_nodes_not_seeing_variable(self):
+        """Nodes of a class body which cannot use a variable defined in it
+
+        Unlike function scopes, class scopes are not visible in the scopes
+        nested in them.
+        """
+        if (
+            not self.info.variable
+            or self.info.make_global
+            or self.info.scope.get_kind() != "Class"
+        ):
+            return set()
+        finder = _NestedScopeNodesFinder()
+        for child in self.info.scope.pyobject.get_ast().body:
+            finder.visit(child)
+        return finder.nodes
 
     @staticmethod
     def _is_assignment(region_match):
@@ -456,6 +480,43 @@ class _ExtractPerformer:
         collector.body_pattern = parts.get_body_pattern()
         collector.replacement_pattern = parts.get_replacement_pattern()
         collector.checks = parts.get_checks()
+
+
+class _NestedScopeNodesFinder(ast.RopeNodeVisitor):
+    """Collects the nodes which run in a scope nested in the visited nodes
+
+    Decorators, base classes, default values and the first iterable of a
+    comprehension run in the enclosing scope, so they are not collected.
+    """
+
+    def __init__(self):
+        self.nodes = set()
+
+    def _collect(self, nodes):
+        for node in nodes:
+            self.nodes.update(ast.walk(node))
+
+    def _visit_definition(self, node):
+        self._collect(node.body)
+        for name, value in ast.iter_fields(node):
+            if name != "body":
+                for child in value if isinstance(value, list) else [value]:
+                    if isinstance(child, ast.AST):
+                        self.visit(child)
+
+    _FunctionDef = _AsyncFunctionDef = _ClassDef = _visit_definition
+
+    def _Lambda(self, node):
+        self._collect([node.body])
+        self.visit(node.args)
+
+    def _visit_comprehension(self, node):
+        first_iterable = node.generators[0].iter
+        in_enclosing_scope = set(ast.walk(first_iterable))
+        self.nodes.update(set(ast.walk(node)) - in_enclosing_scope - {node})
+        self.visit(first_iterable)
+
+    _ListComp = _SetComp = _DictComp = _GeneratorExp = _visit_comprehension
 
 
 class _DefinitionLocationFinder:
