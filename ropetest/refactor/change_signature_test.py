@@ -396,8 +396,7 @@ class ChangeSignatureTest(unittest.TestCase):
             self.mod.read(),
         )
 
-    # XXX: What to do here for star args?
-    def xxx_test_removing_arguments_star_args3(self):
+    def test_removing_arguments_star_args_with_unpacked_call(self):
         self.mod.write(dedent("""\
             def a_func(p1, *args):
                 pass

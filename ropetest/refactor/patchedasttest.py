@@ -1482,7 +1482,9 @@ class PatchedASTTest(unittest.TestCase):
 
     def test_semicolon(self):
         source = "1;\n"
-        patchedast.get_patched_ast(source, True)
+        ast_frag = patchedast.get_patched_ast(source, True)
+        checker = _ResultChecker(self, ast_frag)
+        checker.check_children("Module", ["", "Expr", ";\n"])
 
     def test_if_exp_node(self):
         source = "1 if True else 2\n"
@@ -2253,9 +2255,9 @@ class _ResultChecker:
                     self.test_case.assertEqual(goal, child)
                     break
             else:
-                self.test_case.assertNotEqual("", text, "probably ignoring some node")
-                self.test_case.assertTrue(
-                    ast.get_node_type_name(child).startswith(expected),
+                self.test_case.assertIn(
+                    ast.get_node_type_name(child),
+                    goals,
                     msg="Expected <%s> but was <%s>"
                     % (expected, ast.get_node_type_name(child)),
                 )

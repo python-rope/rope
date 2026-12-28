@@ -49,7 +49,7 @@ class TestImportPrefs:
     def test_preferred_import_style_is_normal_import_takes_precedence_over_prefer_module_from_imports(self, project):
         pref = Prefs(
             prefer_module_from_imports=True,
-            imports=ImportPrefs(preferred_import_style="normal_import"),
+            imports=ImportPrefs(preferred_import_style="normal-import"),
         )
         assert get_preferred_import_style(pref) == ImportStyle.normal_import
 
@@ -2129,7 +2129,7 @@ class ImportUtilsTest(unittest.TestCase):
 
                 print(var1, var2)
             """),
-            self.import_tools.expand_stars(pymod, lambda stmt: False),
+            self.import_tools.froms_to_imports(pymod, lambda stmt: False),
         )
         self.assertEqual(
             dedent("""\

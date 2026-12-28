@@ -73,8 +73,8 @@ class DOATest(unittest.TestCase):
         payload = base64.b64encode(digest) + b":" + pickled_data + b"\n"
         received_objs = self.try_CVE_2014_3539_exploit(receiver, payload)
 
-        # Make sure the exploit did not run
-        self.assertEqual(1, len(received_objs))
+        # Make sure the correctly signed object was received intact
+        self.assertEqual(["def foo():\n    return 123\n"], received_objs)
 
     def test_compare_digest_compat(self):
         self.assertTrue(doa._compat_compare_digest("", ""))

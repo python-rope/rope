@@ -1733,7 +1733,7 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
         )
 
     def test_multi_byte_strs_and_renaming(self):
-        s = "{LATIN SMALL LETTER I WITH DIAERESIS}" * 4
+        s = "\N{LATIN SMALL LETTER I WITH DIAERESIS}" * 4
         code = "# -*- coding: utf-8 -*-\n# " + s + "\na = 1\nprint(2 + a + 2)\n"
         refactored = self._local_rename(code, code.rindex("a"), "b")
         self.assertEqual(
@@ -1856,9 +1856,9 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
         self.assertEqual("import new_json.utils.a as stdlib_json_utils\n", mod2.read())
 
     def test_rename_refuses_renaming_to_python_keyword(self):
-        with self.assertRaises(
+        with self.assertRaisesRegex(
             exceptions.RefactoringError,
-            msg="Invalid refactoring target name. 'class' is a Python keyword.",
+            r"Invalid refactoring target name\. 'class' is a Python keyword\.",
         ):
             self._local_rename("a_var = 20\n", 2, "class")
 

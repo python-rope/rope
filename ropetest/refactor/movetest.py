@@ -910,7 +910,7 @@ class MoveRefactoringTest(unittest.TestCase):
             my_var = destination_pkg_root.origin_module.a_var
         """)
         self.assertEqual(expected, self.mod2.read())
-        self.assertTrue(self.destination_pkg_root.get_child("origin_module.py") is not None)
+        self.assertTrue(self.destination_pkg_root.has_child("origin_module.py"))
 
     def test_moving_resources_using_move_module_for_packages(self) -> None:
         self.mod1.write(dedent("""\
@@ -921,7 +921,7 @@ class MoveRefactoringTest(unittest.TestCase):
             import destination_pkg_root.pkg
             my_pkg = destination_pkg_root.pkg""")
         self.assertEqual(expected, self.mod1.read())
-        self.assertTrue(self.destination_pkg_root.get_child("pkg") is not None)
+        self.assertTrue(self.destination_pkg_root.has_child("pkg"))
 
     def test_moving_resources_using_move_module_for_init_dot_py(self) -> None:
         self.mod1.write(dedent("""\
@@ -935,7 +935,7 @@ class MoveRefactoringTest(unittest.TestCase):
                 my_pkg = destination_pkg_root.pkg"""),
             self.mod1.read(),
         )
-        self.assertTrue(self.destination_pkg_root.get_child("pkg") is not None)
+        self.assertTrue(self.destination_pkg_root.has_child("pkg"))
 
     def test_moving_module_and_star_imports(self) -> None:
         self.origin_module.write("a_var = 1")

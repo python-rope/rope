@@ -120,6 +120,14 @@ class RestructureTest(unittest.TestCase):
         self.project.do(refactoring.get_changes())
         self.assertEqual("a = 1 * 2\n", self.mod.read())
 
+    def test_using_make_checking_builtin_types_not_matching(self):
+        self.mod.write("a = 1 + 1\n")
+        refactoring = restructure.Restructure(
+            self.project, "${i} + ${i}", "${i} * 2", args={"i": "type=__builtin__.str"}
+        )
+        self.project.do(refactoring.get_changes())
+        self.assertEqual("a = 1 + 1\n", self.mod.read())
+
     def test_auto_indentation_when_no_indentation(self):
         self.mod.write("a = 2\n")
         refactoring = restructure.Restructure(

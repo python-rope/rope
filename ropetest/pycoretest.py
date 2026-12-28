@@ -184,8 +184,7 @@ class PyCoreTest(unittest.TestCase):
             sample_function.get_object().get_param_names(),
         )
 
-    # FIXME: Not found modules
-    def xxx_test_not_found_module_is_module(self):
+    def test_not_found_module_is_module(self):
         code = "import doesnotexist\n"
         mod = libutils.get_string_module(self.project, code)
         self.assertEqual(
@@ -710,10 +709,9 @@ class PyCoreTest(unittest.TestCase):
         self.assertIn("unknown encoding", str(caught.exception))
 
     def test_holding_error_location_information(self):
-        try:
+        with self.assertRaises(exceptions.ModuleSyntaxError) as caught:
             libutils.get_string_module(self.project, "xyx print\n")
-        except exceptions.ModuleSyntaxError as e:
-            self.assertEqual(1, e.lineno)
+        self.assertEqual(1, caught.exception.lineno)
 
     def test_no_exceptions_on_module_encoding_problems(self):
         mod = testutils.create_module(self.project, "mod")

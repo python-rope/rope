@@ -1059,8 +1059,7 @@ class NewStaticOITest(unittest.TestCase):
                     return p
             class B(object):
                 pass
-            b = B()
-            b.f()
+            A.f(B())
         """)
         self.mod.write(code)
         self.pycore.analyze_module(self.mod)

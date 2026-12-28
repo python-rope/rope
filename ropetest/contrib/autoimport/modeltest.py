@@ -23,6 +23,10 @@ class CreateTableTestMixin:
 
     def test_create_table(self, empty_db):
         self.model_class.create_table(empty_db)
+        tables = empty_db.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        ).fetchall()
+        assert tables == [(self.model_class.table_name,)]
 
 
 class TestNameModel(CreateTableTestMixin):

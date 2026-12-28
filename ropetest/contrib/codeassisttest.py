@@ -31,7 +31,7 @@ class CodeAssistTest(unittest.TestCase):
         return code_assist(self.project, code, offset, **args)
 
     def test_simple_assist(self):
-        self._assist("", 0)
+        self.assertTrue(self._assist("", 0))
 
     def test_unknown_source_encoding_reports_module_syntax_error(self):
         with self.assertRaises(exceptions.ModuleSyntaxError):
@@ -721,7 +721,9 @@ class CodeAssistTest(unittest.TestCase):
                 pass
             my_""")
         result = self._assist(code)
-        proposals = sorted_proposals(result, typepref=["function"])  # noqa
+        proposals = sorted_proposals(result, typepref=["function"])
+        # types missing from ``typepref`` are dropped
+        self.assertEqual(["my_global_func"], [p.name for p in proposals])
 
     def test_get_pydoc_unicode(self):
         src = dedent('''\
@@ -827,7 +829,9 @@ class CodeAssistTest(unittest.TestCase):
             s = "hey"
             s.replace()
         """)
-        doc = get_doc(self.project, src, src.rindex("replace") + 1)  # noqa
+        doc = get_doc(self.project, src, src.rindex("replace") + 1)
+        self.assertIsNotNone(doc)
+        self.assertIn("replace", doc)
 
     def test_proposing_variables_defined_till_the_end_of_scope(self):
         code = dedent("""\
@@ -931,7 +935,8 @@ class CodeAssistTest(unittest.TestCase):
             except:
                 pass
         """)
-        result = self._assist(code, code.index("."), maxfixes=1)  # noqa
+        result = self._assist(code, code.index("."), maxfixes=1)
+        self.assert_completion_in_result("range", "builtin", result)
 
     def test_nested_blocks(self):
         code = dedent("""\
@@ -954,7 +959,8 @@ class CodeAssistTest(unittest.TestCase):
         code = dedent("""\
             f = 1
             f(p""")
-        result = self._assist(code)  # noqa
+        result = self._assist(code)
+        self.assert_completion_not_in_result("p=", "parameter_keyword", result)
 
     def test_proposing_function_keywords_when_calling_extra_spaces(self):
         code = dedent("""\
@@ -1017,7 +1023,7 @@ class CodeAssistTest(unittest.TestCase):
                 pass
         """)
         result = self._assist(code, code.rindex("myv") + 3)
-        self.assert_completion_not_in_result("myvar", "local", result)
+        self.assert_completion_in_result("myvar", "global", result)
 
     def test_codeassist_before_line_indents_in_a_blank_line(self):
         code = dedent("""\
@@ -1028,7 +1034,7 @@ class CodeAssistTest(unittest.TestCase):
                 pass
         """)
         result = self._assist(code, code.rindex("    ") + 4)
-        self.assert_completion_not_in_result("myvar", "local", result)
+        self.assert_completion_in_result("myvar", "global", result)
 
     def test_simple_get_calltips(self):
         src = dedent("""\
