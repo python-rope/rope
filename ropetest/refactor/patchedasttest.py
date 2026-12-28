@@ -1098,10 +1098,21 @@ class PatchedASTTest(unittest.TestCase):
                 for part in parts if part
             }
         """)
-        tree = patchedast.get_patched_ast(source, True)
-        comp = tree.body[0].value
-        self.assertEqual(patchedast.write_ast(comp), source.rstrip())
-        start, end = patchedast.node_region(comp.key)
+        ast_frag = patchedast.get_patched_ast(source, True)
+        checker = _ResultChecker(self, ast_frag)
+        checker.check_region("DictComp", 0, len(source) - 1)
+        checker.check_children(
+            "DictComp",
+            ["{", "\n    ", "**", "(", "BinOp", ")\n    ", "comprehension", "\n", "}"]
+        )
+        checker.check_children(
+            "comprehension",
+            ["for", " ", "Name", " ", "in", " ", "Name", " ", "if", " ", "Name"],
+        )
+
+        key = "part | defaults"
+        start, end = source.index(key), source.index(key) + len(key)
+        checker.check_region("BinOp", start, end)
         self.assertEqual(source[start:end], "part | defaults")
 
     def test_ext_slice_node(self):
