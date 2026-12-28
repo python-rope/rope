@@ -1426,6 +1426,10 @@ directly contains a Python package, Rope searches the root first, then a
 sibling ``src/`` directory if it exists and is not itself a package. Other
 directories alongside a root-level package are not searched automatically.
 
+If there is no package directly in the project root, Rope looks through the
+subdirectories as well, and uses each folder that directly contains Python
+packages or modules. It does not look below a folder that contains packages.
+
 Use the ``source_folders`` project setting to add source folders for other
 layouts or to give a folder priority over automatically discovered ones.
 You can also extend the Python path using the ``python_path`` setting.

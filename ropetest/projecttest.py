@@ -622,6 +622,23 @@ class ProjectTest(unittest.TestCase):
 
         self.assertEqual([self.project.root], self.project.get_source_folders())
 
+    def test_custom_source_folder_is_not_repeated_with_root_package(self):
+        testutils.create_package(self.project, "root_package")
+        src = self.project.root.create_folder("src")
+        testutils.create_package(self.project, "src_package", src)
+        project = Project(self.project.address, source_folders=["src"])
+
+        self.assertEqual(
+            [project.get_resource("src"), project.root], project.get_source_folders()
+        )
+
+    def test_custom_source_folder_is_not_repeated_without_root_package(self):
+        src = self.project.root.create_folder("src")
+        testutils.create_package(self.project, "src_package", src)
+        project = Project(self.project.address, source_folders=["src"])
+
+        self.assertEqual([project.get_resource("src")], project.get_source_folders())
+
     def test_multi_source_folders(self):
         src = self.project.root.create_folder("src")
         package = src.create_folder("package")
