@@ -892,6 +892,27 @@ class LocalToFieldTest(unittest.TestCase):
         with self.assertRaises(RefactoringError):
             LocalToField(self.project, self.mod, code.index("g ="))
 
+    def test_constructor_rejects_a_name_bound_only_by_a_walrus(self):
+        code = dedent("""\
+            class A:
+                def method(self):
+                    if (value := 1):
+                        return value
+        """)
+        self.mod.write(code)
+        with self.assertRaises(RefactoringError):
+            LocalToField(self.project, self.mod, code.index("value"))
+
+    def test_constructor_rejects_an_annotation_without_a_value(self):
+        code = dedent("""\
+            class A:
+                def method(self):
+                    value: int
+        """)
+        self.mod.write(code)
+        with self.assertRaises(RefactoringError):
+            LocalToField(self.project, self.mod, code.index("value"))
+
     def test_constructor_rejects_an_unresolved_name(self):
         code = dedent("""\
             class A:

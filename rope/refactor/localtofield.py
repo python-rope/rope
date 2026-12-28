@@ -48,7 +48,7 @@ class LocalToField:
         if not isinstance(pyname, pynames.AssignedName):
             return None
         pymodule, lineno = pyname.get_definition_location()
-        if pymodule is None:
+        if pymodule is None or lineno is None:
             return None
         holding_scope = pymodule.get_scope().get_inner_scope_for_line(lineno)
         parent = holding_scope.parent
