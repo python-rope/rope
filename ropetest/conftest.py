@@ -14,8 +14,9 @@ def session_venv(tmpdir_factory):
     path = tmpdir_factory.mktemp("venv")
     venv_path = pathlib.Path(path)
 
-    # Like `python -m venv`: a copied interpreter of a relocatable build (e.g.
-    # Python 3.10 installed by uv) cannot find its standard library.
+    # Like `python -m venv`. When the tests run inside a virtualenv of a
+    # relocatable build (e.g. Python 3.10 installed by uv), a copied
+    # interpreter cannot find its standard library.
     builder = EnvBuilder(with_pip=True, symlinks=(os.name != "nt"))
     builder.create(venv_path)
 
@@ -107,3 +108,17 @@ def external_fixturepkg(session_venv, session_venv_python_executable):
     ])
     yield
     check_call([session_venv_python_executable, "-m", "pip", "uninstall", "--yes", "external-fixturepkg"])
+
+
+@pytest.fixture(scope="session")
+def compiled_fixturepkg(session_venv, session_venv_python_executable):
+    check_call([
+        session_venv_python_executable,
+        "-m",
+        "pip",
+        "install",
+        "--force-reinstall",
+        "ropetest-package-fixtures/compiled_fixturepkg/dist/compiled_fixturepkg-1.0.0-py3-none-any.whl",
+    ])
+    yield
+    check_call([session_venv_python_executable, "-m", "pip", "uninstall", "--yes", "compiled-fixturepkg"])
