@@ -45,7 +45,7 @@ class _BadAccessFinder(ast.RopeNodeVisitor):
         self.errors = []
 
     def _Name(self, node):
-        if isinstance(node.ctx, (ast.Store, ast.Param)):
+        if isinstance(node.ctx, ast.Store):
             return
         scope = self.scope.get_inner_scope_for_line(node.lineno)
         pyname = scope.lookup(node.id)

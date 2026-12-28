@@ -1,4 +1,4 @@
-from rope.base import ast, builtins, evaluate, pyobjects
+from rope.base import ast, builtins, evaluate, pynames, pyobjects
 from rope.refactor import occurrences, patchedast
 
 
@@ -150,6 +150,8 @@ class _CheckObject:
             return evaluate.eval_node(scope, expression)
 
     def _evaluate(self, code):
+        if isinstance(code, pyobjects.PyDefinedObject):
+            return pynames.DefinedName(code)
         attributes = code.split(".")
         pyname = None
         if attributes[0] in ("__builtin__", "__builtins__"):

@@ -112,6 +112,15 @@ Follow the instructions on GitHub_ on how to setup Git and fork the
 `python-rope/rope`_ repository. Once your changes are ready, send a
 `pull request`_ for review.
 
+Every pull request should add a changelog entry, a file in
+``changelog.d/`` named after the issue or pull request number. To
+create it, run::
+
+    python bin/changelog.py 1234
+
+See ``changelog.d/README.md`` for details. Please do not edit
+``CHANGELOG.md`` directly.
+
 
 Programming Style
 -----------------

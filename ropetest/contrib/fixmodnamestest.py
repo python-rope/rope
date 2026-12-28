@@ -22,6 +22,14 @@ class FixModuleNamesTest(unittest.TestCase):
         self.assertFalse(mod.exists())
         self.assertTrue(self.project.get_resource("_od.py").exists())
 
+    def test_preview_does_not_rename_modules_when_history_is_disabled(self):
+        self.project.set("max_history_items", 0)
+        mod = create_module(self.project, "xod")
+        changes = FixModuleNames(self.project).get_changes(_fixer)
+        self.assertTrue(mod.exists())
+        self.project.do(changes)
+        self.assertTrue(self.project.get_file("_od.py").exists())
+
     def test_packages_module_renaming(self):
         pkg = create_package(self.project, "xkg")
         self.project.do(FixModuleNames(self.project).get_changes(_fixer))
