@@ -76,7 +76,10 @@ class _ExtractRefactoring:
 
     def _get_similar_occurrences(self, global_=False, kind=None):
         """Return the number of regions similar extraction would affect."""
-        info = self._create_info("", similar=True, global_=global_, kind=kind)
+        # The name is not used in the result, but `self.<name>()` has to parse.
+        info = self._create_info(
+            "rope_placeholder_", similar=True, global_=global_, kind=kind
+        )
         return len(_ExtractPerformer(info)._collect_matches().matches)
 
     def _create_info(self, extracted_name, similar, global_, kind):

@@ -1463,6 +1463,64 @@ class ExtractMethodTest(unittest.TestCase):
 
         self.assertEqual(2, extractor._get_similar_occurrences())
 
+    def test_get_similar_occurrences_in_instance_method(self):
+        code = dedent("""\
+            class C:
+                def f(self):
+                    return 1 + 2
+
+                def g(self):
+                    return 1 + 2
+        """)
+        testmod = testutils.create_module(self.project, "testmod")
+        testmod.write(code)
+        start = code.index("1 + 2")
+        extractor = extract.ExtractMethod(
+            self.project, testmod, start, start + len("1 + 2")
+        )
+
+        self.assertEqual(2, extractor._get_similar_occurrences())
+
+    def test_get_similar_occurrences_in_static_method(self):
+        code = dedent("""\
+            class C:
+                @staticmethod
+                def f():
+                    return 1 + 2
+
+                @staticmethod
+                def g():
+                    return 1 + 2
+        """)
+        testmod = testutils.create_module(self.project, "testmod")
+        testmod.write(code)
+        start = code.index("1 + 2")
+        extractor = extract.ExtractMethod(
+            self.project, testmod, start, start + len("1 + 2")
+        )
+
+        self.assertEqual(2, extractor._get_similar_occurrences())
+
+    def test_get_similar_occurrences_in_class_method(self):
+        code = dedent("""\
+            class C:
+                @classmethod
+                def f(cls):
+                    return 1 + 2
+
+                @classmethod
+                def g(cls):
+                    return 1 + 2
+        """)
+        testmod = testutils.create_module(self.project, "testmod")
+        testmod.write(code)
+        start = code.index("1 + 2")
+        extractor = extract.ExtractMethod(
+            self.project, testmod, start, start + len("1 + 2")
+        )
+
+        self.assertEqual(2, extractor._get_similar_occurrences())
+
     def test_get_similar_occurrences_with_no_other_matches(self):
         code = dedent("""\
             a = 1
