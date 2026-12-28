@@ -158,6 +158,37 @@ class MoveRefactoringTest(unittest.TestCase):
             b = 2
         '''))
 
+    def test_move_export_with_comment_or_backslash_before_comma(self):
+        self.mod1.write(dedent('''\
+            __all__ = [
+                "a"  # moved
+                , "b"
+            ]
+            __all__ += [
+                "a" \\
+                , "b"
+            ]
+            __all__ += [
+                "b" \\
+                , "a"
+            ]
+            a = 1
+            b = 2
+        '''))
+        self._move(self.mod1, self.mod1.read().index("a ="), self.mod2)
+        self.assertEqual(self.mod1.read(), dedent('''\
+            __all__ = [
+                "b"
+            ]
+            __all__ += [
+                "b"
+            ]
+            __all__ += [
+                "b"
+            ]
+            b = 2
+        '''))
+
     def test_move_keeps_explicit_reference_to_all(self):
         self.mod1.write(dedent('''\
             __all__ = make_exports()

@@ -853,7 +853,7 @@ def _with_parentheses(source, start, end):
         start, end = len(before) - 1, len(source) - len(after) + 1
 
 
-_ITEM_TRAILER = re.compile(r"(?P<comma>\s*,)?[ \t]*(#.*)?")
+_ITEM_TRAILER = re.compile(r"(?P<comma>(?:[\s\\]|#.*\n)*,)?[ \t]*(#.*)?")
 _LINE_JOIN = re.compile(r"[\s\\]*")
 
 
