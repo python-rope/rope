@@ -1,12 +1,16 @@
 import collections
 import numbers
 import re
+import unicodedata
 import warnings
 from itertools import chain
 
 from rope.base import ast, codeanalyze, exceptions
 
 COMMA_IN_WITH_PATTERN = re.compile(r"\(.*?\)|(,)")
+# A run of characters that can make up a name: ASCII letters, digits and
+# underscores, and any non-ASCII character.
+NAME_PATTERN = re.compile(r"[\w\u0080-\U0010ffff]+")
 
 
 def get_patched_ast(source, sorted_children=False):
@@ -374,6 +378,27 @@ class _PatchingASTWalker:
                 children.append(part)
         children.append(end_quote_char())
         self._handle(node, children)
+        self._extend_joined_string_to(node, end)
+
+    def _extend_joined_string_to(self, node, string_end):
+        """Cover concatenation parts that follow the last interpolation.
+
+        `_handle` stops at the first closing quote it finds after the last
+        `FormattedValue`, so in an implicit concatenation whose trailing parts
+        are pure literal text -- ``f"{a} one " f"#52 two"`` -- it stops at the
+        end of the part holding the interpolation.  That both understates the
+        node's region and parks the scanner inside the literal, where an
+        unescaped ``#`` reads as the start of a comment and swallows the rest
+        of the line.  `consume_string` already measured the whole
+        concatenation, so close the gap from its end offset.
+        """
+        if self.source.offset >= string_end:
+            return
+        trailing_parts = self.source[self.source.offset : string_end]
+        if self.children:
+            node.sorted_children.append(trailing_parts)
+        self.source.offset = string_end
+        node.region = (node.region[0], string_end)
 
     def _FormattedValue(self, node):
         children = []
@@ -859,7 +884,7 @@ class _Source:
     def consume(self, token, skip_comment=True):
         try:
             while True:
-                new_offset = self.source.index(token, self.offset)
+                new_offset, end = self._find_token(token)
                 if self._good_token(token, new_offset) or not skip_comment:
                     break
                 else:
@@ -868,8 +893,22 @@ class _Source:
             raise MismatchedTokenError(
                 f"Token <{token}> at {self._get_location()} cannot be matched"
             )
-        self.offset = new_offset + len(token)
+        self.offset = end
         return (new_offset, self.offset)
+
+    def _find_token(self, token):
+        start = self.source.find(token, self.offset)
+        # Python keeps names in NFKC form, so a name written with, say, the
+        # micro sign or fullwidth letters is spelled differently in the AST.
+        if token.isidentifier():
+            stop = len(self.source) if start == -1 else start
+            if not self.source[self.offset : stop].isascii():
+                for match in NAME_PATTERN.finditer(self.source, self.offset, stop):
+                    if unicodedata.normalize("NFKC", match.group()) == token:
+                        return match.span()
+        if start == -1:
+            raise ValueError(f"{token!r} not found")
+        return start, start + len(token)
 
     def consume_joined_string(self, token):
         new_offset = self.source.index(token, self.offset)
