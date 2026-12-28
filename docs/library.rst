@@ -44,8 +44,9 @@ It's good to know that:
 * Rope uses the ``.ropeproject`` folder for things like saving object
   information and loading project configurations.
 * Project preferences can be configured by passing options to the
-  constructor or in ``.ropeproject/config.py``.  See
-  :ref:`configuration:Configuration` for more information.
+  constructor, in ``pyproject.toml``, ``.ropeproject/config.py``, or globally
+  in ``pytool.toml``.  See :ref:`configuration:Configuration` for more
+  information.
 * All configurations that are available in the ``config.py`` file can
   be specified as keyword parameters to the ``Project`` constructor.
   These parameters override the ones in the ``config.py`` file.
