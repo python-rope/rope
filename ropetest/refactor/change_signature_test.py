@@ -695,6 +695,56 @@ class ChangeSignatureTest(unittest.TestCase):
                     )
                 self.assertEqual(code, self.mod.read())
 
+    def test_unresolved_chained_call_with_a_direct_receiver_edit(self):
+        code = dedent("""\
+            class Builder:
+                def __init__(self, finish):
+                    self.finish = finish
+                    self.value = 0
+                def step(self, left, right):
+                    self.value = self.value * 10 + left - right
+                    return self.finish(self)
+            obj = Builder(lambda obj: obj)
+            result = obj.step(8, 5).step(7, 3).value
+        """)
+        self.mod.write(code)
+        signature = change_signature.ChangeSignature(
+            self.project, self.mod, code.index("step")
+        )
+        with self.assertRaisesRegex(
+            rope.base.exceptions.RefactoringError, "chained call"
+        ):
+            signature.get_changes([change_signature.ArgumentReorderer([0, 2, 1])])
+        self.assertEqual(code, self.mod.read())
+
+    def test_known_call_in_arguments_of_an_unresolved_call(self):
+        code = dedent("""\
+            class Calculator:
+                def sub(self, left, right):
+                    return left - right
+            calc = Calculator()
+            def apply(other):
+                return other.sub(calc.sub(8, 5), 2)
+        """)
+        self.mod.write(code)
+        signature = change_signature.ChangeSignature(
+            self.project, self.mod, code.index("sub")
+        )
+        self.project.do(
+            signature.get_changes([change_signature.ArgumentReorderer([0, 2, 1])])
+        )
+        self.assertEqual(
+            dedent("""\
+                class Calculator:
+                    def sub(self, right, left):
+                        return left - right
+                calc = Calculator()
+                def apply(other):
+                    return other.sub(calc.sub(5, 8), 2)
+            """),
+            self.mod.read(),
+        )
+
     def test_chained_call_to_a_different_method_with_the_same_name(self):
         code = dedent("""\
             class Other:

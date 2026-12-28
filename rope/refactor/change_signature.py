@@ -342,14 +342,13 @@ class _ChangeCallsInModule:
         # call moves or removes the arguments containing them.
         calls.sort(key=lambda call: call[2])
         pending = []
-        last_nested_end = 0
         for start, opening, end, occurrence in calls:
             if opening is None:
-                # In end order, a nested edit ending after the receiver
-                # starts must be inside that receiver.
-                if last_nested_end > start:
+                # The last pending edit ends furthest to the right, whether
+                # it is a single call or already includes nested edits.
+                if pending and pending[-1][1] > start:
                     raise rope.base.exceptions.RefactoringError(
-                        "Cannot resolve a chained call after nested calls."
+                        "Cannot resolve a chained call after a receiver edit."
                     )
                 continue
             is_call = occurrence.is_called()
@@ -362,7 +361,6 @@ class _ChangeCallsInModule:
                         "Cannot change overlapping calls outside the argument list."
                     )
                 nested.add_change(left - start, right - start, replacement)
-                last_nested_end = end
             if is_call:
                 primary, pyname = occurrence.get_primary_and_pyname()
                 changed_call = self.call_changer.change_call(
