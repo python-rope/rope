@@ -1,3 +1,4 @@
+import contextlib
 import datetime
 import difflib
 import os
@@ -334,6 +335,11 @@ class _ResourceOperations:
     def write_file(self, resource, contents: Union[str, FileContent]):
         data: FileContent
         if not isinstance(contents, bytes):
+            if resource.newlines is None:
+                # Not read yet, e.g. when undoing a change from a saved history;
+                # reading finds out the file's newlines and BOM.
+                with contextlib.suppress(OSError):
+                    resource.read()
             data = rope.base.fscommands.unicode_to_file_data(
                 contents,
                 newlines=resource.newlines,

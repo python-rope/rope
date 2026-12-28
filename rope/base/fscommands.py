@@ -8,6 +8,7 @@ provided by `FileSystemCommands` class.  See `SubversionCommands` and
 """
 
 import os
+import re
 import shutil
 import subprocess
 import tokenize
@@ -218,9 +219,11 @@ def unicode_to_file_data(
 ) -> FileContent:
     assert isinstance(contents, str)
     if encoding is None:
-        encoding = read_str_coding(contents)
-        if preserve_utf8_bom and encoding == "utf-8":
+        if preserve_utf8_bom or contents.startswith("\ufeff"):
+            # The BOM wins over a conflicting coding line, as in _decode_data().
             encoding = "utf-8-sig"
+        else:
+            encoding = read_str_coding(contents)
     if encoding == "utf-8-sig":
         contents = contents.removeprefix("\ufeff")
     if newlines and newlines != "\n":
@@ -257,7 +260,18 @@ def _decode_data(data, encoding):
 
 
 def read_str_coding(source):
+    """Return the encoding given by the BOM or the coding line, else UTF-8
+
+    Raise `SyntaxError` if the encoding is unknown or conflicts with the BOM.
+    """
     if isinstance(source, str):
-        source = source.encode("utf-8")
-    encoding, _ = tokenize.detect_encoding(BytesIO(source).readline)
+        header = "\n".join(source.split("\n", 2)[:2]).encode("utf-8", "replace")
+    else:
+        header = b"\n".join(source.split(b"\n", 2)[:2])
+    # Some Python versions reject lines that are not valid UTF-8 even if there
+    # is a coding line, and all of them reject null bytes.  Neither can be a
+    # part of the coding line's encoding name, so hide them.
+    bom = BOM_UTF8 if header.startswith(BOM_UTF8) else b""
+    header = bom + re.sub(rb"[\0\x80-\xff]", b"?", header[len(bom) :])
+    encoding, _ = tokenize.detect_encoding(BytesIO(header).readline)
     return encoding

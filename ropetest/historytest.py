@@ -440,6 +440,20 @@ class SavingHistoryTest(unittest.TestCase):
         history.undo()
         self.assertFalse(myfile.exists())
 
+    def test_undoing_saved_changes_keeps_byte_order_mark_and_newlines(self):
+        original = b"\xef\xbb\xbfx = 1\r\n"
+        self.project.set("save_history", True)
+        history = rope.base.history.History(self.project)
+        myfile = self.project.root.create_file("myfile.txt")
+        myfile.write(original)
+        history.do(rope.base.change.ChangeContents(myfile, "x = 2\n"))
+        self.assertEqual(b"\xef\xbb\xbfx = 2\r\n", myfile.read_bytes())
+        history.write()
+
+        history = rope.base.history.History(self.project)
+        history.undo()
+        self.assertEqual(original, myfile.read_bytes())
+
     def test_writing_and_reading_history2(self):
         history_file = self.project.get_file("history.pickle")  # noqa
         self.project.set("save_history", True)

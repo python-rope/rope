@@ -2138,8 +2138,15 @@ class InlineTest(unittest.TestCase):
 
     def test_inlining_variables_keeps_the_grouping_after_a_byte_order_mark(self):
         code = "\ufeffvar = 1 + 2\nresult = var * 3\n"
-        refactored = self._inline(code, code.index("var") + 1, remove=False)
-        self.assertEqual("\ufeffvar = 1 + 2\nresult = (1 + 2) * 3\n", refactored)
+        refactored = self._inline(code, code.index("var"), remove=False)
+        self.assertEqual("var = 1 + 2\nresult = (1 + 2) * 3\n", refactored)
+        self.assertEqual(refactored.encode("utf-8-sig"), self.mod.read_bytes())
+
+    def test_inlining_a_variable_on_the_first_line_keeps_the_byte_order_mark(self):
+        code = "\ufeffvar = 1 + 2\nresult = var * 3\n"
+        refactored = self._inline(code, code.index("var"))
+        self.assertEqual("result = (1 + 2) * 3\n", refactored)
+        self.assertEqual(refactored.encode("utf-8-sig"), self.mod.read_bytes())
 
     def test_inlining_variables_keeps_the_grouping_in_other_modules(self):
         self.mod.write("var = 1 + 2\n")
