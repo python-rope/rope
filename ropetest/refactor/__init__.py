@@ -1126,6 +1126,18 @@ class IntroduceParameterTest(unittest.TestCase):
             self.mod.read(),
         )
 
+    def test_preserving_fstring_default_with_unpaired_bracket(self):
+        for default in ("f'{scale})'", "f'{scale}]'", "f'[{scale}'", "f'({scale}'"):
+            with self.subTest(default=default):
+                code = f"scale = 2\ndef f(x={default}, *args):\n    return scale\n"
+                self.mod.write(code)
+                self._introduce_parameter(code.rindex("scale"), "factor")
+                self.assertEqual(
+                    f"scale = 2\ndef f(x={default}, factor=scale, *args):\n"
+                    "    return factor\n",
+                    self.mod.read(),
+                )
+
     def test_changing_function_body(self):
         code = dedent("""\
             var = 1

@@ -102,6 +102,11 @@ class IntroduceParameter:
         for token in tokenize.generate_tokens(io.StringIO(source[start:]).readline):
             if token.type in (tokenize.COMMENT, tokenize.NL):
                 continue
+            if token.type != tokenize.OP:
+                # Since Python 3.12 the literal text of an f-string is a token
+                # of its own and can look like a bracket, a comma or a star.
+                previous = None
+                continue
             row, column = token.start
             offset = lines.get_line_start(node.lineno + row - 1) + column
             if brackets == ["("] and token.string == ")":
