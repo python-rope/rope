@@ -686,8 +686,23 @@ class PatchedASTTest(unittest.TestCase):
         ast_frag = patchedast.get_patched_ast(source, True)
         checker = _ResultChecker(self, ast_frag)
         checker.check_children(
-            "arguments", ["*", "", "args", "", ",", " ", "**", "", "kwds"]
+            "arguments", ["*", "", "arg", "", ",", " ", "**", "", "arg"]
         )
+
+    def test_unannotated_variadic_parameter_regions(self):
+        for source in (
+            "def f(*args, **kwds): pass\n",
+            "lambda *args, **kwds: None\n",
+        ):
+            with self.subTest(source=source):
+                tree = patchedast.get_patched_ast(source, True)
+                statement = tree.body[0]
+                if isinstance(statement, ast.Expr):
+                    statement = statement.value
+                for param in (statement.args.vararg, statement.args.kwarg):
+                    start, end = patchedast.node_region(param)
+                    self.assertEqual(param.arg, source[start:end])
+                self.assertEqual(source, patchedast.write_ast(tree))
 
     def test_function_node(self):
         source = dedent("""\
@@ -730,7 +745,7 @@ class PatchedASTTest(unittest.TestCase):
         )
         expected_child = ast.arg.__name__
         checker.check_children(
-            "arguments", [expected_child, "", ",", " ", "**", "", "p2"]
+            "arguments", [expected_child, "", ",", " ", "**", "", expected_child]
         )
 
     def test_function_node_with_return_annotation(self):
@@ -1019,7 +1034,7 @@ class PatchedASTTest(unittest.TestCase):
         expected_child = ast.arg.__name__
         checker.check_children(
             "arguments",
-            [expected_child, "", ",", " ", expected_child, "", "=", "", "Num", "", ",", " ", "*", "", "z"],
+            [expected_child, "", ",", " ", expected_child, "", "=", "", "Num", "", ",", " ", "*", "", expected_child],
         )
 
     def test_list_node(self):

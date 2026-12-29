@@ -506,11 +506,11 @@ class _PatchingASTWalker:
         if node.vararg is not None:
             if args:
                 children.append(",")
-            children.extend(["*", node.vararg.arg])
+            children.extend(["*", node.vararg])
         if node.kwarg is not None:
             if args or node.vararg is not None:
                 children.append(",")
-            children.extend(["**", node.kwarg.arg])
+            children.extend(["**", node.kwarg])
         self._handle(node, children)
 
     def _add_args_to_children(self, children, arg, default):
