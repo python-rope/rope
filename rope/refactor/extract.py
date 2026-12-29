@@ -242,6 +242,23 @@ class _ExtractInfo:
         return scope
 
     @property
+    def new_name_scope(self):
+        """The scope in which the new function, method or variable is defined"""
+        if self.make_global:
+            return self.global_scope
+        if self.variable or self.global_:
+            return self.scope
+        if self.class_to_define_before is not None:
+            return self.class_to_define_before.parent
+        return self.scope.parent
+
+    def check_new_name_not_hidden(self, scope):
+        """Raise `RefactoringError` if `scope` cannot use the new name"""
+        # New methods are called as attributes, which local names cannot hide
+        if self.new_name_scope.get_kind() != "Class":
+            sourceutils.check_name_not_hidden(scope, self.new_name_scope, self.new_name)
+
+    @property
     def indents(self):
         return sourceutils.get_indents(self.pymodule.lines, self.region_lines[0])
 
@@ -381,6 +398,7 @@ class _ExtractPerformer:
 
     def _collect_info(self):
         extract_collector = self._collect_matches()
+        self._check_new_name_in_matches(extract_collector)
         self._find_definition_location(extract_collector)
         return extract_collector
 
@@ -402,6 +420,12 @@ class _ExtractPerformer:
                     matches.append(region_match)
                     last_match_end = end
         collector.matches = matches
+
+    def _check_new_name_in_matches(self, collector):
+        for match in collector.matches:
+            lineno = self.info.lines.get_line_number(match.get_region()[0])
+            scope = self.info.global_scope.get_inner_scope_for_line(lineno)
+            self.info.check_new_name_not_hidden(scope)
 
     @staticmethod
     def _is_assignment(region_match):
@@ -520,6 +544,7 @@ class _ExceptionalConditionChecker:
             self.one_line_conditions(info)
         else:
             self.multi_line_conditions(info)
+        self.new_name_conditions(info)
 
     def base_conditions(self, info):
         if not info.extracted.strip():
@@ -583,6 +608,10 @@ class _ExceptionalConditionChecker:
             raise RefactoringError(
                 "Extracted piece cannot contain the start of a block without the end."
             )
+
+    def new_name_conditions(self, info):
+        sourceutils.check_new_name(info.pymodule, info.new_name_scope, info.new_name)
+        info.check_new_name_not_hidden(info.scope)
 
     def _is_region_on_a_word(self, info):
         if (
