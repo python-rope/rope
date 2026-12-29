@@ -2193,6 +2193,52 @@ class RenameNewTypeTest(RenameTestMixin, unittest.TestCase):
             self._local_rename(code, code.index("other"), "renamed"),
         )
 
+    def test_rename_annotated_newtype(self):
+        code = dedent("""\
+            from typing import NewType
+            MyType: type = NewType('MyType', int)
+        """)
+        self.assertEqual(
+            dedent("""\
+                from typing import NewType
+                NewMyType: type = NewType('NewMyType', int)
+            """),
+            self._rename_my_type(code),
+        )
+
+    def test_rename_newtype_with_keyword_supertype(self):
+        code = dedent("""\
+            from typing import NewType
+            MyType = NewType('MyType', tp=int)
+        """)
+        self.assertEqual(
+            dedent("""\
+                from typing import NewType
+                NewMyType = NewType('NewMyType', tp=int)
+            """),
+            self._rename_my_type(code),
+        )
+
+    def test_rename_newtype_from_typing_extensions(self):
+        external_project = testutils.sample_project(
+            foldername="external_newtype_project"
+        )
+        self.addCleanup(testutils.remove_project, external_project)
+        external = testutils.create_module(external_project, "typing_extensions")
+        external.write("class NewType:\n    def __init__(self, name, tp):\n        pass\n")
+        self.project.prefs.add("python_path", external_project.address)
+        code = dedent("""\
+            from typing_extensions import NewType
+            MyType = NewType('MyType', int)
+        """)
+        self.assertEqual(
+            dedent("""\
+                from typing_extensions import NewType
+                NewMyType = NewType('NewMyType', int)
+            """),
+            self._rename_my_type(code),
+        )
+
 
 class RenameRefactoringWithSuperclassTest(RenameTestMixin, unittest.TestCase):
     ORIGINAL_CODE = dedent("""\
