@@ -166,6 +166,44 @@ class ObjectInferTest(unittest.TestCase):
         a_var = scope["a_var"].get_object()
         self.assertNotEqual(sample_class, a_var.get_type())
 
+    def test_set_literal(self):
+        code = dedent("""\
+            class Item:
+                pass
+            items = {Item()}
+            item = items.pop()
+        """)
+        mod = libutils.get_string_module(self.project, code)
+        self.assertIsInstance(
+            mod["items"].get_object().get_type(), rope.base.builtins.Set
+        )
+        self.assertEqual(mod["Item"].get_object(), mod["item"].get_object().get_type())
+
+    def test_set_literal_with_unpacking(self):
+        code = dedent("""\
+            class Item:
+                pass
+            values = [Item()]
+            items = {*values}
+            item = items.pop()
+        """)
+        mod = libutils.get_string_module(self.project, code)
+        self.assertIsInstance(
+            mod["items"].get_object().get_type(), rope.base.builtins.Set
+        )
+        self.assertEqual(mod["Item"].get_object(), mod["item"].get_object().get_type())
+
+    @testutils.only_for_versions_higher("3.15")
+    def test_set_literal_in_unpacked_list_comprehension(self):
+        code = dedent("""\
+            class Item:
+                pass
+            rows = [{Item()}]
+            item = [*row for row in rows][0]
+        """)
+        mod = libutils.get_string_module(self.project, code)
+        self.assertEqual(mod["Item"].get_object(), mod["item"].get_object().get_type())
+
     def test_attributed_object_inference(self):
         src = dedent("""\
             class Sample(object):
