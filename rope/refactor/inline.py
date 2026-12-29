@@ -326,7 +326,11 @@ class InlineVariable(_Inliner):
             filters.insert(0, check_aim)
         finder = occurrences.Finder(self.project, self.name, filters=filters)
         changed = rename.rename_in_module(
-            finder, self.imported, resource=resource, replace_primary=True
+            finder,
+            self.imported,
+            resource=resource,
+            replace_primary=True,
+            is_expression=True,
         )
         if changed and remove:
             changed = _remove_from(self.project, self.pyname, changed, resource)
@@ -508,6 +512,12 @@ class _DefinitionGenerator:
         call_info = functionutils.CallInfo.read(
             primary, pyname, self.definition_info, call
         )
+        if call_info.args_arg is not None or any(
+            arg.startswith("*") for arg in call_info.args
+        ):
+            raise exceptions.RefactoringError(
+                "Cannot inline calls with positional argument unpacking."
+            )
         paramdict = self.definition_params.copy()
         mapping = functionutils.ArgumentMapping(self.definition_info, call_info)
         for param_name, value in mapping.param_dict.items():
@@ -724,6 +734,7 @@ class _InlineFunctionCallsForModuleHandle:
             name = returned
             if name is None:
                 name = "None"
+            name = sourceutils.group_expression(self.source, start, end_parens, name)
             change_collector.add_change(
                 line_end,
                 end,
@@ -767,6 +778,7 @@ def _inline_variable(
         replace_primary=True,
         writes=False,
         region=region,
+        is_expression=True,
     )
     if changed_source is None:
         changed_source = pymodule.source_code

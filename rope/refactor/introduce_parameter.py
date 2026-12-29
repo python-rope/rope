@@ -65,6 +65,12 @@ class IntroduceParameter:
         )
 
     def get_changes(self, new_parameter):
+        sourceutils.check_new_name(
+            self.pymodule,
+            self.pyfunction.get_scope(),
+            new_parameter,
+            replaced=self.pyname,
+        )
         collector = codeanalyze.ChangeCollector(self.resource.read())
         parameter = f"{new_parameter}={self._get_primary()}"
         offset, text = self._parameter_insertion(parameter)

@@ -13,7 +13,7 @@ from rope.base import (
     worder,
 )
 from rope.base.change import ChangeContents, ChangeSet, MoveResource
-from rope.refactor import occurrences
+from rope.refactor import occurrences, sourceutils
 
 
 class Rename:
@@ -105,6 +105,7 @@ class Rename:
                 resources = [self.resource]
         if _is_local(self.old_pyname):
             resources = [self.resource]
+        all_project_resources = resources is None
         if resources is None:
             resources = self.project.get_python_files()
         self.validate_changes(new_name)
@@ -126,15 +127,43 @@ class Rename:
                 new_name,
                 resource=file_,
                 preserve_imports=self._get_preserved_imports(file_),
+                extra_ranges=() if docs else self._export_ranges(file_),
             )
             if new_content is not None:
                 changes.add_change(ChangeContents(file_, new_content))
             job_set.finished_job()
         if self._is_renaming_a_module():
             resource = self.old_pyname.get_object().get_resource()
-            if self._is_allowed_to_move(resources, resource):
+            if self._is_allowed_to_move(resources, resource, all_project_resources):
                 self._rename_module(resource, new_name, changes)
         return changes
+
+    def _export_ranges(self, resource):
+        """Find literal __all__ entries bound to the name being renamed."""
+        module = self.project.get_pymodule(resource)
+        source = module.source_code
+        if "__all__" not in source or self.old_name not in source:
+            return
+        names = module.get_attributes()
+        exports = names.get("__all__")
+        if not isinstance(exports, pynames.AssignedName):
+            return
+        if not occurrences.same_pyname(self.old_pyname, names.get(self.old_name)):
+            return
+
+        positions = codeanalyze.ASTLinesAdapter(source)
+        for assignment in exports.assignments:
+            value = assignment.ast_node
+            if assignment.levels or not isinstance(value, (ast.List, ast.Tuple)):
+                continue
+            for item in value.elts:
+                if not isinstance(item, ast.Constant) or item.value != self.old_name:
+                    continue
+                start, end = positions[item]
+                literal = source[start:end].rstrip("\"'")
+                if literal.endswith(self.old_name):
+                    stop = start + len(literal)
+                    yield stop - len(self.old_name), stop
 
     def _get_preserved_imports(self, resource):
         """Find imported names whose definitions are outside the project.
@@ -176,12 +205,21 @@ class Rename:
                 f"Invalid refactoring target name. '{new_name}' is a Python keyword."
             )
 
-    def _is_allowed_to_move(self, resources, resource):
+    def _is_allowed_to_move(self, resources, resource, all_project_resources=False):
         if resource.is_folder():
             try:
                 return resource.get_child("__init__.py") in resources
             except exceptions.ResourceNotFoundError:
-                return False
+                if all_project_resources:
+                    return True
+                package_files = [
+                    file
+                    for file in self.project.get_python_files()
+                    if resource.contains(file)
+                ]
+                return bool(package_files) and all(
+                    file in resources for file in package_files
+                )
         else:
             return resource in resources
 
@@ -270,8 +308,14 @@ def rename_in_module(
     reads=True,
     writes=True,
     preserve_imports=None,
+    is_expression=False,
+    extra_ranges=(),
 ):
     """Returns the changed source or `None` if there is no changes
+
+    If `is_expression` is true, `new_name` is the source of an
+    expression.  It's put in parentheses where the surrounding code would
+    otherwise regroup it.
 
     `preserve_imports` is an optional iterable of ``(offset, unaliased)``
     pairs, one for each name in a ``from`` import whose module is outside
@@ -285,12 +329,20 @@ def rename_in_module(
     ``project.get_pymodule()``) only for modules that import the renamed
     name.  Keep it lazy: building a list or dict up front would parse
     every module in the project on each rename.
+
+    `extra_ranges` is an optional iterable of ``(start, end)`` offsets
+    that are replaced with `new_name` in addition to the occurrences.
+    `Rename.get_changes()` passes the names in ``__all__``: they are
+    strings, so `occurrences_finder` does not find them.  A range must
+    not overlap an occurrence.
     """
     if resource is not None:
         source_code = resource.read()
     else:
         source_code = pymodule.source_code
     change_collector = codeanalyze.ChangeCollector(source_code)
+    for start, end in extra_ranges:
+        change_collector.add_change(start, end, new_name)
     preserved_imports = None
     for occurrence in occurrences_finder.find_occurrences(resource, pymodule):
         if replace_primary and occurrence.is_a_fixed_primary():
@@ -313,22 +365,19 @@ def rename_in_module(
                         continue
                     if source_code[start:end] != new_name:
                         replacement = source_code[start:end] + " as " + new_name
+            elif is_expression:
+                replacement = sourceutils.group_expression(
+                    source_code, start, end, new_name
+                )
             change_collector.add_change(start, end, replacement)
     return change_collector.get_changed()
 
 
 def _is_local(pyname):
+    if not isinstance(pyname, pynames.AssignedName):
+        return False
     module, lineno = pyname.get_definition_location()
     if lineno is None:
         return False
     scope = module.get_scope().get_inner_scope_for_line(lineno)
-    if isinstance(pyname, pynames.DefinedName) and scope.get_kind() in (
-        "Function",
-        "Class",
-    ):
-        scope = scope.parent
-    return (
-        scope.get_kind() == "Function"
-        and pyname in scope.get_names().values()
-        and isinstance(pyname, pynames.AssignedName)
-    )
+    return scope.get_kind() == "Function" and pyname in scope.get_names().values()
