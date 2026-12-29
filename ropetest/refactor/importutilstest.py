@@ -320,6 +320,67 @@ class ImportUtilsTest(unittest.TestCase):
         imports.remove_unused_imports()
         self.assertEqual(source, imports.get_changed_source())
 
+    @testutils.only_for_versions_higher("3.12")
+    def test_imports_used_in_type_alias_and_type_param_string_annotations(self):
+        annotations = [
+            'type T = "mod1.Baz"\n',
+            'type T = list["mod1.Baz"]\n',
+            'type T = "list[mod1.Baz]"\n',
+            "type T = mod1.Baz\n",
+            'class C:\n    type T = "mod1.Baz"\n',
+            'def f():\n    type T = "mod1.Baz"\n',
+            'type T[X: "mod1.Baz"] = list[X]\n',
+            'type T[X: ("mod1.Baz", int)] = list[X]\n',
+            'def f[X: "mod1.Baz"](x: X):\n    pass\n',
+            'async def f[X: "mod1.Baz"](x: X):\n    pass\n',
+            'class C[X: "mod1.Baz"]:\n    pass\n',
+        ]
+        for annotation in annotations:
+            with self.subTest(annotation=annotation):
+                source = "from pkg1 import mod1\n\n" + annotation
+                self.mod.write(source)
+                pymod = self.project.get_module("mod")
+                imports = self.import_tools.module_imports(pymod)
+                imports.remove_unused_imports()
+                self.assertEqual(source, imports.get_changed_source())
+
+    @testutils.only_for_versions_higher("3.13")
+    def test_imports_used_in_type_param_default_string_annotations(self):
+        annotations = [
+            'type T[X = "mod1.Baz"] = list[X]\n',
+            'def f[X = "mod1.Baz"](x: X):\n    pass\n',
+            'class C[X = "mod1.Baz"]:\n    pass\n',
+        ]
+        for annotation in annotations:
+            with self.subTest(annotation=annotation):
+                source = "from pkg1 import mod1\n\n" + annotation
+                self.mod.write(source)
+                pymod = self.project.get_module("mod")
+                imports = self.import_tools.module_imports(pymod)
+                imports.remove_unused_imports()
+                self.assertEqual(source, imports.get_changed_source())
+
+    @testutils.only_for_versions_higher("3.12")
+    def test_imports_not_used_by_type_alias_literal_or_invalid_strings(self):
+        self.mod.write(dedent("""\
+            from typing import Literal
+            from pkg1 import mod1
+
+            type T = Literal["mod1"]
+            type U = "invalid ["
+        """))
+        imports = self.import_tools.module_imports(self.project.get_module("mod"))
+        imports.remove_unused_imports()
+        self.assertEqual(
+            dedent("""\
+                from typing import Literal
+
+                type T = Literal["mod1"]
+                type U = "invalid ["
+            """),
+            imports.get_changed_source(),
+        )
+
     def test_imports_not_used_by_ordinary_strings(self):
         self.mod.write('from pkg1 import mod1\n\nvalue = "mod1.Baz"\n')
         imports = self.import_tools.module_imports(self.project.get_module("mod"))
