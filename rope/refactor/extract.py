@@ -654,17 +654,17 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
         collector.written = names.written
         collector.maybe_written = names.maybe_written
         unsure = names.maybe_written - names.written
-        # A later read can fall back to a global in the class body. Reading
-        # that name before assigning it in the function uses an unbound local.
-        if any(
-            name not in collector.postread or name in names.read_before_write
-            for name in unsure - collector.prewritten
-        ):
+        # A class-body read can fall back to a global. In the extracted
+        # function, only a local read before assignment becomes unbound.
+        implicit = ["__module__", "__qualname__"]
+        unassigned = unsure - collector.prewritten
+        local = unassigned - implicit - collector.globals_ - collector.nonlocals_
+        if unassigned - collector.postread or local & names.read_before_write:
             raise RefactoringError(
                 "Cannot extract class attributes which are assigned conditionally."
             )
         # These are always defined in a class body.
-        collector.prewritten |= ["__module__", "__qualname__"]
+        collector.prewritten |= implicit
         # `x = x + 1` can read a global name and create an attribute.
         collector.prewritten |= collector.read & names.written
         collector.prewritten &= names.read | unsure

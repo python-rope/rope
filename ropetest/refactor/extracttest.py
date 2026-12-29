@@ -2677,6 +2677,64 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
+    def test_extract_conditional_update_of_declared_names_in_class_body(self):
+        code = dedent("""\
+            x = 1
+            def f():
+                y = 2
+                class A:
+                    global x
+                    nonlocal y
+                    if x < y:
+                        x, y = y, x
+                    z = x, y
+                return A
+        """)
+        start, end = self._convert_line_range_to_offset(code, 7, 8)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            x = 1
+            def f():
+                y = 2
+
+                def extracted():
+                    nonlocal y
+                    global x
+                    if x < y:
+                        x, y = y, x
+                    return x, y
+
+                class A:
+                    global x
+                    nonlocal y
+                    x, y = extracted()
+                    z = x, y
+                return A
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_conditional_update_of_implicit_names_in_class_body(self):
+        code = dedent("""\
+            class A:
+                if __module__ and __qualname__:
+                    __module__, __qualname__ = "pkg", "B"
+                z = __module__, __qualname__
+        """)
+        start, end = self._convert_line_range_to_offset(code, 2, 3)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+
+            def extracted(__module__, __qualname__):
+                if __module__ and __qualname__:
+                    __module__, __qualname__ = "pkg", "B"
+                return __module__, __qualname__
+
+            class A:
+                __module__, __qualname__ = extracted(__module__, __qualname__)
+                z = __module__, __qualname__
+        """)
+        self.assertEqual(expected, refactored)
+
     def test_extract_both_branches_shadowing_global_in_class_body(self):
         code = dedent("""\
             x = 1
