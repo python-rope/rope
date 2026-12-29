@@ -1217,7 +1217,10 @@ def _get_target_names(target):
 def _expressions_hiding_name(tree, name):
     """Yield the parts of lambdas and comprehensions where `name` is local."""
     for node in ast.walk(tree):
-        if isinstance(node, ast.Lambda) and name in _get_argnames(node.args):
+        if isinstance(node, ast.Lambda) and (
+            name in _get_argnames(node.args)
+            or name in _get_named_expr_names([node.body])
+        ):
             # Defaults are evaluated outside the lambda.
             yield node.body
         elif isinstance(
@@ -1305,7 +1308,10 @@ def _get_named_expr_names(nodes):
     for node in nodes:
         if isinstance(node, ast.NamedExpr):
             yield node.target.id
-        if not isinstance(node, _SCOPE_NODES):
+        if isinstance(node, ast.Lambda):
+            # Assignments in defaults belong to the enclosing scope.
+            yield from _get_named_expr_names([node.args])
+        elif not isinstance(node, _SCOPE_NODES):
             yield from _get_named_expr_names(ast.iter_child_nodes(node))
 
 
