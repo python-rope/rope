@@ -1541,3 +1541,12 @@ class MoveRefactoringTest(unittest.TestCase):
             """),
             self.destination_module.read(),
         )
+
+    def test_moving_a_module_onto_an_existing_one(self) -> None:
+        self.mod1.write("a = 1\n")
+        existing = testutils.create_module(self.project, "mod1", self.pkg)
+        existing.write("b = 2\n")
+        with self.assertRaisesRegex(exceptions.RefactoringError, "<pkg/mod1.py>"):
+            self._move(self.mod1, None, self.pkg)
+        self.assertEqual("a = 1\n", self.mod1.read())
+        self.assertEqual("b = 2\n", existing.read())
