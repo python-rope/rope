@@ -1266,7 +1266,10 @@ def _walk_own_scope(nodes):
 def _get_bound_names(nodes, augmented_targets):
     """Return the names bound by `nodes`; "*" stands for a star import"""
     bound = set()
+    type_param = getattr(ast, "type_param", ())  # Python 3.12+
     for node in nodes:
+        if isinstance(node, type_param):
+            continue  # bound only in the scope of the type alias
         if isinstance(node, ast.Name):
             if not isinstance(node.ctx, ast.Load) and node not in augmented_targets:
                 bound.add(node.id)

@@ -3221,10 +3221,63 @@ class ExtractMethodTest(unittest.TestCase):
                 "def f():\n    [(lambda a=(i := 1): a) for n in range(3)]\n    i += 1\n    return i\n",
             ),
             "attribute": (2, 2, "def f(obj):\n    obj.i += 1\n"),
+            "deleted and rebound": (
+                4,
+                4,
+                "def f(i):\n    del i\n    i = 0\n    i += 1\n",
+            ),
         }
         for case, (first, last, code) in cases.items():
             with self.subTest(case=case):
                 self.assertIn("def new_f", self._extract_lines(code, first, last))
+
+    def test_extract_augmented_assignment_passes_and_returns_the_variable(self):
+        code = "def f():\n    i = 0\n    i += 1\n    return i\n"
+        expected = dedent("""\
+            def f():
+                i = 0
+                i = new_f(i)
+                return i
+
+            def new_f(i):
+                i += 1
+                return i
+        """)
+        self.assertEqual(expected, self._extract_lines(code, 3, 3))
+
+    def test_extract_augmented_assignment_keeps_the_declaration(self):
+        cases = {
+            "global i": (4, "i = 0\ndef f():\n    global i\n    i += 1\n"),
+            "nonlocal i": (
+                5,
+                "def f():\n    i = 0\n    def g():\n        nonlocal i\n"
+                "        i += 1\n    return g\n",
+            ),
+        }
+        for declaration, (line, code) in cases.items():
+            with self.subTest(declaration=declaration):
+                refactored = self._extract_lines(code, line, line)
+                self.assertIn(declaration, refactored.split("def new_f():")[1])
+
+    def test_extract_augmented_assignment_keeps_runtime_behaviour(self):
+        code = dedent("""\
+            def f():
+                [(lambda a=(i := 1): a) for dummy in range(3)]
+                i += 1
+                return i
+        """)
+        refactored = self._extract_lines(code, 3, 3)
+        result = {}
+        exec(compile(refactored, "<extracted>", "exec", dont_inherit=True), result)
+        self.assertEqual(2, result["f"]())
+
+    @testutils.only_for_versions_higher("3.12")
+    def test_extract_refuses_when_the_name_is_only_a_type_parameter(self):
+        code = "def f():\n    type A[i] = int\n    i += 1\n"
+        with self.assertRaisesRegex(
+            rope.base.exceptions.RefactoringError, "'i' is augmented but never"
+        ):
+            self._extract_lines(code, 3, 3)
 
     def test_extract_expression_on_augmented_assignment_line(self):
         cases = (
