@@ -587,7 +587,6 @@ class _ExceptionalConditionChecker:
     def multi_line_conditions(self, info):
         node = _parse_text(info.source[info.region[0] : info.region[1]])
         count = usefunction._return_count(node)
-        extracted = info.extracted
         if count > 1:
             raise RefactoringError(
                 "Extracted piece can have only one return statement."
