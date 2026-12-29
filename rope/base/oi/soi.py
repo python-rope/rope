@@ -173,7 +173,9 @@ def _follow_pyname(assignment, pymodule, lineno=None):
     assign_node = assignment.type_hint or assignment.ast_node
     if lineno is None:
         lineno = _get_lineno_for_node(assign_node)
-    holding_scope = pymodule.get_scope().get_inner_scope_for_line(lineno)
+    holding_scope = assignment.scope
+    if holding_scope is None:
+        holding_scope = pymodule.get_scope().get_inner_scope_for_line(lineno)
     pyname = evaluate.eval_node(holding_scope, assign_node)
     if pyname is not None:
         result = pyname.get_object()
