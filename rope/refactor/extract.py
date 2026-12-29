@@ -654,7 +654,12 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
         collector.written = names.written
         collector.maybe_written = names.maybe_written
         unsure = names.maybe_written - names.written
-        if unsure - collector.prewritten - collector.postread:
+        # A later read can fall back to a global in the class body. Reading
+        # that name before assigning it in the function uses an unbound local.
+        if any(
+            name not in collector.postread or name in names.read_before_write
+            for name in unsure - collector.prewritten
+        ):
             raise RefactoringError(
                 "Cannot extract class attributes which are assigned conditionally."
             )
@@ -1446,6 +1451,7 @@ class _ClassBodyNamesFinder(ast.RopeNodeVisitor):
 
     def __init__(self):
         self.read = OrderedSet()
+        self.read_before_write = OrderedSet()
         self.written = OrderedSet()
         self.maybe_written = OrderedSet()
         self.conditional = False
@@ -1455,15 +1461,25 @@ class _ClassBodyNamesFinder(ast.RopeNodeVisitor):
         if name is not None:
             (self.maybe_written if self.conditional else self.written).add(name)
 
+    def _read(self, name):
+        self.read.add(name)
+        if name not in self.written and name not in self.maybe_written:
+            self.read_before_write.add(name)
+
     def _Name(self, node):
         if isinstance(node.ctx, ast.Store):
             self._bind(node.id)
         else:
-            self.read.add(node.id)
+            self._read(node.id)
+
+    def _Assign(self, node):
+        self.visit(node.value)
+        for target in node.targets:
+            self.visit(target)
 
     def _AugAssign(self, node):
         if isinstance(node.target, ast.Name):
-            self.read.add(node.target.id)
+            self._read(node.target.id)
         self.generic_visit(node)
 
     def _AnnAssign(self, node):

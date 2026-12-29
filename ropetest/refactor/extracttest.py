@@ -2637,6 +2637,76 @@ class ExtractMethodTest(unittest.TestCase):
         with self.assertRaisesRegex(rope.base.exceptions.RefactoringError, "assigned conditionally"):
             self.do_extract_method(code, start, end, "extracted")
 
+    def test_extract_conditional_assignment_shadowing_global_in_class_body(self):
+        code = dedent("""\
+            x = 1
+            class A:
+                if x > 5:
+                    x = 2
+                z = x
+        """)
+        start, end = self._convert_line_range_to_offset(code, 3, 4)
+        with self.assertRaisesRegex(
+            rope.base.exceptions.RefactoringError, "assigned conditionally"
+        ):
+            self.do_extract_method(code, start, end, "extracted")
+
+    def test_extract_conditional_reassignment_shadowing_global_in_class_body(self):
+        code = dedent("""\
+            x = 1
+            class A:
+                x = 10
+                if x > 5:
+                    x = 2
+                z = x
+        """)
+        start, end = self._convert_line_range_to_offset(code, 4, 5)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            x = 1
+
+            def extracted(x):
+                if x > 5:
+                    x = 2
+                return x
+
+            class A:
+                x = 10
+                x = extracted(x)
+                z = x
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_both_branches_shadowing_global_in_class_body(self):
+        code = dedent("""\
+            x = 1
+            class A:
+                if any(x for x in range(2)):
+                    x = 2
+                else:
+                    x = 3
+                print(x)
+                z = x
+        """)
+        start, end = self._convert_line_range_to_offset(code, 3, 7)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            x = 1
+
+            def extracted():
+                if any(x for x in range(2)):
+                    x = 2
+                else:
+                    x = 3
+                print(x)
+                return x
+
+            class A:
+                x = extracted()
+                z = x
+        """)
+        self.assertEqual(expected, refactored)
+
     def test_extract_annotated_attribute_in_class_body_raises_exception(self):
         code = dedent("""\
             @dataclass
