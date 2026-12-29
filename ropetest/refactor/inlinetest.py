@@ -1559,7 +1559,6 @@ class InlineTest(unittest.TestCase):
         )
         self.assertEqual(expected, refactored)
 
-    @testutils.only_for_versions_higher("3.6")
     def test_inlining_into_format_string(self):
         code = dedent("""\
             var = 123
@@ -1573,7 +1572,6 @@ class InlineTest(unittest.TestCase):
 
         self.assertEqual(expected, refactored)
 
-    @testutils.only_for_versions_higher("3.6")
     def test_inlining_into_format_string_containing_quotes(self):
         code = dedent('''\
             var = 123

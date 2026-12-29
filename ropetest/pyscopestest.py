@@ -102,7 +102,6 @@ class PyCoreScopesTest(unittest.TestCase):
             ["b_var", "c_var"],
         )
 
-    @testutils.only_for_versions_higher("3.8")
     def test_inline_assignment(self):
         code = """values = (a_var := 2,)"""
         scope = libutils.get_string_scope(self.project, code)
@@ -112,7 +111,6 @@ class PyCoreScopesTest(unittest.TestCase):
             ["a_var", "values"],
         )
 
-    @testutils.only_for_versions_higher("3.8")
     def test_inline_assignment_in_comprehensions(self):
         code = dedent("""\
             [
