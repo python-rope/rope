@@ -824,6 +824,127 @@ class ExtractMethodTest(unittest.TestCase):
         with self.assertRaises(rope.base.exceptions.RefactoringError):
             self.do_extract_method(code, start, end, "helper", similar=True)
 
+    def test_extract_similar_default_uses_the_enclosing_scope(self):
+        code = dedent("""\
+            def g():
+                return 1 + 2
+
+            def f(ext=1 + 2):
+                return ext
+        """)
+        start = code.index("1 + 2")
+        result = self.do_extract_method(code, start, start + 5, "ext", similar=True)
+        self.assertIn("def f(ext=ext()):", result)
+        self.assertLess(result.index("def ext()"), result.index("def f("))
+
+    def test_extract_similar_default_before_the_selected_function(self):
+        code = dedent("""\
+            def f(arg=1 + 2):
+                return arg
+
+            def g():
+                return 1 + 2
+        """)
+        start = code.rindex("1 + 2")
+        result = self.do_extract_method(code, start, start + 5, "ext", similar=True)
+        self.assertIn("def f(arg=ext()):", result)
+        self.assertLess(result.index("def ext()"), result.index("def f("))
+
+    def test_extract_similar_default_before_decorators(self):
+        code = dedent("""\
+            @(
+                decorate
+            )
+            async def f(
+                ext=(1 + 2) * 3
+            ):
+                return ext
+
+            def g():
+                return 1 + 2
+        """)
+        start = code.rindex("1 + 2")
+        result = self.do_extract_method(code, start, start + 5, "ext", similar=True)
+        self.assertIn("ext=(ext()) * 3", result)
+        self.assertLess(result.index("def ext()"), result.index("@("))
+
+    def test_extract_similar_default_before_a_conditional_definition(self):
+        code = dedent("""\
+            if enabled:
+                def f(ext=1 + 2):
+                    return ext
+
+            def g():
+                return 1 + 2
+        """)
+        start = code.rindex("1 + 2")
+        result = self.do_extract_method(code, start, start + 5, "ext", similar=True)
+        self.assertIn("def f(ext=ext()):", result)
+        self.assertLess(result.index("def ext()"), result.index("if enabled:"))
+
+    def test_extract_similar_default_outside_the_selected_conditional(self):
+        code = dedent("""\
+            if enabled:
+                def g():
+                    return 1 + 2
+
+            def f(ext=1 + 2):
+                return ext
+        """)
+        start = code.index("1 + 2")
+        result = self.do_extract_method(code, start, start + 5, "ext", similar=True)
+        expected = dedent("""\
+
+            def ext():
+                return 1 + 2
+
+            if enabled:
+                def g():
+                    return ext()
+
+            def f(ext=ext()):
+                return ext
+        """)
+        self.assertEqual(expected, result)
+
+    def test_extract_similar_default_keeps_the_enclosing_signature(self):
+        code = dedent("""\
+            def outer(x=1 + 2):
+                def g():
+                    return 1 + 2
+                def f(ext=1 + 2):
+                    return ext
+                return g(), f()
+        """)
+        start = code.index("1 + 2", code.index("def g"))
+        result = self.do_extract_method(code, start, start + 5, "ext", similar=True)
+        self.assertIn("def outer(x=1 + 2):", result)
+        self.assertIn("    def ext():", result)
+        self.assertIn("    def f(ext=ext()):", result)
+
+    def test_extract_similar_default_does_not_ignore_lambda_parameters(self):
+        code = dedent("""\
+            def g():
+                return 1 + 2
+
+            def f(ext=lambda ext: 1 + 2):
+                return ext
+        """)
+        start = code.index("1 + 2")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_method(code, start, start + 5, "ext", similar=True)
+
+    def test_extract_similar_default_does_not_hide_a_body_conflict(self):
+        code = dedent("""\
+            def g():
+                return 1 + 2
+
+            def f(ext=1 + 2): return 1 + 2
+        """)
+        start = code.index("1 + 2")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_method(code, start, start + 5, "ext", similar=True)
+
     def test_extract_similar_variable_to_the_name_of_a_nested_parameter(self):
         code = dedent("""\
             def f():
