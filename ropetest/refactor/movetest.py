@@ -79,6 +79,25 @@ class MoveRefactoringTest(unittest.TestCase):
         self.assertEqual("bar = 321\n", self.origin_module.read())
         self.assertEqual("foo = 123\n", self.destination_module.read())
 
+    def test_move_constant_preserves_used_submodule_import(self) -> None:
+        self.mod4.write("def keep():\n    return 1\n\nvalue = 2\n")
+        self.mod3.write(dedent("""\
+            import pkg
+            import pkg.mod4
+
+            print(pkg.mod4.keep(), pkg.mod4.value)
+        """))
+        self._move(self.mod4, self.mod4.read().index("value"), self.mod5)
+        self.assertEqual(
+            dedent("""\
+                import pkg.mod5
+                import pkg.mod4
+
+                print(pkg.mod4.keep(), pkg.mod5.value)
+            """),
+            self.mod3.read(),
+        )
+
     def test_move_target_is_module_name(self) -> None:
         self.origin_module.write("foo = 123\n")
         self._move(self.origin_module, self.origin_module.read().index("foo") + 1, "destination_module")
