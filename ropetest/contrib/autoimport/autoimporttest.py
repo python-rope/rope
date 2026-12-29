@@ -8,6 +8,7 @@ import pytest
 
 from rope.base.project import Project
 from rope.base.resources import File, Folder
+from rope.base.taskhandle import TaskHandle
 from rope.contrib.autoimport import models
 from rope.contrib.autoimport.sqlite import AutoImport
 
@@ -101,6 +102,27 @@ def test_init_py(
     assert [("from pkg1 import foo", "foo")] == results
 
 
+def test_single_thread_progress_counts_modules(autoimport, project, tmp_path):
+    project.prefs.python_path = [str(tmp_path)]
+    (tmp_path / "many_names.py").write_text("first = second = third = 1")
+    (tmp_path / "no_names.py").write_text("")
+    handle = TaskHandle()
+    progress = []
+    handle.add_observer(
+        lambda: progress.append(handle.current_jobset().get_percent_done())
+    )
+
+    autoimport.generate_modules_cache(
+        ["many_names", "no_names"], task_handle=handle, single_thread=True
+    )
+
+    assert handle.current_jobset().done == 2
+    assert 50 in progress
+    assert progress[-1] == 100
+    assert handle.current_jobset().job_name is None
+    assert ("from many_names import third", "third") in autoimport.search("third")
+
+
 def test_multithreading(
     autoimport: AutoImport,
     project: Project,
@@ -130,6 +152,23 @@ def test_connection(project: Project, project2: Project):
 
     assert ai1.connection is not ai2.connection
     assert ai1.connection is not ai3.connection
+
+
+def test_resource_to_module_skips_non_package_folders(
+    autoimport: AutoImport,
+    project: Project,
+):
+    # Intermediate folders that are not packages (no ``__init__.py``) must not
+    # be included in the derived module name.
+    # Regression test for https://github.com/python-rope/rope/issues/823
+    src = project.root.create_folder("src")
+    pkg = src.create_folder("mypkg")
+    pkg.create_file("__init__.py")
+    documents = pkg.create_file("documents.py")
+
+    module = autoimport._resource_to_module(documents)
+
+    assert module.modname == "mypkg.documents"
 
 
 @contextmanager

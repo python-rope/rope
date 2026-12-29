@@ -1,4 +1,3 @@
-import ast
 import textwrap
 import unittest
 from textwrap import dedent
@@ -6,7 +5,7 @@ from textwrap import dedent
 import pytest
 
 import rope.base.evaluate
-from rope.base import codeanalyze, exceptions, libutils, worder
+from rope.base import ast, codeanalyze, exceptions, libutils, worder
 from rope.base.codeanalyze import (
     ASTLinesAdapter,
     LogicalLineFinder,
@@ -301,6 +300,14 @@ class WordRangeFinderTest(unittest.TestCase):
 
             result = a.b.c.d.f()
 
+            def import_later():
+
+                import lazy
+                       +++++
+                import lazy as lz
+                       +++++++++++
+                from a.b import c
+
         """))
         word_finder = worder.Worder(code)
         self.assert_equal_annotation(
@@ -308,6 +315,28 @@ class WordRangeFinderTest(unittest.TestCase):
             annotations,
             self._make_offset_annotation(code, word_finder.is_import_statement),
         )
+
+    def test_is_import_statement_indented_and_edge_cases(self):
+        indented_cases = [
+            "def f():\n\timport mod\n",
+            "def f():\n    if cond:\n        import mod\n",
+            "def f():\n    import other, \\\n        mod as m\n",
+            "def f():\n    a = 1; import mod\n",
+        ]
+        for code in indented_cases:
+            with self.subTest(code=code):
+                word_finder = worder.Worder(code)
+                self.assertTrue(word_finder.is_import_statement(code.rindex("mod")))
+
+        non_import_cases = [
+            "def f():\n    # import mod\n    pass\n",
+            'def f():\n    s = "import mod"\n',
+            "def f():\n    my_import = mod\n",
+        ]
+        for code in non_import_cases:
+            with self.subTest(code=code):
+                word_finder = worder.Worder(code)
+                self.assertFalse(word_finder.is_import_statement(code.rindex("mod")))
 
     def test_is_import_statement_finding(self):
         code = dedent("""\
@@ -386,6 +415,56 @@ class WordRangeFinderTest(unittest.TestCase):
         code = "a != 1\n"
         word_finder = worder.Worder(code)
         self.assertFalse(word_finder.is_assigned_here(0))
+
+    def test_subscript_assignment_does_not_assign_its_index(self):
+        for code in (
+            "get_registry()[name] = value\n",
+            "registry[name]=value\n",
+            "registry[name]+=value\n",
+            "registry[(name)]=value\n",
+            "registry[left + name] = value\n",
+            "registry[:name] = value\n",
+            "registry[name:]=value\n",
+            "registry[registry[name]]=value\n",
+            "[registry[name]]=values\n",
+        ):
+            with self.subTest(code=code):
+                word_finder = worder.Worder(code)
+                self.assertFalse(word_finder.is_assigned_here(code.index("name")))
+
+    def test_grouped_and_list_assignment_targets_are_assigned(self):
+        for code in (
+            "(name)=value\n",
+            "(name) = value\n",
+            "[name]=value\n",
+            "[name] = value\n",
+            "[(name)]=value\n",
+            "([name])=value\n",
+        ):
+            with self.subTest(code=code):
+                word_finder = worder.Worder(code)
+                self.assertTrue(word_finder.is_assigned_here(code.index("name")))
+
+    def test_assignment_operator_types(self):
+        for operator in (
+            "=", "+=", "-=", "*=", "/=", "//=", "%=", "**=", "@=",
+            "&=", "|=", "^=", "<<=", ">>=", ":=",
+        ):
+            code = "name " + operator + " value\n"
+            if operator == ":=":
+                code = "(" + code.rstrip() + ")\n"
+            with self.subTest(operator=operator):
+                word_finder = worder.Worder(code)
+                self.assertEqual(
+                    operator, word_finder.get_assignment_type(code.index("name"))
+                )
+
+    def test_comparison_operators_do_not_assign(self):
+        for operator in ("==", "!=", "<=", ">="):
+            code = "name " + operator + " value\n"
+            with self.subTest(operator=operator):
+                word_finder = worder.Worder(code)
+                self.assertFalse(word_finder.is_assigned_here(0))
 
     # XXX: is_assigned_here should work for tuple assignments
     def xxx_test_is_assigned_here_for_tuple_assignment(self):
@@ -467,6 +546,10 @@ class WordRangeFinderTest(unittest.TestCase):
                +++++            +++++
             result = a.b.c.d.f()
 
+            def import_later():
+
+                import lazy as lz
+                       ++++
         """))
         word_finder = worder.Worder(code)
         self.assert_equal_annotation(

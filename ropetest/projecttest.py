@@ -1119,6 +1119,45 @@ class RopeFolderTest(unittest.TestCase):
         myfile = self.project.get_file("myfile.txt")
         self.assertTrue(self.project.is_ignored(myfile))
 
+    def test_loading_config_dot_py_with_non_ascii_text(self):
+        real_open = open
+
+        def open_cp1252(file, mode="r", *args, **kwargs):
+            if "b" not in mode and "encoding" not in kwargs:
+                kwargs["encoding"] = "cp1252"
+            return real_open(file, mode, *args, **kwargs)
+
+        def config_source(name):
+            return f'def set_prefs(prefs):\n    prefs["ignored_resources"] = [{name!r}]\n'
+
+        cases = [
+            ("utf-8", config_source("Łukasz ✨.txt").encode("utf-8"), "Łukasz ✨.txt"),
+            (
+                "utf-8 with BOM",
+                b"\xef\xbb\xbf" + config_source("Łukasz ✨.txt").encode("utf-8"),
+                "Łukasz ✨.txt",
+            ),
+            (
+                "latin-1 coding line",
+                b"# -*- coding: latin-1 -*-\n"
+                + config_source("café.txt").encode("latin-1"),
+                "café.txt",
+            ),
+        ]
+        for name, data, expected in cases:
+            with self.subTest(name):
+                self.project = testutils.sample_project()
+                config = self.project.get_file(".ropeproject/config.py")
+                if not config.exists():
+                    config.create()
+                with real_open(config.real_path, "wb") as f:
+                    f.write(data)
+                self.project.close()
+                with patch("rope.base.prefs.open", open_cp1252, create=True):
+                    self.project = Project(self.project.address)
+                self.assertIn(expected, self.project.prefs.get("ignored_resources"))
+                testutils.remove_project(self.project)
+
     def test_loading_pyproject(self):
         self.project = testutils.sample_project()
         config = self.project.get_file("pyproject.toml")

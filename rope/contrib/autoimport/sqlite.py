@@ -11,7 +11,7 @@ import sys
 import warnings
 from collections import OrderedDict
 from concurrent.futures import Future, ProcessPoolExecutor, as_completed
-from datetime import datetime
+from datetime import datetime, timezone
 from hashlib import sha256
 from itertools import chain
 from pathlib import Path
@@ -44,7 +44,6 @@ from rope.contrib.autoimport.defs import (
 from rope.contrib.autoimport.parse import get_names
 from rope.contrib.autoimport.utils import (
     get_files,
-    get_modname_from_path,
     get_package_tuple,
     sort_and_deduplicate,
     sort_and_deduplicate_tuple,
@@ -413,7 +412,7 @@ class AutoImport:
         If no modules are provided, it will generate a cache for every module available.
         This method searches in your sys.path and configured python folders.
         Do not use this for generating your own project's internal names,
-        use generate_resource_cache for that instead.
+        use generate_cache for that instead.
         """
         underlined = self.underlined if underlined is None else underlined
 
@@ -428,15 +427,21 @@ class AutoImport:
         if not packages:
             return
         self._add_packages(packages)
-        job_set = task_handle.create_jobset("Generating autoimport cache", 0)
         if single_thread:
-            for package in packages:
-                for module in get_files(package, underlined):
-                    job_set.started_job(module.modname)
-                    for name in get_names(module, package):
-                        self._add_name(name)
-                        job_set.finished_job()
+            files = [
+                (module, package)
+                for package in packages
+                for module in get_files(package, underlined)
+            ]
+            job_set = task_handle.create_jobset(
+                "Generating autoimport cache", len(files)
+            )
+            for module, package in files:
+                job_set.started_job(module.modname)
+                self._add_names(get_names(module, package))
+                job_set.finished_job()
         else:
+            job_set = task_handle.create_jobset("Generating autoimport cache", 0)
             for future_name in as_completed(
                 get_future_names(packages, underlined, job_set)
             ):
@@ -503,7 +508,7 @@ class AutoImport:
             data = (
                 versioning.calculate_version_hash(self.project),
                 json.dumps(versioning.get_version_hash_data(self.project)),
-                datetime.utcnow().isoformat(),
+                datetime.now(timezone.utc).isoformat(),
             )
             assert models.Metadata.columns == [
                 "version_hash",
@@ -653,12 +658,13 @@ class AutoImport:
         assert self.project_package.path
         underlined = underlined if underlined else self.underlined
         resource_path: Path = resource.pathlib
-        # The project doesn't need its name added to the path,
-        # since the standard python file layout accounts for that
-        # so we set add_package_name to False
-        resource_modname: str = get_modname_from_path(
-            resource_path, self.project_package.path, add_package_name=False
-        )
+        # Resolve the module name by walking up the package hierarchy from the
+        # resource (stopping at the first directory without an ``__init__.py``),
+        # rather than deriving it from the resource's path relative to the
+        # project root. The latter incorrectly includes intermediate,
+        # non-package directories in the module name.
+        # See https://github.com/python-rope/rope/issues/823
+        resource_modname: str = libutils.modname(resource)
         return ModuleFile(
             resource_path,
             resource_modname,

@@ -44,8 +44,8 @@ It's good to know that:
 * Rope uses the ``.ropeproject`` folder for things like saving object
   information and loading project configurations.
 * Project preferences can be configured by passing options to the
-  constructor or in ``.ropeproject/config.py``.  See the default
-  ``config.py``, ``rope.base.default_config`` module, for more
+  constructor, in ``pyproject.toml``, ``.ropeproject/config.py``, or globally
+  in ``pytool.toml``.  See :ref:`configuration:Configuration` for more
   information.
 * All configurations that are available in the ``config.py`` file can
   be specified as keyword parameters to the ``Project`` constructor.
@@ -488,7 +488,7 @@ might want to do something like:
   handle = rope.base.taskhandle.TaskHandle("Test Task")
 
   def update_progress():
-      jobset = handle.current_jobsets()
+      jobset = handle.current_jobset()
       if jobset:
           text = ''
           # getting current job set name
@@ -609,6 +609,13 @@ resources in the project are ignored and the refactoring only analyzes
 them. If it is ``None`` all python modules in the project will be
 analyzed.  Using this parameter, IDEs can let the user limit the files
 on which a refactoring should be applied.
+
+When renaming a namespace package directory without an ``__init__.py``,
+the default project-wide operation also moves the directory. With an
+explicit resource list, the directory moves only when all of its Python
+files are selected and the package has at least one Python file. Selecting
+only importing modules updates those files while leaving the directory
+in place, as with an ordinary package whose initializer is not selected.
 
 
 Examples
@@ -767,7 +774,7 @@ used in IDEs:
 
 .. code-block:: python
 
-  from rope.ide import codeassist
+  from rope.contrib import codeassist
 
 
   # Get the proposals; you might want to pass a Resource
@@ -860,15 +867,16 @@ AutoImport can search for a name from both modules and statements you can import
 .. code-block:: python
 
   from rope.base.project import Project
-  from rope.contrib.autoimport import AutoImport
+  from rope.contrib.autoimport.sqlite import AutoImport
 
-  project = Project("/path/to/project")
-  autoimport = AutoImport(project, memory=False)
-  autoimport.generate_resource_cache()  # Generates a cache of the local modules, from the project you're working on
-  autoimport.generate_modules_cache()  # Generates a cache of external modules
-  print(autoimport.search("Dict"))
-  autoimport.close()
-  project.close()
+  if __name__ == "__main__":  # the caches are generated in a process pool
+      project = Project("/path/to/project")
+      autoimport = AutoImport(project, memory=False)
+      autoimport.generate_cache()  # Generates a cache of the local modules, from the project you're working on
+      autoimport.generate_modules_cache()  # Generates a cache of external modules
+      print(autoimport.search("Dict"))
+      autoimport.close()
+      project.close()
 
 It provides two new search methods:
  -  search_full() - returns a list of mostly unsorted tuples. This has itemkind and source information.

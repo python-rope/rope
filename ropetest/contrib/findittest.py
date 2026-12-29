@@ -3,6 +3,7 @@ from textwrap import dedent
 
 from rope.base import exceptions
 from rope.contrib.findit import find_definition, find_implementations, find_occurrences
+from rope.refactor.rename import Rename
 from ropetest import testutils
 
 
@@ -123,17 +124,61 @@ class FindItTest(unittest.TestCase):
         with self.assertRaises(exceptions.BadIdentifierError):
             find_implementations(self.project, mod1, offset)
 
-    def test_trivial_find_definition(self):
+    def test_find_definition_global_function(self):
         code = dedent("""\
-            def a_func():
+            def target():
                 pass
-            a_func()""")
-        result = find_definition(self.project, code, code.rindex("a_func"))
-        start = code.index("a_func")
+            target()""")
+        result = find_definition(self.project, code, code.rindex("target"))
+        start = code.index("target")
         self.assertEqual(start, result.offset)
         self.assertEqual(None, result.resource)
         self.assertEqual(1, result.lineno)
-        self.assertEqual((start, start + len("a_func")), result.region)
+        self.assertEqual((start, start + len("target")), result.region)
+
+    def test_find_definition_global_async_function(self):
+        code = dedent("""\
+            async def target():
+                pass
+
+            async def run():
+                await target()
+        """)
+        call_offset = code.rindex("target")
+        result = find_definition(self.project, code, call_offset)
+        def_offset = code.index("target")
+        self.assertIsNotNone(result)
+        self.assertEqual(def_offset, result.offset)
+
+    def test_find_definition_instance_method(self):
+        code = dedent("""\
+            class C(object):
+                def target(self):
+                    pass
+
+                def run(self):
+                    self.target()
+        """)
+        call_offset = code.rindex("target")
+        result = find_definition(self.project, code, call_offset)
+        def_offset = code.index("target")
+        self.assertIsNotNone(result)
+        self.assertEqual(def_offset, result.offset)
+
+    def test_find_definition_async_instance_method(self):
+        code = dedent("""\
+            class C(object):
+                async def target(self):
+                    pass
+
+                async def run(self):
+                    await self.target()
+        """)
+        call_offset = code.rindex("target")
+        result = find_definition(self.project, code, call_offset)
+        def_offset = code.index("target")
+        self.assertIsNotNone(result)
+        self.assertEqual(def_offset, result.offset)
 
     def test_find_definition_in_other_modules(self):
         mod1 = testutils.create_module(self.project, "mod1")
@@ -145,3 +190,77 @@ class FindItTest(unittest.TestCase):
         result = find_definition(self.project, code, code.index("var"))
         self.assertEqual(mod1, result.resource)
         self.assertEqual(0, result.offset)
+
+    def test_find_definition_of_async_method_extra_whitespace(self):
+        # `async  def` (two spaces) / `async\tdef` are valid Python and must
+        # be recognised too, not just canonical single-space `async def`.
+        code = dedent("""\
+            class C(object):
+                async  def target(self):
+                    pass
+
+                async  def run(self):
+                    await self.target()
+        """)
+        call_offset = code.rindex("target")
+        result = find_definition(self.project, code, call_offset)
+        def_offset = code.index("target")
+        self.assertIsNotNone(result)
+        self.assertEqual(def_offset, result.offset)
+
+    def test_find_definition_of_async_method_tab_separated(self):
+        # `async\tdef` (tab-separated) is valid Python; the normalised
+        # predicate must recognise it too.
+        code = dedent("""\
+            class C(object):
+                async\tdef target(self):
+                    pass
+
+                async\tdef run(self):
+                    await self.target()
+        """)
+        call_offset = code.rindex("target")
+        result = find_definition(self.project, code, call_offset)
+        def_offset = code.index("target")
+        self.assertIsNotNone(result)
+        self.assertEqual(def_offset, result.offset)
+
+    @testutils.only_for_versions_higher("3.12")
+    def test_definition_and_rename_after_fstring_literal_bracket(self):
+        mod = testutils.create_module(self.project, "example")
+        code = dedent(
+            '''\
+            class C:
+                def run(self):
+                    label = f"[{self}"
+                    self.target()
+
+                def target(self):
+                    pass
+
+            def module_target():
+                pass
+
+            module_target()
+            '''
+        )
+        mod.write(code)
+        for name, call, definition in (
+            ("target", "self.target", "def target"),
+            ("module_target", "module_target()\n", "def module_target"),
+        ):
+            with self.subTest(name=name):
+                offset = (
+                    code.index(call) + len("self.")
+                    if name == "target"
+                    else code.rindex(call)
+                )
+                found = find_definition(self.project, code, offset, resource=mod)
+                self.assertIsNotNone(found)
+                self.assertEqual(code.index(definition) + len("def "), found.offset)
+
+        rename = Rename(self.project, mod, code.index("self.target") + len("self."))
+        self.project.do(rename.get_changes("renamed"))
+        self.assertEqual(code.replace("self.target", "self.renamed").replace(
+            "def target", "def renamed"
+        ), mod.read())
