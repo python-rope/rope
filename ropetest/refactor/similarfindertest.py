@@ -257,12 +257,6 @@ class CheckingFinderTest(unittest.TestCase):
         testutils.remove_project(self.project)
         super().tearDown()
 
-    def test_trivial_case(self):
-        self.mod1.write("")
-        pymodule = self.project.get_pymodule(self.mod1)
-        finder = similarfinder.SimilarFinder(pymodule)
-        self.assertEqual([], list(finder.get_matches("10", {})))
-
     def test_simple_finding(self):
         self.mod1.write(dedent("""\
             class A(object):

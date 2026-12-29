@@ -1,94 +1,117 @@
-"""Tests for autoimport utility functions, written in pytest"""
+"""Tests for autoimport utility functions"""
 
+import pathlib
+import typing
 from pathlib import Path
 
 from rope.contrib.autoimport import utils
 from rope.contrib.autoimport.defs import Package, PackageType, Source
+from ropetest import testutils
+
+TYPING_PATH = pathlib.Path(typing.__file__)
 
 
-def test_get_package_source(mod1_path, project):
-    assert utils.get_package_source(mod1_path, project, "") == Source.PROJECT
+class UtilsTest(testutils.ProjectTestCase):
+    def setUp(self):
+        super().setUp()
+        self.create_standard_layout()
+        self.mod1_path = Path(self.mod1.real_path)
 
+    def test_get_package_source(self):
+        self.assertEqual(
+            Source.PROJECT, utils.get_package_source(self.mod1_path, self.project, "")
+        )
 
-def test_get_package_source_not_project(mod1_path):
-    assert utils.get_package_source(mod1_path, None, "") == Source.UNKNOWN
+    def test_get_package_source_not_project(self):
+        self.assertEqual(
+            Source.UNKNOWN, utils.get_package_source(self.mod1_path, None, "")
+        )
 
+    def test_get_package_source_project_sibling(self):
+        project = self.project
+        # The project path is a string prefix of the sibling path, but not
+        # its ancestor.
+        not_existing = Path(project.address + "-other") / "module.py"
+        self.assertEqual(
+            Source.UNKNOWN, utils.get_package_source(not_existing, project, "module")
+        )
 
-def test_get_package_source_project_prefix_is_not_ancestry(project):
-    sibling = Path(project.address + "-other") / "module.py"
-    assert utils.get_package_source(sibling, project, "module") == Source.UNKNOWN
-
-
-def test_get_package_source_project_sibling(project):
-    sibling = project.root.pathlib.with_name(project.root.pathlib.name + "-other")
-    sibling.mkdir()
-    module = sibling / "outside.py"
-    module.touch()
-    try:
-        assert utils.get_package_source(module, project, "outside") == Source.UNKNOWN
+        sibling = project.root.pathlib.with_name(project.root.pathlib.name + "-other")
+        sibling.mkdir()
+        self.addCleanup(testutils.remove_recursively, sibling)
+        module = sibling / "outside.py"
+        module.touch()
+        self.assertEqual(
+            Source.UNKNOWN, utils.get_package_source(module, project, "outside")
+        )
         escaped = project.root.pathlib / ".." / sibling.name / module.name
-        assert utils.get_package_source(escaped, project, "outside") == Source.UNKNOWN
-    finally:
-        module.unlink()
-        sibling.rmdir()
+        self.assertEqual(
+            Source.UNKNOWN, utils.get_package_source(escaped, project, "outside")
+        )
 
+    def test_get_package_source_site_packages(self):
+        # external_fixturepkg is not part of the standard library but lives
+        # in a site-packages directory, so it is a Source.SITE_PACKAGE
+        path = testutils.external_site_packages() / "external_fixturepkg"
+        self.assertEqual(
+            Source.SITE_PACKAGE, utils.get_package_source(path, None, "mod1")
+        )
 
-def test_get_package_source_pytest(example_external_package_path):
-    # pytest is not installed as part of the standard library
-    # but should be installed into site_packages,
-    # so it should return Source.SITE_PACKAGE
-    source = utils.get_package_source(example_external_package_path, None, "mod1")
-    assert source == Source.SITE_PACKAGE
+    def test_get_package_source_typing(self):
+        self.assertEqual(
+            Source.STANDARD, utils.get_package_source(TYPING_PATH, None, "typing")
+        )
 
+    def test_get_modname_project_no_add(self):
+        self.assertEqual(
+            "mod1",
+            utils.get_modname_from_path(self.mod1_path, self.project_path, False),
+        )
 
-def test_get_package_source_typing(typing_path):
-    assert utils.get_package_source(typing_path, None, "typing") == Source.STANDARD
+    def test_get_modname_single_file(self):
+        self.assertEqual(
+            "typing", utils.get_modname_from_path(TYPING_PATH, TYPING_PATH)
+        )
 
+    def test_get_modname_folder(self):
+        package_path = testutils.external_site_packages() / "external_fixturepkg"
+        modname = utils.get_modname_from_path(package_path / "mod1.py", package_path)
+        self.assertEqual("external_fixturepkg.mod1", modname)
 
-def test_get_modname_project_no_add(mod1_path, project_path):
-    assert utils.get_modname_from_path(mod1_path, project_path, False) == "mod1"
+    def test_get_package_tuple_sample(self):
+        self.assertEqual(
+            Package(
+                "sample_project", Source.UNKNOWN, self.project_path, PackageType.STANDARD
+            ),
+            utils.get_package_tuple(self.project_path),
+        )
 
+    def test_get_package_tuple_typing(self):
+        self.assertEqual(
+            Package("typing", Source.STANDARD, TYPING_PATH, PackageType.SINGLE_FILE),
+            utils.get_package_tuple(TYPING_PATH),
+        )
 
-def test_get_modname_single_file(typing_path):
-    assert utils.get_modname_from_path(typing_path, typing_path) == "typing"
+    def test_get_package_tuple_compiled(self):
+        import _sqlite3
 
+        lib_name, lib_path = "_sqlite3", pathlib.Path(_sqlite3.__file__)
+        self.assertEqual(
+            Package(lib_name, Source.STANDARD, lib_path, PackageType.COMPILED),
+            utils.get_package_tuple(lib_path),
+        )
 
-def test_get_modname_folder(
-    example_external_package_path,
-    example_external_package_module_path,
-):
-    modname = utils.get_modname_from_path(
-        example_external_package_module_path,
-        example_external_package_path,
-    )
-    assert modname == "external_fixturepkg.mod1"
-
-
-def test_get_package_tuple_sample(project_path):
-    assert Package(
-        "sample_project", Source.UNKNOWN, project_path, PackageType.STANDARD
-    ) == utils.get_package_tuple(project_path)
-
-
-def test_get_package_tuple_typing(typing_path):
-
-    assert Package(
-        "typing", Source.STANDARD, typing_path, PackageType.SINGLE_FILE
-    ) == utils.get_package_tuple(typing_path)
-
-
-def test_get_package_tuple_compiled(compiled_lib):
-    lib_name, lib_path = compiled_lib
-    assert Package(
-        lib_name, Source.STANDARD, lib_path, PackageType.COMPILED
-    ) == utils.get_package_tuple(lib_path)
-
-
-def test_get_files(project, mod1, pkg1, mod2):
-    root: Package = utils.get_package_tuple(project.root.pathlib)
-    paths = [m.filepath.relative_to(project.root.pathlib) for m in utils.get_files(root)]
-    assert set(paths) == {
-        Path("mod1.py"),
-        Path("pkg1/__init__.py"),
-        Path("pkg1/mod2.py"),
-    }
+    def test_get_files(self):
+        root: Package = utils.get_package_tuple(self.project.root.pathlib)
+        paths = [
+            m.filepath.relative_to(self.project.root.pathlib)
+            for m in utils.get_files(root)
+        ]
+        self.assertEqual(
+            {
+                Path("mod1.py"),
+                Path("pkg1/__init__.py"),
+                Path("pkg1/mod2.py"),
+            },
+            set(paths),
+        )

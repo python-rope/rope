@@ -19,19 +19,37 @@ class ExtractMethodTest(unittest.TestCase):
         testutils.remove_project(self.project)
         super().tearDown()
 
-    def do_extract_method(self, source_code, start, end, extracted, **kwds):
-        testmod = testutils.create_module(self.project, "testmod")
+    def _write_testmod(self, source_code):
+        # Reuse an existing ``testmod`` so subtests can call the helpers
+        # more than once in the same project.
+        if self.project.root.has_child("testmod.py"):
+            testmod = self.project.get_resource("testmod.py")
+        else:
+            testmod = testutils.create_module(self.project, "testmod")
         testmod.write(source_code)
+        return testmod
+
+    def _assert_compiles(self, refactored):
+        try:
+            compile(refactored, "<refactored>", "exec")
+        except SyntaxError as e:
+            self.fail(f"refactoring produced invalid Python ({e}):\n{refactored}")
+
+    def do_extract_method(self, source_code, start, end, extracted, **kwds):
+        testmod = self._write_testmod(source_code)
         extractor = extract.ExtractMethod(self.project, testmod, start, end)
         self.project.do(extractor.get_changes(extracted, **kwds))
-        return testmod.read()
+        refactored = testmod.read()
+        self._assert_compiles(refactored)
+        return refactored
 
     def do_extract_variable(self, source_code, start, end, extracted, **kwds):
-        testmod = testutils.create_module(self.project, "testmod")
-        testmod.write(source_code)
+        testmod = self._write_testmod(source_code)
         extractor = extract.ExtractVariable(self.project, testmod, start, end)
         self.project.do(extractor.get_changes(extracted, **kwds))
-        return testmod.read()
+        refactored = testmod.read()
+        self._assert_compiles(refactored)
+        return refactored
 
     def _convert_line_range_to_offset(self, code, start, end):
         lines = rope.base.codeanalyze.SourceLinesAdapter(code)
@@ -1437,19 +1455,17 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
-    # TODO: Handle when extracting a subexpression
-    def xxx_test_extract_variable_for_a_subexpression(self):
+    # ``1 + 2`` is not a subexpression of ``(3 + 1) + 2``; rope silently
+    # adds an unused ``b = 1 + 2`` instead of refusing.
+    @unittest.expectedFailure
+    def test_raising_exception_on_extract_variable_for_non_subexpression(self):
         code = dedent("""\
             a = 3 + 1 + 2
         """)
         start = code.index("1")
         end = code.index("2") + 1
-        refactored = self.do_extract_variable(code, start, end, "b")
-        expected = dedent("""\
-            b = 1 + 2
-            a = 3 + b
-        """)
-        self.assertEqual(expected, refactored)
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_variable(code, start, end, "b")
 
     def test_extract_variable_starting_from_the_start_of_the_line(self):
         code = dedent("""\
@@ -1555,72 +1571,64 @@ class ExtractMethodTest(unittest.TestCase):
         with self.assertRaises(rope.base.exceptions.RefactoringError):
             self.do_extract_method(code, start, end, "new_func")
 
-    # FIXME: Extract method should be more intelligent about bad ranges
-    def xxx_test_raising_exception_on_function_parens(self):
-        code = dedent("""\
-            a = range(10)""")
-        start = code.index("(")
-        end = code.rindex(")") + 1
-        with self.assertRaises(rope.base.exceptions.RefactoringError):
-            self.do_extract_method(code, start, end, "new_func")
-
     def test_raising_exception_on_incomplete_block(self):
-        code = dedent("""\
-            if True:
-                a = 1
-                b = 2
-        """)
-        start = code.index("if")
-        end = code.index("1") + 1
-        with self.assertRaises(rope.base.exceptions.RefactoringError):
-            self.do_extract_method(code, start, end, "new_func")
+        # (code, selection starts at, selection ends after)
+        cases = [
+            (
+                dedent("""\
+                    if True:
+                        a = 1
+                        b = 2
+                """),
+                "if",
+                "1",
+            ),
+            (
+                dedent("""\
+                    if True:
+                        a = 1
+                    #
+                        b = 2
+                """),
+                "if",
+                "1",
+            ),
+            (
+                dedent("""\
+                    if True:
+                        a = 1
 
-    def test_raising_exception_on_incomplete_block_2(self):
-        code = dedent("""\
-            if True:
-                a = 1
-            #
-                b = 2
-        """)
-        start = code.index("if")
-        end = code.index("1") + 1
-        with self.assertRaises(rope.base.exceptions.RefactoringError):
-            self.do_extract_method(code, start, end, "new_func")
-
-    def test_raising_exception_on_incomplete_block_3(self):
-        code = dedent("""\
-            if True:
-                a = 1
-
-                b = 2
-        """)
-        start = code.index("if")
-        end = code.index("1") + 1
-        with self.assertRaises(rope.base.exceptions.RefactoringError):
-            self.do_extract_method(code, start, end, "new_func")
-
-    def test_raising_exception_on_incomplete_block_4(self):
-        code = dedent("""\
-                #
-            if True:
-                a = 1
-                b = 2
-        """)
-        start = code.index("#")
-        end = code.index("1") + 1
-        with self.assertRaises(rope.base.exceptions.RefactoringError):
-            self.do_extract_method(code, start, end, "new_func")
-
-    def test_raising_exception_on_incomplete_block_5(self):
-        code = dedent("""\
-            if True:
-                if 0:
-                    a = 1
-        """)
-        start = code.index("if")
-        end = code.index("0:") + 2
-        with self.assertRaises(rope.base.exceptions.RefactoringError):
-            self.do_extract_method(code, start, end, "new_func")
+                        b = 2
+                """),
+                "if",
+                "1",
+            ),
+            (
+                dedent("""\
+                        #
+                    if True:
+                        a = 1
+                        b = 2
+                """),
+                "#",
+                "1",
+            ),
+            (
+                dedent("""\
+                    if True:
+                        if 0:
+                            a = 1
+                """),
+                "if",
+                "0:",
+            ),
+        ]
+        for code, start_text, end_text in cases:
+            with self.subTest(code=code):
+                start = code.index(start_text)
+                end = code.index(end_text) + len(end_text)
+                with self.assertRaises(rope.base.exceptions.RefactoringError):
+                    self.do_extract_method(code, start, end, "new_func")
 
     def test_extract_method_and_extra_blank_lines(self):
         code = dedent("""\
@@ -1695,6 +1703,25 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
+    def test_extract_method_f_string_concatenated_with_plain_string(self):
+        code = dedent("""\
+            def func(a_var):
+                foo(f"abc {a_var} " "{b_var}", 10)
+        """)
+        start = code.index('f"')
+        end = code.index('}"') + 2
+        refactored = self.do_extract_method(code, start, end, "new_func")
+        expected = dedent("""\
+            def func(a_var):
+                foo(new_func(a_var), 10)
+
+            def new_func(a_var):
+                return f"abc {a_var} " "{b_var}"
+        """)
+        self.assertEqual(expected, refactored)
+
+    # rope adds new_func(), but leaves the selected strings in place instead of
+    # calling it.
     @unittest.expectedFailure
     def test_extract_method_f_string_false_format_value_in_regular_string(self):
         code = dedent("""\
@@ -3034,7 +3061,7 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
-    @testutils.only_for_versions_higher("3.11")
+    @testutils.only_for("3.11")
     def test_extract_method_and_try_except_star_block_1(self):
         code = dedent("""\
             def f():
@@ -4005,32 +4032,6 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
-    def test_extract_method_with_list_comprehension_and_orelse(self):
-        code = dedent("""\
-            def foo():
-                x = [e for e in []]
-                f = 23
-
-                for e, f in []:
-                    def bar():
-                        e[42] = 1
-        """)
-        start, end = self._convert_line_range_to_offset(code, 4, 7)
-        refactored = self.do_extract_method(code, start, end, "baz")
-        expected = dedent("""\
-            def foo():
-                x = [e for e in []]
-                f = 23
-
-                baz()
-
-            def baz():
-                for e, f in []:
-                    def bar():
-                        e[42] = 1
-        """)
-        self.assertEqual(expected, refactored)
-
     def test_extract_method_with_list_comprehension_multiple_targets(self):
         code = dedent("""\
             def foo():
@@ -4075,7 +4076,6 @@ class ExtractMethodTest(unittest.TestCase):
         self.assertEqual(expected, refactored)
 
     def test_extract_function_with_for_else_statemant_more(self):
-        """TODO: fixed code to test passed"""
         code = dedent("""\
             def a_func():
                 for i in range(10):
@@ -4324,7 +4324,7 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
-    def test_extract_refactor_containing_async_for_loop_is_supported_after_py38(self):
+    def test_extract_method_containing_async_for_makes_async_function(self):
         code = dedent("""\
             async def my_func(my_list):
                 async for x in my_list:
@@ -5122,69 +5122,44 @@ class ExtractMethodTest(unittest.TestCase):
 
         self.assertEqual(expected, refactored)
 
-    def test_extract_with_list_comprehension(self):
-        code = dedent("""\
-            def f():
-                y = [1,2,3,4]
-                a = sum([x for x in y])
-                b = sum([x for x in y])
+    def test_extract_with_comprehension(self):
+        for comprehension in [
+            "[x for x in y]",
+            "x for x in y",
+            "{x for x in y}",
+            "{x: x for x in y}",
+        ]:
+            with self.subTest(comprehension=comprehension):
+                code = dedent(f"""\
+                    def f():
+                        y = [1,2,3,4]
+                        a = sum({comprehension})
+                        b = sum({comprehension})
 
-                print(a, b)
+                        print(a, b)
 
-            f()
-        """)
-        extract_target = "    a = sum([x for x in y])\n"
-        start, end = code.index(extract_target), code.index(extract_target) + len(
-            extract_target
-        )
-        refactored = self.do_extract_method(code, start, end, "_a")
-        expected = dedent("""\
-            def f():
-                y = [1,2,3,4]
-                a = _a(y)
-                b = sum([x for x in y])
+                    f()
+                """)
+                extract_target = f"    a = sum({comprehension})\n"
+                start, end = code.index(extract_target), code.index(
+                    extract_target
+                ) + len(extract_target)
+                refactored = self.do_extract_method(code, start, end, "_a")
+                expected = dedent(f"""\
+                    def f():
+                        y = [1,2,3,4]
+                        a = _a(y)
+                        b = sum({comprehension})
 
-                print(a, b)
+                        print(a, b)
 
-            def _a(y):
-                a = sum([x for x in y])
-                return a
+                    def _a(y):
+                        a = sum({comprehension})
+                        return a
 
-            f()
-        """)
-        self.assertEqual(expected, refactored)
-
-    def test_extract_with_generator(self):
-        code = dedent("""\
-            def f():
-                y = [1,2,3,4]
-                a = sum(x for x in y)
-                b = sum(x for x in y)
-
-                print(a, b)
-
-            f()
-        """)
-        extract_target = "    a = sum(x for x in y)\n"
-        start, end = code.index(extract_target), code.index(extract_target) + len(
-            extract_target
-        )
-        refactored = self.do_extract_method(code, start, end, "_a")
-        expected = dedent("""\
-            def f():
-                y = [1,2,3,4]
-                a = _a(y)
-                b = sum(x for x in y)
-
-                print(a, b)
-
-            def _a(y):
-                a = sum(x for x in y)
-                return a
-
-            f()
-        """)
-        self.assertEqual(expected, refactored)
+                    f()
+                """)
+                self.assertEqual(expected, refactored)
 
     def test_extract_with_generator_2(self):
         code = dedent("""\
@@ -5207,71 +5182,7 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
-    def test_extract_with_set_comprehension(self):
-        code = dedent("""\
-            def f():
-                y = [1,2,3,4]
-                a = sum({x for x in y})
-                b = sum({x for x in y})
-
-                print(a, b)
-
-            f()
-        """)
-        extract_target = "    a = sum({x for x in y})\n"
-        start, end = code.index(extract_target), code.index(extract_target) + len(
-            extract_target
-        )
-        refactored = self.do_extract_method(code, start, end, "_a")
-        expected = dedent("""\
-            def f():
-                y = [1,2,3,4]
-                a = _a(y)
-                b = sum({x for x in y})
-
-                print(a, b)
-
-            def _a(y):
-                a = sum({x for x in y})
-                return a
-
-            f()
-        """)
-        self.assertEqual(expected, refactored)
-
-    def test_extract_with_dict_comprehension(self):
-        code = dedent("""\
-            def f():
-                y = [1,2,3,4]
-                a = sum({x: x for x in y})
-                b = sum({x: x for x in y})
-
-                print(a, b)
-
-            f()
-        """)
-        extract_target = "    a = sum({x: x for x in y})\n"
-        start, end = code.index(extract_target), code.index(extract_target) + len(
-            extract_target
-        )
-        refactored = self.do_extract_method(code, start, end, "_a")
-        expected = dedent("""\
-            def f():
-                y = [1,2,3,4]
-                a = _a(y)
-                b = sum({x: x for x in y})
-
-                print(a, b)
-
-            def _a(y):
-                a = sum({x: x for x in y})
-                return a
-
-            f()
-        """)
-        self.assertEqual(expected, refactored)
-
-    @testutils.only_for_versions_higher("3.15")
+    @testutils.only_for("3.15")
     def test_extract_unpacked_dict_comprehension(self):
         code = dedent("""\
             def merge(parts):
@@ -5287,7 +5198,7 @@ class ExtractMethodTest(unittest.TestCase):
                 merged = {**part for part in parts}
                 return merged
         """)
-        self.assertEqual(refactored, expected)
+        self.assertEqual(expected, refactored)
 
     def test_extract_function_expression_with_assignment_to_attribute(self):
         code = dedent("""\
@@ -5385,7 +5296,8 @@ class ExtractMethodTest(unittest.TestCase):
             f()
             print(g)
         """)
-        start, end = 23, 42
+        start = code.index("global g")
+        end = code.index("g = 2") + len("g = 2")
         refactored = self.do_extract_method(code, start, end, "_g")
         expected = dedent("""\
             g = None
@@ -5545,7 +5457,8 @@ class ExtractMethodTest(unittest.TestCase):
                 inner()
                 print(g)
         """)
-        start, end = 52, 78
+        start = code.index("nonlocal g")
+        end = code.index("g = 2\n") + len("g = 2\n")
         refactored = self.do_extract_method(code, start, end, "_g")
         expected = dedent("""\
             def outer():

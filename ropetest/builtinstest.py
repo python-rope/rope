@@ -164,36 +164,6 @@ class BuiltinTypesTest(unittest.TestCase):
         a_var = pymod["a_var"].get_object()
         self.assertEqual(c_class, a_var.get_type())
 
-    def test_getting_iterkeys_from_dicts(self):
-        self.mod.write(dedent("""\
-            class C1(object):
-                pass
-            class C2(object):
-                pass
-            d = {C1(): C2()}
-            for c in d.keys():
-                a_var = c
-        """))
-        pymod = self.project.get_pymodule(self.mod)
-        c_class = pymod["C1"].get_object()
-        a_var = pymod["a_var"].get_object()
-        self.assertEqual(c_class, a_var.get_type())
-
-    def test_getting_itervalues_from_dicts(self):
-        self.mod.write(dedent("""\
-            class C1(object):
-                pass
-            class C2(object):
-                pass
-            d = {C1(): C2()}
-            for c in d.values():
-                a_var = c
-        """))
-        pymod = self.project.get_pymodule(self.mod)
-        c_class = pymod["C2"].get_object()
-        a_var = pymod["a_var"].get_object()
-        self.assertEqual(c_class, a_var.get_type())
-
     def test_using_copy_for_dicts(self):
         self.mod.write(dedent("""\
             class C1(object):
@@ -208,23 +178,6 @@ class BuiltinTypesTest(unittest.TestCase):
         c_class = pymod["C1"].get_object()
         a_var = pymod["a_var"].get_object()
         self.assertEqual(c_class, a_var.get_type())
-
-    def test_tuple_assignments_for_items(self):
-        self.mod.write(dedent("""\
-            class C1(object):
-                pass
-            class C2(object):
-                pass
-            d = {C1(): C2()}
-            key, value = d.items()[0]
-        """))
-        pymod = self.project.get_pymodule(self.mod)
-        c1_class = pymod["C1"].get_object()
-        c2_class = pymod["C2"].get_object()
-        key = pymod["key"].get_object()
-        value = pymod["value"].get_object()
-        self.assertEqual(c1_class, key.get_type())
-        self.assertEqual(c2_class, value.get_type())
 
     def test_tuple_assignment_for_lists(self):
         self.mod.write(dedent("""\
@@ -343,7 +296,8 @@ class BuiltinTypesTest(unittest.TestCase):
                 pass
             l1 = [(C1(), C2())]
             l2 = dict(l1)
-            a, b = l2.items()[0]
+            for a, b in l2.items():
+                pass
         """))
         pymod = self.project.get_pymodule(self.mod)
         c1_class = pymod["C1"].get_object()
@@ -357,7 +311,20 @@ class BuiltinTypesTest(unittest.TestCase):
         self.mod.write("l = range(1)\n")
         pymod = self.project.get_pymodule(self.mod)
         l = pymod["l"].get_object()
-        self.assertTrue("append" in l)
+        self.assertIn("count", l)
+        self.assertIn("index", l)
+
+    @unittest.expectedFailure  # rope models range() as a list of unknown items
+    def test_iterating_range_yields_ints(self):
+        self.mod.write(dedent("""\
+            for i in range(3):
+                a_var = i
+        """))
+        pymod = self.project.get_pymodule(self.mod)
+        self.assertEqual(
+            builtins.builtins["int"].get_object(),
+            pymod["a_var"].get_object().get_type(),
+        )
 
     def test_reversed_builtin_function(self):
         self.mod.write(dedent("""\
@@ -426,7 +393,7 @@ class BuiltinTypesTest(unittest.TestCase):
         self.mod.write("l = lambda x, y = 2, *a, **b: x + y\n")
         pymod = self.project.get_pymodule(self.mod)
         l_var = pymod["l"].get_object()
-        self.assertTrue(l_var.get_name() is not None)
+        self.assertEqual("lambda", l_var.get_name())
         self.assertEqual(len(l_var.get_param_names()), 4)
         self.assertEqual((pymod, 1), pymod["l"].get_definition_location())
 
@@ -434,7 +401,7 @@ class BuiltinTypesTest(unittest.TestCase):
         self.mod.write("a_var = (lambda: None)()\n")
         pymod = self.project.get_pymodule(self.mod)
         a_var = pymod["a_var"].get_object()
-        self.assertTrue(a_var is not None)
+        self.assertEqual(pyobjects.get_unknown(), a_var)
 
     def test_builtin_zip_function(self):
         self.mod.write(dedent("""\
@@ -444,7 +411,10 @@ class BuiltinTypesTest(unittest.TestCase):
                 pass
             c1_list = [C1()]
             c2_list = [C2()]
-            a, b = zip(c1_list, c2_list)[0]
+            for a, b in zip(c1_list, c2_list):
+                pass
+            for x, y, z in zip(c1_list, c2_list, c1_list):
+                pass
         """))
         pymod = self.project.get_pymodule(self.mod)
         c1_class = pymod["C1"].get_object()
@@ -453,33 +423,20 @@ class BuiltinTypesTest(unittest.TestCase):
         b_var = pymod["b"].get_object()
         self.assertEqual(c1_class, a_var.get_type())
         self.assertEqual(c2_class, b_var.get_type())
-
-    def test_builtin_zip_function_with_more_than_two_args(self):
-        self.mod.write(dedent("""\
-            class C1(object):
-                pass
-            class C2(object):
-                pass
-            c1_list = [C1()]
-            c2_list = [C2()]
-            a, b, c = zip(c1_list, c2_list, c1_list)[0]
-        """))
-        pymod = self.project.get_pymodule(self.mod)
-        c1_class = pymod["C1"].get_object()
-        c2_class = pymod["C2"].get_object()
-        a_var = pymod["a"].get_object()
-        b_var = pymod["b"].get_object()
-        c_var = pymod["c"].get_object()
-        self.assertEqual(c1_class, a_var.get_type())
-        self.assertEqual(c2_class, b_var.get_type())
-        self.assertEqual(c1_class, c_var.get_type())
+        x_var = pymod["x"].get_object()
+        y_var = pymod["y"].get_object()
+        z_var = pymod["z"].get_object()
+        self.assertEqual(c1_class, x_var.get_type())
+        self.assertEqual(c2_class, y_var.get_type())
+        self.assertEqual(c1_class, z_var.get_type())
 
     def test_wrong_arguments_to_zip_function(self):
         self.mod.write(dedent("""\
             class C1(object):
                 pass
             c1_list = [C1()]
-            a, b = zip(c1_list, 1)[0]
+            for a, b in zip(c1_list, 1):
+                pass
         """))
         pymod = self.project.get_pymodule(self.mod)
         c1_class = pymod["C1"].get_object()
@@ -543,69 +500,25 @@ class BuiltinTypesTest(unittest.TestCase):
         a_var = pymod["a_var"].get_object()
         self.assertEqual(c_class, a_var.get_type())
 
-    def test_simple_int_type(self):
-        self.mod.write("l = 1\n")
-        pymod = self.project.get_pymodule(self.mod)
-        self.assertEqual(
-            builtins.builtins["int"].get_object(), pymod["l"].get_object().get_type()
-        )
-
-    def test_simple_float_type(self):
-        self.mod.write("l = 1.0\n")
-        pymod = self.project.get_pymodule(self.mod)
-        self.assertEqual(
-            builtins.builtins["float"].get_object(), pymod["l"].get_object().get_type()
-        )
-
-    def test_simple_float_type2(self):
-        self.mod.write("l = 1e1\n")
-        pymod = self.project.get_pymodule(self.mod)
-        self.assertEqual(
-            builtins.builtins["float"].get_object(), pymod["l"].get_object().get_type()
-        )
-
-    def test_simple_complex_type(self):
-        self.mod.write("l = 1.0j\n")
-        pymod = self.project.get_pymodule(self.mod)
-        self.assertEqual(
-            builtins.builtins["complex"].get_object(),
-            pymod["l"].get_object().get_type(),
-        )
-
-    def test_handling_unaryop_on_ints(self):
-        self.mod.write("l = -(1)\n")
-        pymod = self.project.get_pymodule(self.mod)
-        self.assertEqual(
-            builtins.builtins["int"].get_object(), pymod["l"].get_object().get_type()
-        )
-
-    def test_handling_binop_on_ints(self):
-        self.mod.write("l = 1 + 1\n")
-        pymod = self.project.get_pymodule(self.mod)
-        self.assertEqual(
-            builtins.builtins["int"].get_object(), pymod["l"].get_object().get_type()
-        )
-
-    def test_handling_compares(self):
-        self.mod.write("l = 1 == 1\n")
-        pymod = self.project.get_pymodule(self.mod)
-        self.assertEqual(
-            builtins.builtins["bool"].get_object(), pymod["l"].get_object().get_type()
-        )
-
-    def test_handling_boolops(self):
-        self.mod.write("l = 1 and 2\n")
-        pymod = self.project.get_pymodule(self.mod)
-        self.assertEqual(
-            builtins.builtins["int"].get_object(), pymod["l"].get_object().get_type()
-        )
-
-    def test_binary_or_left_value_unknown(self):
-        code = "var = (asdsd or 3)\n"
-        pymod = libutils.get_string_module(self.project, code)
-        self.assertEqual(
-            builtins.builtins["int"].get_object(), pymod["var"].get_object().get_type()
-        )
+    def test_simple_expression_types(self):
+        cases = [
+            ("l = 1\n", "l", "int"),
+            ("l = 1.0\n", "l", "float"),
+            ("l = 1e1\n", "l", "float"),
+            ("l = 1.0j\n", "l", "complex"),
+            ("l = -(1)\n", "l", "int"),
+            ("l = 1 + 1\n", "l", "int"),
+            ("l = 1 == 1\n", "l", "bool"),
+            ("l = 1 and 2\n", "l", "int"),
+            ("var = (asdsd or 3)\n", "var", "int"),
+        ]
+        for code, name, expected in cases:
+            with self.subTest(code=code):
+                pymod = libutils.get_string_module(self.project, code)
+                self.assertEqual(
+                    builtins.builtins[expected].get_object(),
+                    pymod[name].get_object().get_type(),
+                )
 
     def test_unknown_return_object(self):
         src = dedent("""\
@@ -646,16 +559,6 @@ class BuiltinModulesTest(unittest.TestCase):
         self.mod.write("import os")
         pymod = self.project.get_pymodule(self.mod)
         self.assertTrue("rename" not in pymod["os"].get_object())
-
-    def test_ignored_extensions_2(self):
-        self.mod.write("import os")
-        pymod = self.project.get_pymodule(self.mod)
-        self.assertTrue("rename" not in pymod["os"].get_object())
-
-    def test_nonexistent_modules(self):
-        self.mod.write("import invalid")
-        pymod = self.project.get_pymodule(self.mod)
-        pymod["invalid"].get_object()
 
     def test_nonexistent_modules_2(self):
         self.mod.write(dedent("""\

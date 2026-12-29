@@ -99,7 +99,7 @@ class PatchedASTTest(unittest.TestCase):
             )
         }
         supported_ops = set(patchedast._PatchingASTWalker._operators)
-        assert ast_ops == supported_ops
+        self.assertEqual(ast_ops, supported_ops)
 
     def test_bytes_string(self):
         source = '1 + b"("\n'
@@ -110,53 +110,22 @@ class PatchedASTTest(unittest.TestCase):
         checker.check_region("Bytes", start, start + len(str_fragment))
         checker.check_children("Bytes", [str_fragment])
 
-    def test_integer_literals_and_region(self):
-        source = "a = 10\n"
-        ast_frag = patchedast.get_patched_ast(source, True)
-        checker = _ResultChecker(self, ast_frag)
-        start = source.index("10")
-        checker.check_region("Num", start, start + 2)
-
-    def test_negative_integer_literals_and_region(self):
-        source = "a = -10\n"
-        ast_frag = patchedast.get_patched_ast(source, True)
-        checker = _ResultChecker(self, ast_frag)
-        start = source.index("-10") + 1
-        end = start + 2
-        # Python 3 parses as UnaryOp(op=USub(), operand=Num(n=10))
-        checker.check_region("Num", start, end)
-
-    def test_scientific_integer_literals_and_region(self):
-        source = "a = -1.0e-3\n"
-        ast_frag = patchedast.get_patched_ast(source, True)
-        checker = _ResultChecker(self, ast_frag)
-        start = source.index("-1.0e-3") + 1
-        end = start + 6
-        # Python 3 parses as UnaryOp(op=USub(), operand=Num(n=10))
-        checker.check_region("Num", start, end)
-
-    def test_hex_integer_literals_and_region(self):
-        source = "a = 0x1\n"
-        ast_frag = patchedast.get_patched_ast(source, True)
-        checker = _ResultChecker(self, ast_frag)
-        start = source.index("0x1")
-        checker.check_region("Num", start, start + 3)
-
-    def test_octal_integer_literals_and_region(self):
-        source = "a = -0o1251\n"
-        ast_frag = patchedast.get_patched_ast(source, True)
-        checker = _ResultChecker(self, ast_frag)
-        start = source.index("-0o1251") + 1
-        end = start + 6
-        # Python 3 parses as UnaryOp(op=USub(), operand=Num(n=10))
-        checker.check_region("Num", start, end)
-        checker.check_children("Num", ["0o1251"])
-
-    def test_integer_literals_and_sorted_children(self):
-        source = "a = 10\n"
-        ast_frag = patchedast.get_patched_ast(source, True)
-        checker = _ResultChecker(self, ast_frag)
-        checker.check_children("Num", ["10"])
+    def test_number_literals_and_region(self):
+        # A leading minus is not part of the literal: Python 3 parses it as
+        # UnaryOp(op=USub(), operand=Num(n=10))
+        for source, literal, children in [
+            ("a = -10\n", "10", None),
+            ("a = -1.0e-3\n", "1.0e-3", None),
+            ("a = 0x1\n", "0x1", None),
+            ("a = -0o1251\n", "0o1251", ["0o1251"]),
+        ]:
+            with self.subTest(source=source):
+                ast_frag = patchedast.get_patched_ast(source, True)
+                checker = _ResultChecker(self, ast_frag)
+                start = source.index(literal)
+                checker.check_region("Num", start, start + len(literal))
+                if children is not None:
+                    checker.check_children("Num", children)
 
     def test_ellipsis(self):
         source = "a[...]\n"
@@ -165,20 +134,18 @@ class PatchedASTTest(unittest.TestCase):
         start = source.index("...")
         checker.check_region("Ellipsis", start, start + len("..."))
 
-    def test_ass_name_node(self):
-        source = "a = 10\n"
-        ast_frag = patchedast.get_patched_ast(source, True)
-        checker = _ResultChecker(self, ast_frag)
-        start = source.index("a")
-        checker.check_region("Name", start, start + 1)
-        checker.check_children("Name", ["a"])
-
     def test_assign_node(self):
         source = "a = 10\n"
         ast_frag = patchedast.get_patched_ast(source, True)
         checker = _ResultChecker(self, ast_frag)
         checker.check_region("Assign", 0, len(source) - 1)
         checker.check_children("Assign", ["Name", " ", "=", " ", "Num"])
+        start = source.index("a")
+        checker.check_region("Name", start, start + 1)
+        checker.check_children("Name", ["a"])
+        start = source.index("10")
+        checker.check_region("Num", start, start + 2)
+        checker.check_children("Num", ["10"])
 
     def test_ann_assign_node_without_target(self):
         source = "a: List[int]\n"
@@ -196,19 +163,14 @@ class PatchedASTTest(unittest.TestCase):
             "AnnAssign", ["Name", "", ":", " ", "Name", " ", "=", " ", "Num"]
         )
 
-    def test_add_node(self):
-        source = "1 + 2\n"
-        ast_frag = patchedast.get_patched_ast(source, True)
-        checker = _ResultChecker(self, ast_frag)
-        checker.check_region("BinOp", 0, len(source) - 1)
-        checker.check_children("BinOp", ["Num", " ", "+", " ", "Num"])
-
-    def test_lshift_node(self):
-        source = "1 << 2\n"
-        ast_frag = patchedast.get_patched_ast(source, True)
-        checker = _ResultChecker(self, ast_frag)
-        checker.check_region("BinOp", 0, len(source) - 1)
-        checker.check_children("BinOp", ["Num", " ", "<<", " ", "Num"])
+    def test_binop_node(self):
+        for operator in ["+", "<<", "&", "|", "/"]:
+            with self.subTest(operator=operator):
+                source = "1 %s 2\n" % operator
+                ast_frag = patchedast.get_patched_ast(source, True)
+                checker = _ResultChecker(self, ast_frag)
+                checker.check_region("BinOp", 0, len(source) - 1)
+                checker.check_children("BinOp", ["Num", " ", operator, " ", "Num"])
 
     def test_and_node(self):
         source = "True and True\n"
@@ -320,7 +282,7 @@ class PatchedASTTest(unittest.TestCase):
         checker.check_children("JoinedStr", ['f"', "abc", "FormattedValue", "", '"'])
         checker.check_children("FormattedValue", ["{", "", "Name", "", "}"])
 
-    @testutils.only_for_versions_higher("3.12")
+    @testutils.only_for("3.12")
     def test_handling_pep695_type_alias(self):
         source = dedent("""\
             type Alias[T] = list[T]
@@ -333,7 +295,7 @@ class PatchedASTTest(unittest.TestCase):
              "Subscript"],
         )
 
-    @testutils.only_for_versions_higher("3.12")
+    @testutils.only_for("3.12")
     def test_handling_pep695_generic_function(self):
         # TP occurs only in the type parameter list, so its region can only
         # come from the "[TP]" clause rendered between the name and "(".
@@ -351,7 +313,7 @@ class PatchedASTTest(unittest.TestCase):
         start = source.index("TP")
         checker.check_region("TypeVar", start, start + len("TP"))
 
-    @testutils.only_for_versions_higher("3.12")
+    @testutils.only_for("3.12")
     def test_handling_pep695_generic_class(self):
         source = dedent("""\
             class C[TP]:
@@ -557,19 +519,6 @@ class PatchedASTTest(unittest.TestCase):
         checker.check_region("AugAssign", 0, len(source) - 1)
         checker.check_children("AugAssign", ["Name", " ", "+", "", "=", " ", "Num"])
 
-    def test_bitand(self):
-        source = "1 & 2\n"
-        ast_frag = patchedast.get_patched_ast(source, True)
-        checker = _ResultChecker(self, ast_frag)
-        checker.check_region("BinOp", 0, len(source) - 1)
-        checker.check_children("BinOp", ["Num", " ", "&", " ", "Num"])
-
-    def test_bitor(self):
-        source = "1 | 2\n"
-        ast_frag = patchedast.get_patched_ast(source, True)
-        checker = _ResultChecker(self, ast_frag)
-        checker.check_children("BinOp", ["Num", " ", "|", " ", "Num"])
-
     def test_call_func(self):
         source = "f(1, 2)\n"
         ast_frag = patchedast.get_patched_ast(source, True)
@@ -587,7 +536,7 @@ class PatchedASTTest(unittest.TestCase):
             "Call", ["Name", "", "(", "", "Num", "", ",", " ", "keyword", "", ")"]
         )
 
-    def test_call_func_and_star_argspython35(self):
+    def test_call_func_and_star_args(self):
         source = "f(1, *args)\n"
         ast_frag = patchedast.get_patched_ast(source, True)
         checker = _ResultChecker(self, ast_frag)
@@ -595,13 +544,13 @@ class PatchedASTTest(unittest.TestCase):
             "Call", ["Name", "", "(", "", "Num", "", ",", " ", "Starred", "", ")"]
         )
 
-    def test_call_func_and_only_dstar_args_python35(self):
+    def test_call_func_and_only_dstar_args(self):
         source = "f(**kwds)\n"
         ast_frag = patchedast.get_patched_ast(source, True)
         checker = _ResultChecker(self, ast_frag)
         checker.check_children("Call", ["Name", "", "(", "", "keyword", "", ")"])
 
-    def test_call_func_and_both_varargs_and_kwargs_python35(self):
+    def test_call_func_and_both_varargs_and_kwargs(self):
         source = "f(*args, **kwds)\n"
         ast_frag = patchedast.get_patched_ast(source, True)
         checker = _ResultChecker(self, ast_frag)
@@ -779,13 +728,6 @@ class PatchedASTTest(unittest.TestCase):
         checker.check_children(
             "Dict", ["{", "", "**", "", "Name", "", ",", " ", "**", "", "Name", "", "}"]
         )
-
-    def test_div_node(self):
-        source = "1 / 2\n"
-        ast_frag = patchedast.get_patched_ast(source, True)
-        checker = _ResultChecker(self, ast_frag)
-        checker.check_region("BinOp", 0, len(source) - 1)
-        checker.check_children("BinOp", ["Num", " ", "/", " ", "Num"])
 
     def test_for_node(self):
         source = dedent("""\
@@ -971,7 +913,10 @@ class PatchedASTTest(unittest.TestCase):
         elif_checker.check_region("If", 19, len(source) - 1)
         elif_checker.check_children(
             "If",
-            ["elif", "(", "NameConstant", ")", ":", "\n    ", "Pass", "\n", "else", "", ":", "\n    ", "Pass"],
+            [
+                "elif", "(", "NameConstant", ")", ":", "\n    ", "Pass",
+                "\n", "else", "", ":", "\n    ", "Pass",
+            ],
         )
 
     def test_if_node3(self):
@@ -1090,7 +1035,7 @@ class PatchedASTTest(unittest.TestCase):
             ["for", " ", "Name", " ", "in", " ", "Call", " ", "if", " ", "NameConstant"],
         )
 
-    @testutils.only_for_versions_higher("3.15")
+    @testutils.only_for("3.15")
     def test_unpacked_dict_comprehension_preserves_source(self):
         source = dedent("""\
             {
@@ -1154,14 +1099,14 @@ class PatchedASTTest(unittest.TestCase):
         checker.check_region("Raise", 0, len(source) - 1)
         checker.check_children("Raise", ["raise"])
 
-    def test_raise_node_for_python3(self):
+    def test_raise_node(self):
         source = "raise x(y)\n"
         ast_frag = patchedast.get_patched_ast(source, True)
         checker = _ResultChecker(self, ast_frag)
         checker.check_region("Raise", 0, len(source) - 1)
         checker.check_children("Raise", ["raise", " ", "Call"])
 
-    def test_raise_node_for_python3_with_cause(self):
+    def test_raise_node_with_cause(self):
         source = "raise x(y) from e\n"
         ast_frag = patchedast.get_patched_ast(source, True)
         checker = _ResultChecker(self, ast_frag)
@@ -1299,12 +1244,14 @@ class PatchedASTTest(unittest.TestCase):
         checker = _ResultChecker(self, ast_frag)
         checker.check_children(
             "While",
-            ["while", " ", "NameConstant", "", ":", "\n    ", "Pass", "\n", "else", "", ":", "\n    ", "Pass"],
+            [
+                "while", " ", "NameConstant", "", ":", "\n    ", "Pass",
+                "\n", "else", "", ":", "\n    ", "Pass",
+            ],
         )
 
     def test_with_node(self):
         source = dedent("""\
-            from __future__ import with_statement
             with a as b:
                 pass
         """)
@@ -1373,11 +1320,11 @@ class PatchedASTTest(unittest.TestCase):
         node_to_test = "Try"
         checker.check_children(
             node_to_test,
-            ["try", "", ":", "\n    ", "Pass", "\n", ("excepthandler", "ExceptHandler")],
+            ["try", "", ":", "\n    ", "Pass", "\n", "ExceptHandler"],
         )
         expected_child = "e"
         checker.check_children(
-            ("excepthandler", "ExceptHandler"),
+            "ExceptHandler",
             ["except", " ", "Name", " ", "as", " ", expected_child, "", ":", "\n    ", "Pass"],
         )
 
@@ -1396,7 +1343,7 @@ class PatchedASTTest(unittest.TestCase):
         expected_children = ["try", "", ":", "\n    ", "Pass", "\n", "ExceptHandler", "\n", "finally", "", ":", "\n    ", "Pass"]
         checker.check_children(node_to_test, expected_children)
 
-    @testutils.only_for_versions_higher("3.11")
+    @testutils.only_for("3.11")
     def test_try_except_group_node(self):
         source = dedent("""\
             try:
@@ -1439,7 +1386,9 @@ class PatchedASTTest(unittest.TestCase):
 
     def test_semicolon(self):
         source = "1;\n"
-        patchedast.get_patched_ast(source, True)
+        ast_frag = patchedast.get_patched_ast(source, True)
+        checker = _ResultChecker(self, ast_frag)
+        checker.check_children("Module", ["", "Expr", ";\n"])
 
     def test_if_exp_node(self):
         source = "1 if True else 2\n"
@@ -1588,152 +1537,110 @@ class PatchedASTTest(unittest.TestCase):
         self.assert_single_case_match_block(checker, "MatchOr")
         checker.check_children("MatchOr", ["MatchValue", "", "|", "", "MatchValue"])
 
-    def test_match_node_with_match_singleton_true(self):
-        source = dedent("""\
-            match x:
-                case True:
-                    print(x)
-        """)
-        ast_frag = patchedast.get_patched_ast(source, True)
-        checker = _ResultChecker(self, ast_frag)
-        self.assert_single_case_match_block(checker, "MatchSingleton")
-        checker.check_children("MatchSingleton", ["True"])
+    def test_match_node_with_match_singleton(self):
+        for singleton in ["True", "None"]:
+            with self.subTest(singleton=singleton):
+                source = dedent("""\
+                    match x:
+                        case %s:
+                            print(x)
+                """) % singleton
+                ast_frag = patchedast.get_patched_ast(source, True)
+                checker = _ResultChecker(self, ast_frag)
+                self.assert_single_case_match_block(checker, "MatchSingleton")
+                checker.check_children("MatchSingleton", [singleton])
 
-    def test_match_node_with_match_singleton_none(self):
-        source = dedent("""\
-            match x:
-                case None:
-                    print(x)
-        """)
-        ast_frag = patchedast.get_patched_ast(source, True)
-        checker = _ResultChecker(self, ast_frag)
-        self.assert_single_case_match_block(checker, "MatchSingleton")
-        checker.check_children("MatchSingleton", ["None"])
-
-    def test_match_node_with_match_sequence_with_star_wildcard(self):
-        source = dedent("""\
-            match x:
-                case [*_]:
-                    print(x)
-        """)
-        ast_frag = patchedast.get_patched_ast(source, True)
-        checker = _ResultChecker(self, ast_frag)
-        self.assert_single_case_match_block(checker, "MatchSequence")
-        checker.check_children("MatchSequence", ["[", "", "MatchStar", "", "]"])
-
-    def test_match_node_with_match_sequence_with_tail_capture(self):
-        source = dedent("""\
-            match x:
-                case [1, 2, *rest]:
-                    print(rest)
-        """)
-        ast_frag = patchedast.get_patched_ast(source, True)
-        checker = _ResultChecker(self, ast_frag)
-        self.assert_single_case_match_block(checker, "MatchSequence")
-        checker.check_children("MatchSequence", [
-            "[", "", "MatchValue", "", ",", " ", "MatchValue", "", ",", " ", "MatchStar", "", "]",
-        ])
-
-    def test_match_node_with_match_sequence_with_no_parens(self):
-        source = dedent("""\
-            match x:
-                case 1, 2:
-                    print(rest)
-        """)
-        ast_frag = patchedast.get_patched_ast(source, True)
-        checker = _ResultChecker(self, ast_frag)
-        self.assert_single_case_match_block(checker, "MatchSequence")
-        checker.check_children("MatchSequence", [
-            "MatchValue", "", ",", " ", "MatchValue",
-        ])
-
-    def test_match_node_with_match_sequence_with_square_parens(self):
-        source = dedent("""\
-            match x:
-                case [1, 2]:
-                    print(rest)
-        """)
-        ast_frag = patchedast.get_patched_ast(source, True)
-        checker = _ResultChecker(self, ast_frag)
-        self.assert_single_case_match_block(checker, "MatchSequence")
-        checker.check_children("MatchSequence", [
-            "[", "", "MatchValue", "", ",", " ", "MatchValue", "", "]",
-        ])
-
-    def test_match_node_with_match_sequence_with_round_parens(self):
-        source = dedent("""\
-            match x:
-                case (1, 2):
-                    print(rest)
-        """)
-        ast_frag = patchedast.get_patched_ast(source, True)
-        checker = _ResultChecker(self, ast_frag)
-        self.assert_single_case_match_block(checker, "MatchSequence")
-        checker.check_children("MatchSequence", [
-            "(", "", "MatchValue", "", ",", " ", "MatchValue", "", ")",
-        ])
-
-    def test_match_node_with_match_sequence_with_spaces_around_parens(self):
-        source = dedent("""\
-            match x:
-                case (  1, 2
-            ):
-                    print(rest)
-        """)
-        ast_frag = patchedast.get_patched_ast(source, True)
-        checker = _ResultChecker(self, ast_frag)
-        self.assert_single_case_match_block(checker, "MatchSequence")
-        checker.check_children("MatchSequence", [
-            "(", "  ", "MatchValue", "", ",", " ", "MatchValue", "\n", ")",
-        ])
-
-    def test_match_node_with_match_sequence_with_internal_parens(self):
-        source = dedent("""\
-            match x:
-                case [1], [2]:
-                    print(rest)
-        """)
-        ast_frag = patchedast.get_patched_ast(source, True)
-        checker = _ResultChecker(self, ast_frag)
-        self.assert_single_case_match_block(checker, "MatchSequence")
-        checker.check_children("MatchSequence", [
-            "MatchSequence", "", ",", " ", "MatchSequence"
-        ])
-
-    def test_match_node_with_match_sequence_empty_round_parens(self):
-        source = dedent("""\
-            match x:
-                case ( ):
-                    print(x)
-        """)
-        ast_frag = patchedast.get_patched_ast(source, True)
-        checker = _ResultChecker(self, ast_frag)
-        self.assert_single_case_match_block(checker, "MatchSequence")
-        checker.check_children("MatchSequence", ["( )"])
-
-    def test_match_node_with_match_sequence_empty_square_parens(self):
-        source = dedent("""\
-            match x:
-                case []:
-                    print(x)
-        """)
-        ast_frag = patchedast.get_patched_ast(source, True)
-        checker = _ResultChecker(self, ast_frag)
-        self.assert_single_case_match_block(checker, "MatchSequence")
-        checker.check_children("MatchSequence", ["[]"])
-
-    def test_match_node_with_match_sequence_with_star_and_value(self):
-        source = dedent("""\
-            match x:
-                case [*_, "something"]:
-                    print(x)
-        """)
-        ast_frag = patchedast.get_patched_ast(source, True)
-        checker = _ResultChecker(self, ast_frag)
-        self.assert_single_case_match_block(checker, "MatchSequence")
-        checker.check_children(
-            "MatchSequence", ["[", "", "MatchStar", "", ",", " ", "MatchValue", "", "]"]
-        )
+    def test_match_node_with_match_sequence(self):
+        for source, children in [
+            (
+                dedent("""\
+                    match x:
+                        case [*_]:
+                            print(x)
+                """),
+                ["[", "", "MatchStar", "", "]"],
+            ),
+            (
+                dedent("""\
+                    match x:
+                        case [1, 2, *rest]:
+                            print(rest)
+                """),
+                [
+                    "[", "", "MatchValue", "", ",", " ", "MatchValue", "", ",", " ", "MatchStar", "", "]",
+                ],
+            ),
+            (
+                dedent("""\
+                    match x:
+                        case 1, 2:
+                            print(rest)
+                """),
+                ["MatchValue", "", ",", " ", "MatchValue"],
+            ),
+            (
+                dedent("""\
+                    match x:
+                        case [1, 2]:
+                            print(rest)
+                """),
+                ["[", "", "MatchValue", "", ",", " ", "MatchValue", "", "]"],
+            ),
+            (
+                dedent("""\
+                    match x:
+                        case (1, 2):
+                            print(rest)
+                """),
+                ["(", "", "MatchValue", "", ",", " ", "MatchValue", "", ")"],
+            ),
+            (
+                dedent("""\
+                    match x:
+                        case (  1, 2
+                    ):
+                            print(rest)
+                """),
+                ["(", "  ", "MatchValue", "", ",", " ", "MatchValue", "\n", ")"],
+            ),
+            (
+                dedent("""\
+                    match x:
+                        case [1], [2]:
+                            print(rest)
+                """),
+                ["MatchSequence", "", ",", " ", "MatchSequence"],
+            ),
+            (
+                dedent("""\
+                    match x:
+                        case ( ):
+                            print(x)
+                """),
+                ["( )"],
+            ),
+            (
+                dedent("""\
+                    match x:
+                        case []:
+                            print(x)
+                """),
+                ["[]"],
+            ),
+            (
+                dedent("""\
+                    match x:
+                        case [*_, "something"]:
+                            print(x)
+                """),
+                ["[", "", "MatchStar", "", ",", " ", "MatchValue", "", "]"],
+            ),
+        ]:
+            with self.subTest(source=source):
+                ast_frag = patchedast.get_patched_ast(source, True)
+                checker = _ResultChecker(self, ast_frag)
+                self.assert_single_case_match_block(checker, "MatchSequence")
+                checker.check_children("MatchSequence", children)
 
     def test_match_node_with_match_sequence_with_multibyte_unicode(self):
         source = dedent("""\
@@ -1888,7 +1795,7 @@ class PatchedASTTest(unittest.TestCase):
             "}",
         ])
 
-    @testutils.only_for_versions_higher("3.12")
+    @testutils.only_for("3.12")
     def test_type_alias(self):
         source = dedent("""\
             type Point = tuple[float, float]
@@ -1903,7 +1810,7 @@ class PatchedASTTest(unittest.TestCase):
             "Subscript",
         ])
 
-    @testutils.only_for_versions_higher("3.12")
+    @testutils.only_for("3.12")
     def test_type_var_simple(self):
         source = dedent("""\
             def foo[S, T](x):
@@ -1937,7 +1844,7 @@ class PatchedASTTest(unittest.TestCase):
             ],
         )
 
-    @testutils.only_for_versions_higher("3.13")
+    @testutils.only_for("3.13")
     def test_type_var_with_default_value(self):
         source = dedent("""\
             def foo[T = D](x):
@@ -1956,7 +1863,7 @@ class PatchedASTTest(unittest.TestCase):
             "Name",
         ])
 
-    @testutils.only_for_versions_higher("3.12")
+    @testutils.only_for("3.12")
     def test_type_var_with_constraint(self):
         source = dedent("""\
             def foo[T: (A, B)](x):
@@ -1975,7 +1882,7 @@ class PatchedASTTest(unittest.TestCase):
             "Tuple",
         ])
 
-    @testutils.only_for_versions_higher("3.13")
+    @testutils.only_for("3.13")
     def test_type_var_with_constraint_and_default_value(self):
         source = dedent("""\
             def foo[T: (A, B) = D](x):
@@ -1998,7 +1905,7 @@ class PatchedASTTest(unittest.TestCase):
             "Name",
         ])
 
-    @testutils.only_for_versions_higher("3.12")
+    @testutils.only_for("3.12")
     def test_type_var_tuple_simple(self):
         source = dedent("""\
             def foo[*T](x):
@@ -2015,7 +1922,7 @@ class PatchedASTTest(unittest.TestCase):
             "T",
         ])
 
-    @testutils.only_for_versions_higher("3.13")
+    @testutils.only_for("3.13")
     def test_type_var_tuple_with_default_value(self):
         source = dedent("""\
             def foo[*T = (A, B)](x):
@@ -2036,7 +1943,7 @@ class PatchedASTTest(unittest.TestCase):
             "Tuple",
         ])
 
-    @testutils.only_for_versions_higher("3.12")
+    @testutils.only_for("3.12")
     def test_param_spec_simple(self):
         source = dedent("""\
             def foo[**T](x):
@@ -2053,7 +1960,7 @@ class PatchedASTTest(unittest.TestCase):
             "T",
         ])
 
-    @testutils.only_for_versions_higher("3.13")
+    @testutils.only_for("3.13")
     def test_param_spec_with_default_value(self):
         source = dedent("""\
             def foo[**T = (A, B)](x):
@@ -2122,9 +2029,6 @@ class _ResultChecker:
 
             def __call__(self, node):
                 for text in goal:
-                    if str(node).startswith(text):
-                        self.result = node
-                        break
                     if ast.get_node_type_name(node).startswith(text):
                         self.result = node
                         break
@@ -2155,9 +2059,9 @@ class _ResultChecker:
                     self.test_case.assertEqual(goal, child)
                     break
             else:
-                self.test_case.assertNotEqual("", text, "probably ignoring some node")
-                self.test_case.assertTrue(
-                    ast.get_node_type_name(child).startswith(expected),
+                self.test_case.assertIn(
+                    ast.get_node_type_name(child),
+                    goals,
                     msg="Expected <%s> but was <%s>"
                     % (expected, ast.get_node_type_name(child)),
                 )

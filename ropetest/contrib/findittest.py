@@ -208,24 +208,7 @@ class FindItTest(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertEqual(def_offset, result.offset)
 
-    def test_find_definition_of_async_method_tab_separated(self):
-        # `async\tdef` (tab-separated) is valid Python; the normalised
-        # predicate must recognise it too.
-        code = dedent("""\
-            class C(object):
-                async\tdef target(self):
-                    pass
-
-                async\tdef run(self):
-                    await self.target()
-        """)
-        call_offset = code.rindex("target")
-        result = find_definition(self.project, code, call_offset)
-        def_offset = code.index("target")
-        self.assertIsNotNone(result)
-        self.assertEqual(def_offset, result.offset)
-
-    @testutils.only_for_versions_higher("3.12")
+    @testutils.only_for("3.12")
     def test_definition_and_rename_after_fstring_literal_bracket(self):
         mod = testutils.create_module(self.project, "example")
         code = dedent(

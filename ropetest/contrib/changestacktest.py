@@ -1,7 +1,6 @@
 import unittest
 
 import rope.base.change
-import rope.base.history
 import rope.contrib.changestack
 from rope.base import exceptions
 from ropetest import testutils

@@ -1,36 +1,11 @@
 import multiprocessing
-import os
 import re
 import unittest
-from contextlib import contextmanager
 from textwrap import dedent
 from unittest.mock import patch
 
-import pytest
-
 from rope.base import exceptions
 from ropetest import testutils
-
-
-@contextmanager
-def assert_collects_doa_data(project):
-    assert len(project.pycore.object_info.objectdb.db) == 0
-    yield
-    assert len(project.pycore.object_info.objectdb.db) > 0
-
-
-@pytest.fixture
-def captured_run_module(project, tmp_path):
-    def _run_module(file):
-        runner = project.pycore.run_module(
-            file,
-            stdout=stdout.open("w"),
-        )
-        runner.wait_process()
-        return stdout.read_text()
-
-    stdout = tmp_path / "stdout"
-    return _run_module
 
 
 class PythonFileRunnerTest(unittest.TestCase):
@@ -133,6 +108,8 @@ class PythonFileRunnerTest(unittest.TestCase):
         file_resource = self.project.get_resource(file_path)
         runner = self.pycore.run_module(file_resource)
         runner.kill_process()
+        runner.process.wait(timeout=10)
+        self.assertNotEqual(0, runner.process.returncode)
         self.assertEqual("", self.get_output_file_content(file_path))
 
     def test_running_nested_files(self):
@@ -152,19 +129,16 @@ class PythonFileRunnerTest(unittest.TestCase):
                 return sys.stdin.readline()
         """)
         self.make_sample_python_file(file_path, code)
-        temp_file_name = "processtest.tmp"
-        try:
-            temp_file = open(temp_file_name, "w")
-            temp_file.write("input text\n")
-            temp_file.close()
-            file_resource = self.project.get_resource(file_path)
-            stdin = open(temp_file_name)
-            runner = self.pycore.run_module(file_resource, stdin=stdin)
-            runner.wait_process()
-            stdin.close()
-            self.assertEqual("input text\n", self.get_output_file_content(file_path))
-        finally:
-            os.remove(temp_file_name)
+        temp_file_name = testutils.make_tmp_dir(self) / "processtest.tmp"
+        temp_file = open(temp_file_name, "w")
+        temp_file.write("input text\n")
+        temp_file.close()
+        file_resource = self.project.get_resource(file_path)
+        stdin = open(temp_file_name)
+        runner = self.pycore.run_module(file_resource, stdin=stdin)
+        runner.wait_process()
+        stdin.close()
+        self.assertEqual("input text\n", self.get_output_file_content(file_path))
 
     def test_setting_process_output(self):
         file_path = "sample.py"
@@ -174,18 +148,15 @@ class PythonFileRunnerTest(unittest.TestCase):
                 return 'run'
         """)
         self.make_sample_python_file(file_path, code)
-        temp_file_name = "processtest.tmp"
-        try:
-            file_resource = self.project.get_resource(file_path)
-            stdout = open(temp_file_name, "w")
-            runner = self.pycore.run_module(file_resource, stdout=stdout)
-            runner.wait_process()
-            stdout.close()
-            temp_file = open(temp_file_name)
-            self.assertEqual("output text\n", temp_file.read())
-            temp_file.close()
-        finally:
-            os.remove(temp_file_name)
+        temp_file_name = testutils.make_tmp_dir(self) / "processtest.tmp"
+        file_resource = self.project.get_resource(file_path)
+        stdout = open(temp_file_name, "w")
+        runner = self.pycore.run_module(file_resource, stdout=stdout)
+        runner.wait_process()
+        stdout.close()
+        temp_file = open(temp_file_name)
+        self.assertEqual("output text\n", temp_file.read())
+        temp_file.close()
 
     def test_setting_pythonpath(self):
         src = self.project.root.create_folder("src")
@@ -205,7 +176,7 @@ class PythonFileRunnerTest(unittest.TestCase):
         runner.wait_process()
         self.assertEqual("run", self.get_output_file_content(file_path))
 
-    def test_making_runner_when_doi_is_disabled(self):
+    def test_making_runner_when_doa_is_disabled(self):
         self.project.set("perform_doa", False)
         file_path = "sample.py"
         self.make_sample_python_file(file_path)
@@ -230,7 +201,7 @@ class PythonFileRunnerTest(unittest.TestCase):
         self.assertIsNotNone(re.fullmatch(r"\d+:[a-zA-Z0-9+/]+=*", env["ROPE_DOA_SOCK"]))
 
 
-class TestRunModMultiprocessing:
+class RunModMultiprocessingTest(unittest.TestCase):
     """run_module spawns multiprocessing in their different start modes"""
 
     SCRIPT = dedent("""\
@@ -246,20 +217,20 @@ class TestRunModMultiprocessing:
             p.join()
     """)
 
-    @pytest.mark.parametrize(
-        "start_method",
-        multiprocessing.get_all_start_methods()
-    )
-    def test_multiprocessing_startmethod(
-        self,
-        project,
-        mod1,
-        captured_run_module,
-        start_method,
-    ):
-        mod1.write(self.SCRIPT.format(start_method=start_method))
+    def test_multiprocessing_startmethod(self):
+        for start_method in multiprocessing.get_all_start_methods():
+            with self.subTest(start_method=start_method):
+                project = testutils.sample_project()
+                self.addCleanup(testutils.remove_project, project)
+                mod1 = testutils.create_module(project, "mod1")
+                mod1.write(self.SCRIPT.format(start_method=start_method))
+                stdout_path = testutils.make_tmp_dir(self) / "stdout"
 
-        with assert_collects_doa_data(project):
-            stdout = captured_run_module(mod1)
+                db = project.pycore.object_info.objectdb.db
+                self.assertEqual(0, len(db))
+                with open(stdout_path, "w") as stdout:
+                    runner = project.pycore.run_module(mod1, stdout=stdout)
+                    runner.wait_process()
+                self.assertGreater(len(db), 0)
 
-        assert stdout == "child ran\n"
+                self.assertEqual("child ran\n", stdout_path.read_text())
