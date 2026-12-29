@@ -427,6 +427,22 @@ class _ExtractPerformer:
             scope = self.info.global_scope.get_inner_scope_for_line(lineno)
             self.info.check_new_name_not_hidden(scope)
 
+        # A line-based scope misses bindings inside an expression. Calls to
+        # extracted methods use an attribute, so only check bare names.
+        if not self.info.one_line:
+            return
+        if not self.info.variable and self.info.new_name_scope.get_kind() == "Class":
+            return
+        matches = {match.ast for match in collector.matches}
+        for body in _expressions_hiding_name(
+            self.info.pymodule.get_ast(), self.info.new_name
+        ):
+            if not matches.isdisjoint(ast.walk(body)):
+                raise RefactoringError(
+                    f"Invalid refactoring target name. '{self.info.new_name}' is already"
+                    " defined in an enclosing lambda or comprehension."
+                )
+
     @staticmethod
     def _is_assignment(region_match):
         return isinstance(
@@ -1196,6 +1212,27 @@ def _get_target_names(target):
         for node in ast.walk(target)
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
     ]
+
+
+def _expressions_hiding_name(tree, name):
+    """Yield the parts of lambdas and comprehensions where `name` is local."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Lambda) and name in _get_argnames(node.args):
+            # Defaults are evaluated outside the lambda.
+            yield node.body
+        elif isinstance(
+            node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+        ):
+            if any(name in _get_target_names(gen.target) for gen in node.generators):
+                # Only the first iterable is evaluated in the enclosing scope.
+                if isinstance(node, ast.DictComp):
+                    yield node.key
+                    yield node.value
+                else:
+                    yield node.elt
+                yield node.generators[0].target
+                yield from node.generators[0].ifs
+                yield from node.generators[1:]
 
 
 class _EnclosingNamesFinder(ast.RopeNodeVisitor):
