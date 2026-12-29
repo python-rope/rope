@@ -68,21 +68,34 @@ class _ExtractRefactoring:
         """
         extracted_name, kind = self._get_kind_from_name(extracted_name, kind)
 
+        info = self._create_info(extracted_name, similar, global_, kind)
+        new_contents = _ExtractPerformer(info).extract()
+        changes = ChangeSet(f"Extract {info.kind} <{extracted_name}>")
+        changes.add_change(ChangeContents(self.resource, new_contents))
+        return changes
+
+    def _get_similar_occurrences(self, global_=False, kind=None):
+        """Return the number of regions similar extraction would affect."""
+        # The name is not used in the result, but `self.<name>()` has to parse.
+        info = self._create_info(
+            "rope_placeholder_", similar=True, global_=global_, kind=kind
+        )
+        return len(_ExtractPerformer(info)._collect_matches().matches)
+
+    def _create_info(self, extracted_name, similar, global_, kind):
+        kind = self._get_kind(kind)
         info = _ExtractInfo(
             self.project,
             self.resource,
             self.start_offset,
             self.end_offset,
             extracted_name,
-            variable=self._get_kind(kind) == "variable",
+            variable=kind == "variable",
             similar=similar,
             make_global=global_,
         )
-        info.kind = self._get_kind(kind)
-        new_contents = _ExtractPerformer(info).extract()
-        changes = ChangeSet(f"Extract {info.kind} <{extracted_name}>")
-        changes.add_change(ChangeContents(self.resource, new_contents))
-        return changes
+        info.kind = kind
+        return info
 
     def _get_kind_from_name(self, extracted_name, kind):
         for sign, selected_kind in self.kind_prefixes.items():
@@ -206,7 +219,44 @@ class _ExtractInfo:
 
     @property
     def method(self):
-        return self.scope.parent is not None and self.scope.parent.get_kind() == "Class"
+        return (
+            self.scope.get_kind() == "Function"
+            and self.scope.parent is not None
+            and self.scope.parent.get_kind() == "Class"
+        )
+
+    @property
+    def class_to_define_before(self):
+        """The class the extracted function must be defined before, if any
+
+        Class bodies run when the class is defined, so a function extracted
+        from a class body has to be defined before the (outermost) class.
+        """
+        if self.scope.get_kind() != "Class":
+            return None
+        scope = self.scope
+        while scope.parent.get_kind() == "Class":
+            scope = scope.parent
+        if self.make_global and scope.parent.get_kind() != "Module":
+            return None
+        return scope
+
+    @property
+    def new_name_scope(self):
+        """The scope in which the new function, method or variable is defined"""
+        if self.make_global:
+            return self.global_scope
+        if self.variable or self.global_:
+            return self.scope
+        if self.class_to_define_before is not None:
+            return self.class_to_define_before.parent
+        return self.scope.parent
+
+    def check_new_name_not_hidden(self, scope):
+        """Raise `RefactoringError` if `scope` cannot use the new name"""
+        # New methods are called as attributes, which local names cannot hide
+        if self.new_name_scope.get_kind() != "Class":
+            sourceutils.check_name_not_hidden(scope, self.new_name_scope, self.new_name)
 
     @property
     def indents(self):
@@ -264,6 +314,15 @@ class _ExtractInfo:
 
         return self._returning_generator
 
+    _awaiting = None
+
+    @property
+    def awaiting(self):
+        """Does the extracted piece have to be in an async function"""
+        if self._awaiting is None:
+            self._awaiting = _AwaitFinder.has_await(self._parsed_extracted)
+        return self._awaiting
+
 
 class _ExtractCollector:
     """Collects information needed for performing the extract"""
@@ -305,13 +364,41 @@ class _ExtractPerformer:
                     mapping[name] = self.info.source[start:end]
                 else:
                     mapping[name] = name
-            region = match.get_region()
-            content.add_change(region[0], region[1], replacement.substitute(mapping))
+            start, end = match.get_region()
+            replaced = replacement.substitute(mapping)
+            if self._needs_parens(start, end):
+                replaced = f"({replaced})"
+            content.add_change(start, end, replaced)
 
-    def _collect_info(self):
+    def _needs_parens(self, start, end):
+        """Would the code around the call be read as a part of its ``await``"""
+        source = self.info.source
+        # The next statement can start with a bracket too.
+        last_line = self.info.logical_lines.logical_line_in(
+            self.info.lines.get_line_number(end)
+        )[1]
+        statement_end = self.info.lines.get_line_end(last_line)
+        # Inside brackets there can be comments and new lines as well.
+        space = r"(?:\s|\\\r?\n|#[^\n]*\n)"
+        return (
+            not self.info.variable
+            and self.info.one_line
+            and self.info.awaiting
+            and (
+                re.match(space + r"*[.(\[]", source[end:statement_end])
+                or re.search(r"\bawait" + space + "+$", source[:start])
+            )
+        )
+
+    def _collect_matches(self):
         extract_collector = _ExtractCollector(self.info)
         self._find_definition(extract_collector)
         self._find_matches(extract_collector)
+        return extract_collector
+
+    def _collect_info(self):
+        extract_collector = self._collect_matches()
+        self._check_new_name_in_matches(extract_collector)
         self._find_definition_location(extract_collector)
         return extract_collector
 
@@ -334,6 +421,12 @@ class _ExtractPerformer:
                     last_match_end = end
         collector.matches = matches
 
+    def _check_new_name_in_matches(self, collector):
+        for match in collector.matches:
+            lineno = self.info.lines.get_line_number(match.get_region()[0])
+            scope = self.info.global_scope.get_inner_scope_for_line(lineno)
+            self.info.check_new_name_not_hidden(scope)
+
     @staticmethod
     def _is_assignment(region_match):
         return isinstance(
@@ -349,9 +442,9 @@ class _ExtractPerformer:
                 regions = []
                 method_kind = _get_function_kind(self.info.scope)
                 for scope in class_scope.get_scopes():
-                    if (
-                        method_kind == "method"
-                        and _get_function_kind(scope) != "method"
+                    if method_kind == "method" and (
+                        scope.get_kind() != "Function"
+                        or _get_function_kind(scope) != "method"
                     ):
                         continue
                     start = self.info.lines.get_line_start(scope.get_start())
@@ -400,6 +493,8 @@ class _DefinitionLocationFinder:
     def find_lineno(self):
         if self.info.variable and not self.info.make_global:
             return self._get_before_line()
+        if self.info.class_to_define_before is not None:
+            return self._get_before_class()
         if self.info.global_:
             toplevel = self._find_toplevel(self.info.scope)
             ast = self.info.pymodule.get_ast()
@@ -420,6 +515,8 @@ class _DefinitionLocationFinder:
     def find_indents(self):
         if self.info.variable and not self.info.make_global:
             return sourceutils.get_indents(self.info.lines, self._get_before_line())
+        if self.info.class_to_define_before is not None:
+            return sourceutils.get_indents(self.info.lines, self._get_before_class())
         else:
             if self.info.global_ or self.info.make_global:
                 return 0
@@ -432,6 +529,13 @@ class _DefinitionLocationFinder:
     def _get_after_scope(self):
         return self.info.scope.get_end() + 1
 
+    def _get_before_class(self):
+        scope = self.info.class_to_define_before
+        # Similar pieces can be used even before the class.
+        return suites.find_visible(
+            scope.parent.pyobject.get_ast(), [scope.get_start()] + self.matched_lines
+        )
+
 
 class _ExceptionalConditionChecker:
     def __call__(self, info):
@@ -440,6 +544,7 @@ class _ExceptionalConditionChecker:
             self.one_line_conditions(info)
         else:
             self.multi_line_conditions(info)
+        self.new_name_conditions(info)
 
     def base_conditions(self, info):
         if not info.extracted.strip():
@@ -489,14 +594,6 @@ class _ExceptionalConditionChecker:
             )
         if usefunction._yield_count(node):
             raise RefactoringError("Extracted piece cannot have yield statements.")
-        if not hasattr(
-            ast, "PyCF_ALLOW_TOP_LEVEL_AWAIT"
-        ) and _AsyncStatementFinder.has_errors(extracted):
-            raise RefactoringError(
-                "Extracted piece can only have async/await "
-                "statements if Rope is running on Python "
-                "3.8 or higher"
-            )
         if count == 1 and not usefunction._returns_last(node):
             raise RefactoringError("Return should be the last statement.")
         if info.region != info.lines_region:
@@ -511,6 +608,10 @@ class _ExceptionalConditionChecker:
             raise RefactoringError(
                 "Extracted piece cannot contain the start of a block without the end."
             )
+
+    def new_name_conditions(self, info):
+        sourceutils.check_new_name(info.pymodule, info.new_name_scope, info.new_name)
+        info.check_new_name_not_hidden(info.scope)
 
     def _is_region_on_a_word(self, info):
         if (
@@ -532,10 +633,41 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
     def __init__(self, info):
         self.info = info
         self.info_collector = self._create_info_collector()
+        if self.info.scope.get_kind() == "Class":
+            self._adjust_to_class_body()
         self.info.kind = self._get_kind_by_scope()
         self._check_constraints()
 
+    def _adjust_to_class_body(self):
+        """Names bound in a class body are attributes, visible from anywhere
+
+        But the functions and comprehensions in the class do not see them.
+        """
+        collector = self.info_collector
+        names = _ClassBodyNamesFinder()
+        names.visit(self.info._parsed_extracted)
+        if names.unmovable:
+            raise RefactoringError(
+                "Cannot extract annotations of class attributes or `del` "
+                "statements from a class body."
+            )
+        collector.written = names.written
+        collector.maybe_written = names.maybe_written
+        unsure = names.maybe_written - names.written
+        if unsure - collector.prewritten - collector.postread:
+            raise RefactoringError(
+                "Cannot extract class attributes which are assigned conditionally."
+            )
+        # These are always defined in a class body.
+        collector.prewritten |= ["__module__", "__qualname__"]
+        # `x = x + 1` can read a global name and create an attribute.
+        collector.prewritten |= collector.read & names.written
+        collector.prewritten &= names.read | unsure
+        collector.postread |= names.written | names.maybe_written
+
     def _get_kind_by_scope(self):
+        if self.info.make_global:
+            return self.info.kind
         if self._extacting_from_staticmethod():
             return "staticmethod"
         elif self._extracting_from_classmethod():
@@ -558,7 +690,7 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
         return self.info.method and _get_function_kind(self.info.scope) == "classmethod"
 
     def get_definition(self):
-        if self.info.global_:
+        if self.info.global_ or self.info.class_to_define_before is not None:
             return "\n%s\n" % self._get_function_definition()
         else:
             return "\n%s" % self._get_function_definition()
@@ -587,9 +719,11 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
 
     def get_checks(self):
         if self.info.method and not self.info.make_global:
+            enclosing_class = self.info.scope.parent.pyobject
             if _get_function_kind(self.info.scope) == "method":
-                enclosing_class = self.info.scope.parent.pyobject
                 return {self._get_self_name(): {"type": enclosing_class}}
+            if self._extracting_from_classmethod() and self.info.similar:
+                return {self._get_self_name(): {"object": enclosing_class}}
         return {}
 
     def _create_info_collector(self):
@@ -610,6 +744,8 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
 
         result = []
         self._append_decorators(result)
+        if self.info.awaiting:
+            result.append("async ")
         result.append("def %s:\n" % self._get_function_signature(args))
         unindented_body = self._get_unindented_function_body(returns)
         indents = sourceutils.get_indent(self.info.project)
@@ -654,8 +790,14 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
 
     def _get_self_name(self):
         if self._extracting_classmethod():
-            return "cls"
+            return self._get_scope_cls_name() or "cls"
         return self._get_scope_self_name()
+
+    def _get_scope_cls_name(self):
+        if self._extracting_from_classmethod():
+            arguments = self.info.scope.pyobject.get_ast().args
+            for arg in arguments.posonlyargs + arguments.args:
+                return arg.arg
 
     def _get_scope_self_name(self):
         if self.info.scope.pyobject.get_kind() == "staticmethod":
@@ -674,7 +816,12 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
     def _get_function_call_prefix(self, args):
         prefix = ""
         if self.info.method and not self.info.make_global:
-            if self._extracting_staticmethod() or self._extracting_classmethod():
+            cls_name = self._get_scope_cls_name()
+            if cls_name in args:
+                # Not the name of the class: `cls` can be a subclass.
+                args.remove(cls_name)
+                prefix = cls_name + "."
+            elif self._extracting_staticmethod() or self._extracting_classmethod():
                 prefix = self.info.scope.parent.pyobject.get_name() + "."
             else:
                 self_name = self._get_self_name()
@@ -695,17 +842,24 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
             call_prefix = self._get_comma_form(returns) + assignment_operator
         if self.info.returned:
             call_prefix = "return "
+        if self.info.awaiting:
+            call_prefix += "await "
         return call_prefix + self._get_function_call(args)
 
     def _find_function_arguments(self):
         # if not make_global, do not pass any global names; they are
         # all visible.
         if self.info.global_ and not self.info.make_global:
-            return list(
+            result = (
                 self.info_collector.read
                 & self.info_collector.postread
                 & self.info_collector.written
             )
+            if self.info.one_line:
+                result |= self._find_enclosing_names().intersection(
+                    self._find_one_line_reads()
+                )
+            return list(result)
         if not self.info.one_line:
             result = self.info_collector.prewritten & self.info_collector.read
             result |= (
@@ -714,24 +868,71 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
                 & (self.info_collector.maybe_written - self.info_collector.written)
             )
             return list(result)
+        available = self.info_collector.prewritten | self._find_enclosing_names()
+        return list(available.intersection(self._find_one_line_reads()))
+
+    def _find_one_line_reads(self):
         start = self.info.region[0]
         if start == self.info.lines_region[0]:
             start = start + re.search("\\S", self.info.extracted).start()
         function_definition = self.info.source[start : self.info.region[1]]
-        read = _VariableReadsAndWritesFinder.find_reads_for_one_liners(
+        return _VariableReadsAndWritesFinder.find_reads_for_one_liners(
             function_definition
         )
-        return list(self.info_collector.prewritten.intersection(read))
+
+    def _find_enclosing_names(self):
+        node = patchedast.patch_ast(self.info.pymodule.get_ast(), self.info.source)
+        names = _EnclosingNamesFinder.find_names(node, *self.info.region)
+        scope_names, lambda_names = _NamedExprFinder(
+            *self.info.region, self.info._parsed_extracted
+        ).find_names(self.info.scope.pyobject.get_ast())
+        globals_ = self.info_collector.globals_
+        nonlocals_ = self.info_collector.nonlocals_
+        if not self.info.global_:
+            # The new function can see the other names by itself.
+            scope_names -= globals_
+            if not self.info.make_global:
+                scope_names -= nonlocals_
+            names |= scope_names
+        # A parameter cannot be declared as global or nonlocal, too.
+        lambda_names -= (globals_ | nonlocals_) & self._find_written()
+        return names | lambda_names
 
     def _find_function_returns(self):
-        if self.info.one_line:
-            written = self.info_collector.written | self.info_collector.maybe_written
-            return list(written & self.info_collector.postread)
-
-        if self.info.returned:
+        if self.info.returned and not self.info.one_line:
             return []
+        returns = self._find_written() & self.info_collector.postread
+        if self.info.one_line and self.info.returning_named_expr:
+            # The call returns the value of the outermost named expression.
+            target = self.info._parsed_extracted.body[0].value.target.id
+            if target in self._find_statement_reads():
+                returns.add(target)
+        return list(returns)
+
+    def _find_written(self):
+        """Find the names assigned in the extracted piece"""
         written = self.info_collector.written | self.info_collector.maybe_written
-        return list(written & self.info_collector.postread)
+        if self.info.one_line:
+            # The collector knows only lines, i.e. the whole statement.
+            written &= set(_get_named_expr_names([self.info._parsed_extracted]))
+        return written
+
+    def _find_statement_reads(self):
+        """Find the names read in the same statement outside of the region"""
+        node = patchedast.patch_ast(self.info.pymodule.get_ast(), self.info.source)
+        start, end = self.info.region
+        statement_start, statement_end = self.info.lines_region
+        return {
+            name.id
+            for name in ast.walk(node)
+            if isinstance(name, ast.Name)
+            and isinstance(name.ctx, ast.Load)
+            and hasattr(name, "region")
+            and (
+                statement_start <= patchedast.node_region(name)[0] < start
+                or end <= patchedast.node_region(name)[0] < statement_end
+            )
+        }
 
     def _get_unindented_function_body(self, returns):
         if self.info.one_line:
@@ -755,9 +956,7 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
 
     def _insert_globals(self, unindented_body):
         globals_in_body = self._get_globals_in_body(unindented_body)
-        globals_ = self.info_collector.globals_ & (
-            self.info_collector.written | self.info_collector.maybe_written
-        )
+        globals_ = self.info_collector.globals_ & self._find_written()
         globals_ = globals_ - globals_in_body
 
         if globals_:
@@ -768,9 +967,7 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
 
     def _insert_nonlocals(self, unindented_body):
         nonlocals_in_body = self._get_nonlocals_in_body(unindented_body)
-        nonlocals_ = self.info_collector.nonlocals_ & (
-            self.info_collector.written | self.info_collector.maybe_written
-        )
+        nonlocals_ = self.info_collector.nonlocals_ & self._find_written()
         nonlocals_ = nonlocals_ - nonlocals_in_body
 
         if nonlocals_:
@@ -902,7 +1099,12 @@ class _FunctionInformationCollector(ast.RopeNodeVisitor):
             self.visit(node.target)
 
     def _ClassDef(self, node):
-        self._written_variable(node.name, node.lineno)
+        if not self.is_global and self.host_function:
+            self.host_function = False
+            for child in node.body:
+                self.visit(child)
+        else:
+            self._written_variable(node.name, node.lineno)
 
     def _ListComp(self, node):
         self._comp_exp(node)
@@ -926,22 +1128,12 @@ class _FunctionInformationCollector(ast.RopeNodeVisitor):
 
         comp_names = list(
             chain.from_iterable(
-                self._flatten_nested_tuple_of_names(generator.target)
-                for generator in node.generators
+                _get_target_names(generator.target) for generator in node.generators
             )
         )
         self.read = self.read - comp_names | read
         self.written = self.written - comp_names | written
         self.maybe_written = self.maybe_written - comp_names | maybe_written
-
-    def _flatten_nested_tuple_of_names(self, node):
-        if isinstance(node, ast.Tuple):
-            for elt in node.elts:
-                yield self._flatten_nested_tuple_of_names(elt)
-        elif isinstance(node, ast.Name):
-            yield node.id
-        else:
-            assert False, f"Unexpected node type in list comprehension target: {node!r}"
 
     def _If(self, node):
         self._handle_conditional_node(node)
@@ -997,6 +1189,214 @@ def _get_argnames(arguments):
     return result
 
 
+def _get_target_names(target):
+    """Return the names bound by the target of a comprehension"""
+    return [
+        node.id
+        for node in ast.walk(target)
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+    ]
+
+
+class _EnclosingNamesFinder(ast.RopeNodeVisitor):
+    """Find names which only exist in the comprehensions and lambdas around a region
+
+    The visited node has to be patched by `patchedast`.
+    """
+
+    def __init__(self, start, end):
+        self.start = start
+        self.end = end
+        self.names = OrderedSet()
+
+    @classmethod
+    def find_names(cls, node, start, end):
+        visitor = cls(start, end)
+        visitor.visit(node)
+        return visitor.names
+
+    def _is_around_region(self, node):
+        if not hasattr(node, "region"):
+            # `patchedast` does not know the node which contains this one.
+            return False
+        start, end = patchedast.node_region(node)
+        return start <= self.start < end
+
+    def _ListComp(self, node):
+        self._comp_exp(node)
+
+    def _GeneratorExp(self, node):
+        self._comp_exp(node)
+
+    def _SetComp(self, node):
+        self._comp_exp(node)
+
+    def _DictComp(self, node):
+        self._comp_exp(node)
+
+    def _comp_exp(self, node):
+        if not self._is_around_region(node):
+            return
+        first_target = patchedast.node_region(node.generators[0].target)
+        in_element = self.end <= first_target[0]
+        for generator in node.generators:
+            # The iterable is evaluated before its target is assigned.
+            if in_element or patchedast.node_region(generator.iter)[1] <= self.start:
+                for name in _get_target_names(generator.target):
+                    self.names.add(name)
+        self.generic_visit(node)
+
+    def _Lambda(self, node):
+        if not self._is_around_region(node):
+            return
+        # The default values are evaluated outside of the lambda.
+        in_body = (
+            patchedast.node_region(node)[0] < self.start
+            and patchedast.node_region(node.body)[0] < self.end
+        )
+        if in_body:
+            for name in _get_argnames(node.args):
+                self.names.add(name)
+        self.generic_visit(node)
+
+
+_SCOPE_NODES = (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+
+def _get_named_expr_names(nodes):
+    """Yield the names assigned by ``:=`` in the scope of the nodes"""
+    for node in nodes:
+        if isinstance(node, ast.NamedExpr):
+            yield node.target.id
+        if not isinstance(node, _SCOPE_NODES):
+            yield from _get_named_expr_names(ast.iter_child_nodes(node))
+
+
+def _get_evaluation_steps(node):
+    """Return the children of a node in the order of their evaluation
+
+    The first returned value is a list of tuples: a child and the truth
+    value it must have for the evaluation to get to the next child, or
+    `None` if any value will do.  The second one is the number of the
+    children which are evaluated every time.
+    """
+    if isinstance(node, ast.BoolOp):
+        return [(value, isinstance(node.op, ast.And)) for value in node.values], 1
+    if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+        steps = []
+        for generator in node.generators:
+            steps.append((generator.iter, None))
+            steps.extend((condition, True) for condition in generator.ifs)
+        elements = (
+            [node.key, node.value] if isinstance(node, ast.DictComp) else [node.elt]
+        )
+        return steps + [(element, None) for element in elements], 1
+    if isinstance(node, ast.Compare):
+        return [(child, None) for child in [node.left, *node.comparators]], 2
+    if isinstance(node, ast.Dict):
+        pairs = chain.from_iterable(zip(node.keys, node.values))
+        children = [child for child in pairs if child is not None]
+    else:
+        children = list(ast.iter_child_nodes(node))
+    if isinstance(node, (ast.Assign, ast.AnnAssign)):
+        children.sort(key=lambda child: child is not node.value)
+    if isinstance(node, (ast.If, ast.IfExp, ast.While)):
+        return [(child, child is node.test or None) for child in children], 1
+    if isinstance(node, ast.match_case):
+        return [(child, child is node.guard or None) for child in children], 1
+    if isinstance(node, ast.Assert):
+        return [(child, False) for child in children], 1
+    certain = 0 if isinstance(node, _SCOPE_NODES) else len(children)
+    return [(child, None) for child in children], certain
+
+
+def _get_evaluated_nodes(node, value=None):
+    """Yield the nodes evaluated every time when `node` has the truth value
+
+    A node is yielded when its evaluation ends, i.e. after its children.
+    """
+    steps, certain = _get_evaluation_steps(node)
+    if isinstance(node, ast.BoolOp):
+        if value is steps[0][1]:
+            certain = len(steps)
+        else:
+            value = None
+    elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        value = None if value is None else not value
+    elif not isinstance(node, ast.NamedExpr):
+        value = None
+    for child, _ in steps[:certain]:
+        yield from _get_evaluated_nodes(child, value)
+    yield node
+
+
+class _NamedExprFinder:
+    """Find names assigned by ``:=`` which can be passed to a function
+
+    The arguments are evaluated even if the extracted piece does not
+    get to reading them.  So a name can be passed only if it surely has
+    a value before the region, or if the region reads it every time.
+    """
+
+    def __init__(self, start, end, extracted):
+        self.start = start
+        self.end = end
+        self.read = set()
+        assigned = set()
+        for node in _get_evaluated_nodes(extracted):
+            if isinstance(node, ast.NamedExpr):
+                assigned.add(node.target.id)
+            elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                if node.id not in assigned:
+                    self.read.add(node.id)
+
+    def find_names(self, node):
+        """Return the names from the scope and from the lambdas inside of it
+
+        `node` is the node of the scope, patched by `patchedast`.
+        """
+        scope_names = self._find_read_names(ast.iter_child_nodes(node))
+        lambda_names = OrderedSet()
+        names = scope_names
+        while node is not None and not self._is_in_region(node):
+            next_node = None
+            for child, value in self._get_steps(node):
+                if self._overlaps_region(child):
+                    next_node = child
+                    break
+                for evaluated in _get_evaluated_nodes(child, value):
+                    if isinstance(evaluated, ast.NamedExpr):
+                        names.add(evaluated.target.id)
+            if isinstance(node, ast.Lambda) and next_node is node.body:
+                own_names = set(_get_named_expr_names([node.body]))
+                scope_names -= own_names
+                lambda_names -= own_names
+                lambda_names |= self._find_read_names([node.body])
+                names = lambda_names
+            node = next_node
+        return scope_names, lambda_names
+
+    def _find_read_names(self, nodes):
+        return OrderedSet(_get_named_expr_names(nodes)).intersection(self.read)
+
+    def _get_steps(self, node):
+        if isinstance(node, ast.IfExp) and self._overlaps_region(node.orelse):
+            return [(node.test, False), (node.orelse, None)]
+        return _get_evaluation_steps(node)[0]
+
+    def _is_in_region(self, node):
+        if not hasattr(node, "region"):
+            return False
+        start, end = patchedast.node_region(node)
+        return self.start <= start and end <= self.end
+
+    def _overlaps_region(self, node):
+        if not hasattr(node, "region"):
+            return any(map(self._overlaps_region, ast.iter_child_nodes(node)))
+        start, end = patchedast.node_region(node)
+        return start < self.end and self.start < end
+
+
 class _VariableReadsAndWritesFinder(ast.RopeNodeVisitor):
     def __init__(self):
         self.written = set()
@@ -1005,7 +1405,7 @@ class _VariableReadsAndWritesFinder(ast.RopeNodeVisitor):
     def _Name(self, node):
         if isinstance(node.ctx, ast.Store):
             self.written.add(node.id)
-        if not isinstance(node, ast.Store):
+        if not isinstance(node.ctx, ast.Store):
             self.read.add(node.id)
 
     def _FunctionDef(self, node):
@@ -1035,6 +1435,82 @@ class _VariableReadsAndWritesFinder(ast.RopeNodeVisitor):
         visitor = _VariableReadsAndWritesFinder()
         visitor.visit(node)
         return visitor.read
+
+
+class _ClassBodyNamesFinder(ast.RopeNodeVisitor):
+    """Find the names which code in a class body reads and binds in the class
+
+    Functions, lambdas, comprehensions and nested classes have scopes of
+    their own; only the parts evaluated outside of these are visited.
+    """
+
+    def __init__(self):
+        self.read = OrderedSet()
+        self.written = OrderedSet()
+        self.maybe_written = OrderedSet()
+        self.conditional = False
+        self.unmovable = False
+
+    def _bind(self, name):
+        if name is not None:
+            (self.maybe_written if self.conditional else self.written).add(name)
+
+    def _Name(self, node):
+        if isinstance(node.ctx, ast.Store):
+            self._bind(node.id)
+        else:
+            self.read.add(node.id)
+
+    def _AugAssign(self, node):
+        if isinstance(node.target, ast.Name):
+            self.read.add(node.target.id)
+        self.generic_visit(node)
+
+    def _AnnAssign(self, node):
+        self.unmovable = True
+
+    def _Delete(self, node):
+        self.unmovable = True
+
+    def _alias(self, node):
+        self._bind(node.asname or node.name.split(".")[0])
+
+    def _FunctionDef(self, node):
+        self._bind(node.name)
+        for child in ast.iter_child_nodes(node):
+            if child not in node.body:
+                self.visit(child)
+
+    def _AsyncFunctionDef(self, node):
+        self._FunctionDef(node)
+
+    def _ClassDef(self, node):
+        self._FunctionDef(node)
+
+    def _Lambda(self, node):
+        self.visit(node.args)
+
+    def _comp_exp(self, node):
+        self.visit(node.generators[0].iter)
+
+    _ListComp = _SetComp = _DictComp = _GeneratorExp = _comp_exp
+
+    def _conditional_node(self, node):
+        previous, self.conditional = self.conditional, True
+        self.generic_visit(node)
+        self.conditional = previous
+
+    _If = _For = _AsyncFor = _While = _Try = _TryStar = _Match = _conditional_node
+
+    def _MatchAs(self, node):
+        self._bind(node.name)
+        self.generic_visit(node)
+
+    _MatchStar = _MatchAs
+
+    def _MatchMapping(self, node):
+        self._bind(node.rest)
+        self.generic_visit(node)
 
 
 class _BaseErrorFinder(ast.RopeNodeVisitor):
@@ -1088,23 +1564,6 @@ class _UnmatchedBreakOrContinueFinder(_BaseErrorFinder):
         pass
 
 
-class _AsyncStatementFinder(_BaseErrorFinder):
-    def __init__(self):
-        self.error = False
-
-    def _AsyncFor(self, node):
-        self.error = True
-
-    def _AsyncWith(self, node):
-        self.error = True
-
-    def _FunctionDef(self, node):
-        pass
-
-    def _ClassDef(self, node):
-        pass
-
-
 class _UnbalancedRegionFinder(_BaseErrorFinder):
     """
     Flag an error if we are including the start of a block without the end.
@@ -1147,6 +1606,46 @@ class _NonlocalFinder(ast.RopeNodeVisitor):
 
     def _Nonlocal(self, node):
         self.nonlocals_.add(*node.names)
+
+
+class _AwaitFinder(ast.RopeNodeVisitor):
+    """Look for code that is only allowed directly in an async function"""
+
+    def __init__(self):
+        self.found = False
+
+    @classmethod
+    def has_await(cls, node):
+        visitor = cls()
+        visitor.visit(node)
+        return visitor.found
+
+    def _Await(self, node):
+        self.found = True
+
+    def _AsyncFor(self, node):
+        self.found = True
+
+    def _AsyncWith(self, node):
+        self.found = True
+
+    def _comprehension(self, node):
+        if node.is_async:
+            self.found = True
+        self.generic_visit(node)
+
+    def _GeneratorExp(self, node):
+        # Only the first iterable is evaluated outside of the generator.
+        self.visit(node.generators[0].iter)
+
+    def _FunctionDef(self, node):
+        # The decorators and the default values are evaluated outside of it.
+        for child in ast.iter_child_nodes(node):
+            if child not in node.body:
+                self.visit(child)
+
+    def _AsyncFunctionDef(self, node):
+        self._FunctionDef(node)
 
 
 def _get_function_kind(scope):

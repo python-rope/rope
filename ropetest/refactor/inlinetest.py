@@ -846,6 +846,15 @@ class InlineTest(unittest.TestCase):
         with self.assertRaises(rope.base.exceptions.RefactoringError):
             self._inline2(self.mod, self.mod.read().index("a_func") + 1)
 
+    def test_raising_exception_for_list_arguments_after_defaults(self):
+        self.mod.write(dedent("""\
+            def a_func(param=1, *args):
+                print(param, args)
+            a_func()
+        """))
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self._inline2(self.mod, self.mod.read().index("a_func") + 1)
+
     def test_raising_exception_for_list_keywods(self):
         self.mod.write(dedent("""\
             def a_func(**kwds):
@@ -1550,7 +1559,6 @@ class InlineTest(unittest.TestCase):
         )
         self.assertEqual(expected, refactored)
 
-    @testutils.only_for_versions_higher("3.6")
     def test_inlining_into_format_string(self):
         code = dedent("""\
             var = 123
@@ -1564,7 +1572,6 @@ class InlineTest(unittest.TestCase):
 
         self.assertEqual(expected, refactored)
 
-    @testutils.only_for_versions_higher("3.6")
     def test_inlining_into_format_string_containing_quotes(self):
         code = dedent('''\
             var = 123
