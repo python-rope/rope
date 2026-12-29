@@ -206,6 +206,18 @@ class ArgumentMapping:
                     break
             else:
                 self.keyword_args.append((name, value))
+        self.unpacked_params = self._get_unpacked_params(definition_info)
+
+    def _get_unpacked_params(self, definition_info):
+        """The parameters that the ``*args`` of the call can give a value to"""
+        if self.call_info.args_arg is None:
+            return []
+        params = []
+        for name, _ in definition_info.args_with_defaults[len(self.call_info.args) :]:
+            if name in self.param_dict:
+                break
+            params.append(name)
+        return params
 
     def to_call_info(self, definition_info):
         args = []
@@ -233,6 +245,7 @@ class ArgumentMapping:
                         keywords.append((name, self.param_dict[name]))
                 break
         args.extend(self.args_arg)
+        self._check_unpacked_params(definition_info, len(args))
         keywords.extend(self.keyword_args)
         return CallInfo(
             self.call_info.function_name,
@@ -243,6 +256,22 @@ class ArgumentMapping:
             self.call_info.implicit_arg,
             self.call_info.constructor,
         )
+
+    def _check_unpacked_params(self, definition_info, args_count):
+        """Raise an exception if ``*args`` would go to other parameters"""
+        new_params = definition_info.args_with_defaults[args_count:]
+        for old_name, (new_name, _) in zip(self.unpacked_params, new_params):
+            if old_name != new_name:
+                raise exceptions.RefactoringError(
+                    "The call to <%s> can pass <%s> in <*%s>, which would"
+                    " pass it to <%s>."
+                    % (
+                        self.call_info.function_name,
+                        old_name,
+                        self.call_info.args_arg,
+                        new_name,
+                    )
+                )
 
     def _get_omitted_argument(self, name, default):
         """The value to pass for a parameter that the call leaves out"""

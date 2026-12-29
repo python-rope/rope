@@ -1140,3 +1140,20 @@ class ChangeSignatureTest(unittest.TestCase):
             a_func([], 1)
         """)
         self.assertEqual(expected, self.mod.read())
+
+    def test_unpacked_arguments_that_would_go_to_other_parameters(self):
+        reorder = change_signature.ArgumentReorderer([1, 0])
+        for parameters, call, changer in [
+            ("p1, p2, /", "a_func(*args)", reorder),
+            ("p1, p2", "a_func(*args)", reorder),
+            ("p1, p2, p3, /", "a_func(1, *args)", change_signature.ArgumentRemover(1)),
+            ("p1, p2, /", "a_func(*args)", change_signature.ArgumentAdder(1, "p0")),
+        ]:
+            with self.subTest(parameters=parameters, call=call):
+                code = f"def a_func({parameters}):\n    pass\n{call}\n"
+                self.mod.write(code)
+                with self.assertRaisesRegex(
+                    rope.base.exceptions.RefactoringError, r"in <\*args>"
+                ):
+                    self._change_signature(changer)
+                self.assertEqual(code, self.mod.read())
