@@ -2239,6 +2239,21 @@ class RenameNewTypeTest(RenameTestMixin, unittest.TestCase):
             self._rename_my_type(code),
         )
 
+    def test_rename_newtype_reexported_under_another_name(self):
+        compat = testutils.create_module(self.project, "compat")
+        compat.write("from typing import NewType as NT\n")
+        code = dedent("""\
+            from compat import NT
+            MyType = NT('MyType', int)
+        """)
+        self.assertEqual(
+            dedent("""\
+                from compat import NT
+                NewMyType = NT('NewMyType', int)
+            """),
+            self._rename_my_type(code),
+        )
+
 
 class RenameRefactoringWithSuperclassTest(RenameTestMixin, unittest.TestCase):
     ORIGINAL_CODE = dedent("""\

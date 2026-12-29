@@ -178,7 +178,7 @@ class Rename:
         """
         module = self.project.get_pymodule(resource)
         source = module.source_code
-        if "NewType" not in source or self.old_name not in source:
+        if self.old_name not in source:
             return
 
         positions = codeanalyze.ASTLinesAdapter(source)
