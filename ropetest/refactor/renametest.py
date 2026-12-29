@@ -66,16 +66,37 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
                     Rename(self.project, mod, offset).get_changes("length")
                 self.assertEqual(code, mod.read())
 
-    def test_rename_normal_method(self):
+    def test_rename_ordinary_alias_of_special_method(self):
         code = dedent("""\
             class C:
-                def length(self):
+                def __len__(self):
                     return 1
-            result = C().length()
+                size = __len__
+            result = C().size()
         """)
         self.assertEqual(
-            code.replace("length", "size"),
-            self._local_rename(code, code.rindex("length"), "size"),
+            code.replace("size", "length"),
+            self._local_rename(code, code.index("size"), "length"),
+        )
+
+    def test_refuses_renaming_special_alias_of_special_method(self):
+        code = dedent("""\
+            class C:
+                def __add__(self, other):
+                    return 1
+                __radd__ = __add__
+        """)
+        with self.assertRaisesRegex(
+            exceptions.RefactoringError,
+            "Cannot rename special method `__radd__`; Python calls it implicitly",
+        ):
+            self._local_rename(code, code.index("__radd__"), "reflected_add")
+
+    def test_rename_method_named_with_only_underscores(self):
+        code = "class C:\n    def __(self):\n        return 1\nC().__()\n"
+        self.assertEqual(
+            code.replace("__", "method"),
+            self._local_rename(code, code.index("__"), "method"),
         )
 
     def test_rename_module_function_with_special_name(self):
