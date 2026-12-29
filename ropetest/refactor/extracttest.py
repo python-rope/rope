@@ -1,6 +1,7 @@
+import sys
 import unittest
 from pathlib import Path
-from textwrap import dedent
+from textwrap import dedent, indent
 
 import rope.base.codeanalyze
 import rope.base.exceptions
@@ -2764,6 +2765,58 @@ class ExtractMethodTest(unittest.TestCase):
                 z = x
         """)
         self.assertEqual(expected, refactored)
+
+    def _check_before_conditional_assignment(self, before, returns, prefix=""):
+        selected = indent(
+            before + "\nif flag:\n    x = int\nelse:\n    x = str", "    "
+        )
+        code = f"{prefix}class A:\n{selected}\n    z = x\n"
+        if returns is None:
+            start = code.index(selected)
+            with self.assertRaisesRegex(
+                rope.base.exceptions.RefactoringError, "assigned conditionally"
+            ):
+                self.do_extract_method(code, start, start + len(selected), "extracted")
+            return
+        expected = (
+            f"{prefix}\ndef extracted():\n{selected}\n    return {returns}\n\n"
+            f"class A:\n    {returns} = extracted()\n    z = x\n"
+        )
+        self._check_extract_selected(code, selected, expected)
+
+    @testutils.only_for("3.12")
+    def test_extract_class_body_with_lazy_type_alias(self):
+        self._check_before_conditional_assignment("type Alias = x", "x, Alias")
+
+    def test_extract_class_body_with_future_annotations(self):
+        self._check_before_conditional_assignment(
+            "def f() -> x: pass", "x, f", "from __future__ import annotations\n"
+        )
+
+    def test_extract_class_body_with_return_annotation(self):
+        returns = "x, f" if sys.version_info >= (3, 14) else None
+        self._check_before_conditional_assignment(
+            "def f() -> x: pass", returns, "x = int\n"
+        )
+
+    def test_extract_class_body_with_eager_default(self):
+        self._check_before_conditional_assignment(
+            "def f(a=x) -> x: pass",
+            None,
+            "from __future__ import annotations\nx = int\n",
+        )
+
+    def test_extract_class_body_with_exception_target(self):
+        self._check_before_conditional_assignment(
+            "try:\n    1 / 0\nexcept ArithmeticError as x:\n    assert x", "x"
+        )
+
+    def test_extract_class_body_with_exception_type_read_before_binding(self):
+        self._check_before_conditional_assignment(
+            "try:\n    1 / 0\nexcept x as x:\n    assert x",
+            None,
+            "x = ArithmeticError\n",
+        )
 
     def test_extract_annotated_attribute_in_class_body_raises_exception(self):
         code = dedent("""\

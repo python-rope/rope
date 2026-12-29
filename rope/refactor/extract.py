@@ -1,4 +1,5 @@
 import re
+import sys
 from contextlib import contextmanager
 from itertools import chain
 from typing import Dict
@@ -644,7 +645,7 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
         But the functions and comprehensions in the class do not see them.
         """
         collector = self.info_collector
-        names = _ClassBodyNamesFinder()
+        names = _ClassBodyNamesFinder(self.info.pymodule.get_ast())
         names.visit(self.info._parsed_extracted)
         if names.unmovable:
             raise RefactoringError(
@@ -1449,7 +1450,13 @@ class _ClassBodyNamesFinder(ast.RopeNodeVisitor):
     their own; only the parts evaluated outside of these are visited.
     """
 
-    def __init__(self):
+    def __init__(self, module):
+        self.deferred_annotations = sys.version_info >= (3, 14) or any(
+            isinstance(node, ast.ImportFrom)
+            and node.module == "__future__"
+            and any(alias.name == "annotations" for alias in node.names)
+            for node in module.body
+        )
         self.read = OrderedSet()
         self.read_before_write = OrderedSet()
         self.written = OrderedSet()
@@ -1491,10 +1498,44 @@ class _ClassBodyNamesFinder(ast.RopeNodeVisitor):
     def _alias(self, node):
         self._bind(node.asname or node.name.split(".")[0])
 
+    def _ExceptHandler(self, node):
+        if node.type is not None:
+            self.visit(node.type)
+        # The exception target is bound only inside the handler.
+        already_read = node.name in self.read_before_write
+        for stmt in node.body:
+            self.visit(stmt)
+        if not already_read:
+            self.read_before_write.discard(node.name)
+
+    def _visit_deferred(self, node):
+        # Keep reads for argument discovery, but they don't happen at definition.
+        previous, self.read_before_write = self.read_before_write, OrderedSet()
+        self.visit(node)
+        self.read_before_write = previous
+
+    def _TypeAlias(self, node):
+        self.visit(node.name)
+        for param in node.type_params:
+            self._visit_deferred(param)
+        self._visit_deferred(node.value)
+
+    def _arg(self, node):
+        if self.deferred_annotations and node.annotation is not None:
+            self._visit_deferred(node.annotation)
+        else:
+            self.generic_visit(node)
+
     def _FunctionDef(self, node):
         self._bind(node.name)
         for child in ast.iter_child_nodes(node):
-            if child not in node.body:
+            if child in node.body:
+                continue
+            if child in getattr(node, "type_params", ()) or (
+                self.deferred_annotations and child is getattr(node, "returns", None)
+            ):
+                self._visit_deferred(child)
+            else:
                 self.visit(child)
 
     def _AsyncFunctionDef(self, node):
