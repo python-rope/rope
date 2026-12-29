@@ -54,9 +54,10 @@ class ChangeSet(Change):
     * `changes`: the list of changes
     * `description`: the goal of these changes
     * `skipped_resources`: files that may contain occurrences but could not
-      be analysed because of ignored syntax errors.  Only rename, inline and
-      change signature fill this set; for other refactorings it is always
-      empty, even if files were skipped.
+      be analysed because of ignored syntax errors.  Filled by rename,
+      inline, change signature, move global, move module, encapsulate field,
+      introduce factory, use function and restructure; for other
+      refactorings it is always empty.
     """
 
     def __init__(self, description, timestamp=None):
