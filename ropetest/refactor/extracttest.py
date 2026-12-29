@@ -3176,6 +3176,20 @@ class ExtractMethodTest(unittest.TestCase):
         ):
             self._extract_lines(code, 2, 3)
 
+    def test_extract_next_to_augmented_assignment_with_non_ascii_text(self):
+        code = "def f():\n    i += ('éééé' +\n          g)\n    x = 2\n"
+        self.assertIn("def new_f", self._extract_lines(code, 4, 4))
+
+    def test_extract_refuses_augmented_assignment_in_method_with_non_ascii_text(
+        self,
+    ):
+        code = "class C:\n    def f(self):\n        s = 'é'; i += 'é'\n"
+        with self.assertRaisesRegex(
+            rope.base.exceptions.RefactoringError,
+            "'i' is augmented but never assigned",
+        ):
+            self._extract_lines(code, 3, 3)
+
     def test_extract_augmented_assignment_of_a_bound_variable(self):
         cases = {
             "assigned before": (

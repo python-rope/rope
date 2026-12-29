@@ -737,18 +737,14 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
         node = _parse_text(body)
         info_collector.visit(node)
         if not self.info.global_:
-            scope_start = self.info.scope_region[0]
             self._check_for_unbound_augmented_assignments(
-                node,
-                body,
-                self.info.region[0] - scope_start,
-                self.info.region[1] - scope_start,
+                node, self.info._parsed_extracted
             )
         return info_collector
 
     @staticmethod
-    def _check_for_unbound_augmented_assignments(node, source, start, end):
-        names = _find_unbound_augmented_assignments(node, source, start, end)
+    def _check_for_unbound_augmented_assignments(node, extracted):
+        names = _find_unbound_augmented_assignments(node, extracted)
         if names:
             raise RefactoringError(
                 "Cannot extract: {} {} augmented but never assigned in the "
@@ -1197,12 +1193,12 @@ class _FunctionInformationCollector(ast.RopeNodeVisitor):
             self.loop_depth -= 1
 
 
-def _find_unbound_augmented_assignments(node, source, start, end):
-    """Find names that the region only ever augments, never binds
+def _find_unbound_augmented_assignments(node, extracted):
+    """Find names that the selection only ever augments, never binds
 
     Return the names that are the target of an augmented assignment
-    (``name += 1``) inside the lines `start` to `end` of the function in
-    `node`, and that have no other binding in that function: no parameter,
+    (``name += 1``) in the selected code, given parsed as `extracted`, and
+    that have no other binding in the function in `node`: no parameter,
     assignment, import, ``global`` or ``nonlocal`` declaration and so on.
     Such a name is always unbound when the augmented assignment runs, so
     the scope of the variable cannot be determined and the selected code
@@ -1210,37 +1206,24 @@ def _find_unbound_augmented_assignments(node, source, start, end):
     is considered: a binding made inside a nested function, class or
     lambda does not bind the name in the function.
     """
-    function = node
-    if len(node.body) == 1 and isinstance(
-        node.body[0], (ast.FunctionDef, ast.AsyncFunctionDef)
-    ):
-        function = node.body[0]
+    function = node.body[0]
+    if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return []
     nodes = list(_walk_own_scope(function.body))
-    augmented_nodes = [
-        item
-        for item in nodes
-        if isinstance(item, ast.AugAssign) and isinstance(item.target, ast.Name)
-    ]
-    bound = _get_bound_names(nodes, [item.target for item in augmented_nodes])
+    bound = _get_bound_names(nodes, _get_augmented_targets(nodes))
     if "*" in bound:
         return []
-    bound.update(_get_argnames(function.args) if function is not node else [])
-    names = []
-    source_lines = codeanalyze.SourceLinesAdapter(source)
-    for augmented in augmented_nodes:
-        name = augmented.target.id
-        if name in bound or name in names:
-            continue
-        line_start = source_lines.get_line_start(augmented.lineno)
-        line = source[line_start : source_lines.get_line_end(augmented.lineno)]
-        line_bytes = line.encode()
-        augmented_start = line_start + len(line_bytes[: augmented.col_offset].decode())
-        augmented_end = line_start + len(
-            line_bytes[: augmented.end_col_offset].decode()
-        )
-        if start <= augmented_start and augmented_end <= end:
-            names.append(name)
-    return names
+    bound.update(_get_argnames(function.args))
+    selected = _get_augmented_targets(_walk_own_scope([extracted]))
+    return list(dict.fromkeys(t.id for t in selected if t.id not in bound))
+
+
+def _get_augmented_targets(nodes):
+    return [
+        node.target
+        for node in nodes
+        if isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name)
+    ]
 
 
 def _walk_own_scope(nodes):
