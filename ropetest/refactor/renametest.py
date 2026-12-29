@@ -104,6 +104,33 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
             refactored,
         )
 
+    def test_renaming_other_unicode_spellings_in_dunder_all(self):
+        micro, mu = "\N{MICRO SIGN}", "\N{GREEK SMALL LETTER MU}"
+        code = f"__all__ = ['{mu}']\ndef {micro}():\n    pass\n"
+        refactored = self._local_rename(code, code.index(micro), "new")
+        self.assertEqual("__all__ = ['new']\ndef new():\n    pass\n", refactored)
+
+    def test_renaming_other_unicode_spellings_of_external_imports(self):
+        micro, mu = "\N{MICRO SIGN}", "\N{GREEK SMALL LETTER MU}"
+        for imported, used in [(micro, micro), (micro, mu), (mu, micro)]:
+            with self.subTest(imported=imported, used=used):
+                code = f"from nowhere import {imported}\nprint({used})\n"
+                refactored = self._local_rename(code, code.rindex(used), "new")
+                self.assertEqual(
+                    f"from nowhere import {imported} as new\nprint(new)\n", refactored
+                )
+                self.project.get_file("testmod.py").remove()
+
+    def test_finding_decomposed_attribute_names_in_fstrings(self):
+        # Called directly, since only Python 3.11 and older use this search
+        finder = rope.refactor.occurrences._TextualFinder("\u00e9")
+        for source in ["f'{q.e\u0301}'", "f'{q. e\u0301}'"]:
+            with self.subTest(source=source):
+                self.assertEqual(
+                    [source.index("e\u0301")],
+                    list(finder._fstring_ast_search(source)),
+                )
+
     def test_renaming_other_unicode_spellings_in_comments(self):
         refactored = self._local_rename(
             "\N{MICRO SIGN} = 1  # \N{GREEK SMALL LETTER MU} and \N{MICRO SIGN}s\n",

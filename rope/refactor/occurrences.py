@@ -364,7 +364,7 @@ class _TextualFinder:
                     yield start
                 case ast.Attribute(attr=self.name) if end is not None:
                     # `n.attr` is normalized, so the source can have another length
-                    yield end - len(re.search(r"\w+\Z", source[:end]).group())
+                    yield end - len(source[:end].rpartition(".")[2].lstrip())
                 case ast.keyword(arg=self.name) if start is not None:
                     yield start
                 case _:
