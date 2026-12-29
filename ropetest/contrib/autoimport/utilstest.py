@@ -3,6 +3,7 @@
 import venv
 from pathlib import Path
 
+from rope.base.project import Project
 from rope.contrib.autoimport import utils
 from rope.contrib.autoimport.defs import Package, PackageType, Source
 
@@ -63,6 +64,33 @@ def test_get_package_source_venv_in_project_dir(example_external_package_path, p
 
     source = utils.get_package_source(module_path, project, "foo")
     assert source == Source.SITE_PACKAGE
+
+
+def test_get_package_source_project_below_ignored_name(tmp_path):
+    # `ignored_resources` only applies to paths inside the project. A project
+    # that itself lives below e.g. a .tox directory must keep its own packages.
+    project_path = tmp_path / ".tox" / "sample_project"
+    own_package = project_path / "own_package"
+    nested_tox_package = project_path / ".tox" / "site-packages" / "dependency"
+    own_package.mkdir(parents=True)
+    nested_tox_package.mkdir(parents=True)
+
+    project = Project(project_path, ropefolder=None, ignored_resources=[".tox"])
+    try:
+        assert (
+            utils.get_package_source(project_path, project, "sample_project")
+            == Source.PROJECT
+        )
+        assert (
+            utils.get_package_source(own_package, project, "own_package")
+            == Source.PROJECT
+        )
+        assert (
+            utils.get_package_source(nested_tox_package, project, "dependency")
+            == Source.SITE_PACKAGE
+        )
+    finally:
+        project.close()
 
 
 def test_get_package_source_typing(typing_path):
