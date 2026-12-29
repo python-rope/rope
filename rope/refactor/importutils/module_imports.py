@@ -203,8 +203,10 @@ class ModuleImports:
     def _first_non_blank_line(self, lines, lineno):
         return lineno + _count_blank_lines(lines.__getitem__, lineno, len(lines))
 
-    def add_import(self, import_info):
-        visitor = actions.AddingVisitor(self.project, [import_info])
+    def add_import(self, import_info, *, match_lazy_status=False):
+        visitor = actions.AddingVisitor(
+            self.project, [import_info], match_lazy_status=match_lazy_status
+        )
         for import_statement in self.imports:
             if import_statement.accept(visitor):
                 break
@@ -243,7 +245,9 @@ class ModuleImports:
     def remove_duplicates(self):
         added_imports = []
         for import_stmt in self.imports:
-            visitor = actions.AddingVisitor(self.project, [import_stmt.import_info])
+            visitor = actions.AddingVisitor(
+                self.project, [import_stmt.import_info], match_lazy_status=True
+            )
             for added_import in added_imports:
                 if added_import.accept(visitor):
                     import_stmt.empty_import()
@@ -258,7 +262,10 @@ class ModuleImports:
                 continue
             if len(import_info.names_and_aliases) > 1:
                 for name_and_alias in import_info.names_and_aliases:
-                    self.add_import(import_info._with_names([name_and_alias]))
+                    self.add_import(
+                        import_info._with_names([name_and_alias]),
+                        match_lazy_status=True,
+                    )
                 import_stmt.empty_import()
 
     def get_relative_to_absolute_list(self):

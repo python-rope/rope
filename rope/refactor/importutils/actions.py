@@ -130,16 +130,22 @@ class AddingVisitor(ImportInfoVisitor):
     module and returns `True` and gives up when an import can be added
     to older ones.
 
+    Set `match_lazy_status` to keep eager and lazy imports separate.
+
     """
 
-    def __init__(self, project, import_list):
+    def __init__(self, project, import_list, *, match_lazy_status=False):
         self.project = project
         self.import_list = import_list
+        self.match_lazy_status = match_lazy_status
         self.import_info = None
 
     def dispatch(self, import_):
         for import_info in self.import_list:
-            if import_info.is_lazy != import_.import_info.is_lazy:
+            if (
+                self.match_lazy_status
+                and import_info.is_lazy != import_.import_info.is_lazy
+            ):
                 continue
             self.import_info = import_info
             if ImportInfoVisitor.dispatch(self, import_):
@@ -161,7 +167,9 @@ class AddingVisitor(ImportInfoVisitor):
                 if imported1[0].startswith(imported2[0] + "."):
                     return True
                 if imported2[0].startswith(imported1[0] + "."):
-                    import_stmt.import_info = self.import_info
+                    import_stmt.import_info = import_info._with_names(
+                        self.import_info.names_and_aliases
+                    )
                     return True
         # Multiple imports using a single import statement is discouraged
         # so we won't bother adding them.
