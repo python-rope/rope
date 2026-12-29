@@ -405,6 +405,14 @@ class _ExtractPerformer:
     def _find_matches(self, collector):
         regions = self._where_to_search()
         finder = similarfinder.SimilarFinder(self.info.pymodule)
+        # A function extracted from whole lines doesn't return the value of an
+        # expression statement, so it can't replace a value which is used.
+        whole_lines = not self.info.one_line and not self.info.variable
+        unused_values = {
+            node.value
+            for node in ast.walk(self.info.pymodule.get_ast())
+            if isinstance(node, ast.Expr)
+        }
         matches = []
         for start, end in regions:
             region_matches = finder.get_matches(
@@ -414,6 +422,12 @@ class _ExtractPerformer:
             last_match_end = -1
             for region_match in region_matches:
                 if self.info.one_line and self._is_assignment(region_match):
+                    continue
+                if (
+                    whole_lines
+                    and isinstance(region_match, similarfinder.ExpressionMatch)
+                    and region_match.ast not in unused_values
+                ):
                     continue
                 start, end = region_match.get_region()
                 if last_match_end < start:
