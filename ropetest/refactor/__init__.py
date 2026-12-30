@@ -1023,6 +1023,76 @@ class IntroduceParameterTest(unittest.TestCase):
         with self.assertRaises(RefactoringError):
             self._introduce_parameter(offset, "root_path")
 
+    def test_refusing_a_default_that_uses_a_local_inside_an_attribute(self):
+        code = dedent("""\
+            class A(object):
+                var = 1
+
+            def f():
+                a = A()
+                return a.var
+        """)
+        self.mod.write(code)
+        offset = self.mod.read().rindex("var")
+        with self.assertRaises(RefactoringError):
+            self._introduce_parameter(offset, "p1")
+
+    def test_refusing_a_default_that_uses_self(self):
+        code = dedent("""\
+            class C(object):
+                var = 1
+
+                def f(self):
+                    return self.var
+        """)
+        self.mod.write(code)
+        offset = self.mod.read().rindex("var")
+        with self.assertRaises(RefactoringError):
+            self._introduce_parameter(offset, "p1")
+
+    def test_refusing_a_default_that_uses_a_local_inside_a_call(self):
+        code = dedent("""\
+            class A(object):
+                var = 1
+
+            def g(i):
+                return i
+
+            def f():
+                a = A()
+                return g(a).var
+        """)
+        self.mod.write(code)
+        offset = self.mod.read().rindex("var")
+        with self.assertRaises(RefactoringError):
+            self._introduce_parameter(offset, "p1")
+
+    def test_allowing_a_default_from_the_module_scope(self):
+        code = dedent("""\
+            class A(object):
+                var = 1
+
+            a = A()
+
+            def f():
+                return a.var
+        """)
+        self.mod.write(code)
+        offset = self.mod.read().rindex("a.var")
+        self._introduce_parameter(offset, "p1")
+        self.assertEqual(
+            dedent("""\
+                class A(object):
+                    var = 1
+
+                a = A()
+
+                def f(p1=a):
+                    return p1.var
+            """),
+            self.mod.read(),
+        )
+
     def test_simple_case(self):
         code = dedent("""\
             var = 1
