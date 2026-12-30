@@ -24,6 +24,7 @@ class ModuleToPackage:
         return changes
 
     def _transform_relatives_to_absolute(self, resource):
-        pymodule = self.project.get_pymodule(resource)
+        # This file is rewritten; ignoring its syntax errors would erase it.
+        pymodule = self.project.get_pymodule(resource, force_errors=True)
         import_tools = rope.refactor.importutils.ImportTools(self.project)
         return import_tools.relatives_to_absolutes(pymodule)

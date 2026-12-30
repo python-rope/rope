@@ -214,7 +214,8 @@ class GeneratePackage(_Generate):
 
 
 def _add_import_to_module(project, resource, imported):
-    pymodule = project.get_pymodule(resource)
+    # This file is rewritten; ignoring its syntax errors would erase it.
+    pymodule = project.get_pymodule(resource, force_errors=True)
     import_tools = importutils.ImportTools(project)
     module_imports = import_tools.module_imports(pymodule)
     module_name = libutils.modname(imported)
@@ -224,7 +225,8 @@ def _add_import_to_module(project, resource, imported):
 
 
 def _add_relative_import_to_module(project, resource, imported, name):
-    pymodule = project.get_pymodule(resource)
+    # This file is rewritten; ignoring its syntax errors would erase it.
+    pymodule = project.get_pymodule(resource, force_errors=True)
     import_tools = importutils.ImportTools(project)
     module_imports = import_tools.module_imports(pymodule)
     new_import = import_tools.get_from_import(imported, name)

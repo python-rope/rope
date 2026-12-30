@@ -407,7 +407,8 @@ class MoveGlobal:
 
     def _dest_module_changes(self, dest):
         # Changing occurrences
-        pymodule = self.project.get_pymodule(dest)
+        # This file is rewritten; ignoring its syntax errors would erase it.
+        pymodule = self.project.get_pymodule(dest, force_errors=True)
         source = self.tools.rename_in_module(self.old_name, pymodule)
         pymodule = self.tools.new_pymodule(pymodule, source)
 
@@ -559,7 +560,8 @@ class MoveModule:
 
     def _change_moving_module(self, changes, dest):
         if not self.source.is_folder():
-            pymodule = self.project.get_pymodule(self.source)
+            # This file is rewritten; ignoring its syntax errors would erase it.
+            pymodule = self.project.get_pymodule(self.source, force_errors=True)
             source = self.import_tools.relatives_to_absolutes(pymodule)
             pymodule = self.tools.new_pymodule(pymodule, source)
             source = self._change_occurrences_in_module(dest, pymodule)
