@@ -2660,6 +2660,75 @@ class ExtractMethodTest(unittest.TestCase):
         with self.assertRaisesRegex(rope.base.exceptions.RefactoringError, "annotations of class attributes or `del`"):
             self.do_extract_method(code, start, end, "extracted")
 
+    @testutils.only_for("3.12")
+    def test_extract_class_type_parameter_in_class_body_raises_exception(self):
+        # The new function is defined before the class, where `T` is unknown.
+        code = dedent("""\
+            class A[T]:
+                b = list[T]
+        """)
+        start = code.index("list[T]")
+        end = start + len("list[T]")
+        with self.assertRaisesRegex(rope.base.exceptions.RefactoringError, "type parameter"):
+            self.do_extract_method(code, start, end, "extracted")
+
+    @testutils.only_for("3.12")
+    def test_extract_outer_class_type_parameter_in_nested_class_body_raises_exception(self):
+        code = dedent("""\
+            class A[T]:
+                class B:
+                    b = list[T]
+        """)
+        start = code.index("list[T]")
+        end = start + len("list[T]")
+        with self.assertRaisesRegex(rope.base.exceptions.RefactoringError, "type parameter"):
+            self.do_extract_method(code, start, end, "extracted")
+
+    def test_extract_private_global_name_in_class_body_raises_exception(self):
+        # In the class, `__k` is mangled to `_A__k`; in the new function it is not.
+        code = dedent("""\
+            _A__k = 1
+            class A:
+                b = __k + 1
+        """)
+        start = code.index("__k + 1")
+        end = start + len("__k + 1")
+        with self.assertRaisesRegex(rope.base.exceptions.RefactoringError, "private names"):
+            self.do_extract_method(code, start, end, "extracted")
+
+    def test_extract_private_attribute_access_in_class_body_raises_exception(self):
+        code = dedent("""\
+            class Config:
+                _A__debug = True
+            class A:
+                debug = Config.__debug
+        """)
+        start = code.index("Config.__debug")
+        end = start + len("Config.__debug")
+        with self.assertRaisesRegex(rope.base.exceptions.RefactoringError, "private names"):
+            self.do_extract_method(code, start, end, "extracted")
+
+    def test_extract_private_class_attribute_in_class_body_passes_it(self):
+        # The call site in the class mangles the argument, so this still works.
+        code = dedent("""\
+            class A:
+                __k = 1
+                b = __k + 1
+        """)
+        start = code.index("__k + 1")
+        end = start + len("__k + 1")
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+
+            def extracted(__k):
+                return __k + 1
+
+            class A:
+                __k = 1
+                b = extracted(__k)
+        """)
+        self.assertEqual(expected, refactored)
+
     def test_extract_attribute_shadowing_global_name_in_class_body(self):
         code = dedent("""\
             x = 1
