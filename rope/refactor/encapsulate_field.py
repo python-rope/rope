@@ -109,7 +109,7 @@ class GetterSetterRenameInModule:
     def __init__(self, project, name, pyname, getter, setter):
         self.project = project
         self.name = name
-        self.finder = occurrences.create_finder(project, name, pyname)
+        self.finder = occurrences.create_finder(project, name, pyname, keywords=False)
         self.getter = getter
         self.setter = setter
 
