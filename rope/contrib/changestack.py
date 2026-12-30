@@ -43,6 +43,8 @@ class ChangeStack:
     def merged(self):
         result = change.ChangeSet(self.description)
         for changes in self.stack:
+            if isinstance(changes, change.ChangeSet):
+                result.skipped_resources.update(changes.skipped_resources)
             for c in self._basic_changes(changes):
                 result.add_change(c)
         return result

@@ -56,7 +56,10 @@ class ChangeSet(Change):
     * `skipped_resources`: files that may contain occurrences but could not
       be analysed because of ignored syntax errors.  Only rename, inline and
       change signature fill this set; for other refactorings it is always
-      empty, even if files were skipped.
+      empty, even if files were skipped.  An empty set does not prove that
+      the changes are complete: files that depend on a file with syntax
+      errors, for example by importing a name through it, may be left
+      unchanged without being reported.
     """
 
     def __init__(self, description, timestamp=None):
