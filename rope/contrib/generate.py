@@ -10,6 +10,7 @@ from rope.base import (
     libutils,
     pynames,
     pyobjects,
+    pyscopes,
     worder,
 )
 from rope.refactor import functionutils, importutils, sourceutils, suites
@@ -270,7 +271,10 @@ class _GenerationInfo:
     def _get_source_scope(self):
         module_scope = self.source_pymodule.get_scope()
         lineno = self.source_pymodule.lines.get_line_number(self.offset)
-        return module_scope.get_inner_scope_for_line(lineno)
+        scope = module_scope.get_inner_scope_for_line(lineno)
+        while isinstance(scope, pyscopes.ComprehensionScope):
+            scope = scope.parent
+        return scope
 
     def get_insertion_lineno(self):
         lines = self.goal_pymodule.lines

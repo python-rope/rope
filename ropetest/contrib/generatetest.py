@@ -503,6 +503,38 @@ class GenerateTest(unittest.TestCase):
             self.mod.read(),
         )
 
+    @testutils.only_for_versions_higher("3.12")
+    def test_generating_class_from_generic_type_alias(self):
+        code = "type A[T] = dict[T, New]\n"
+        self.mod.write(code)
+        changes = self._get_generate_class(code.index("New")).get_changes()
+        self.project.do(changes)
+        self.assertEqual(
+            dedent("""\
+                class New(object):
+                    pass
+
+
+                type A[T] = dict[T, New]
+            """),
+            self.mod.read(),
+        )
+
+    def test_generating_variable_from_comprehension(self):
+        code = "c = [new for i in range(3)]\n"
+        self.mod.write(code)
+        changes = self._get_generate(code.index("new")).get_changes()
+        self.project.do(changes)
+        self.assertEqual(
+            dedent("""\
+                new = None
+
+
+                c = [new for i in range(3)]
+            """),
+            self.mod.read(),
+        )
+
     def test_create_generate_class_with_goal_resource(self):
         code = "c = C()\n"
         self.mod.write(code)

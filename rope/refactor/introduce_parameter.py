@@ -1,5 +1,5 @@
 import rope.base.change  # Use fully qualified names for clarity.
-from rope.base import codeanalyze, evaluate, exceptions, worder
+from rope.base import codeanalyze, evaluate, exceptions, pyscopes, worder
 from rope.refactor import functionutils, occurrences, sourceutils
 
 
@@ -40,6 +40,8 @@ class IntroduceParameter:
         self.offset = offset
         self.pymodule = self.project.get_pymodule(self.resource)
         scope = self.pymodule.get_scope().get_inner_scope_for_offset(offset)
+        while isinstance(scope, pyscopes.ComprehensionScope):
+            scope = scope.parent
         if scope.get_kind() != "Function":
             raise exceptions.RefactoringError(
                 "Introduce parameter should be performed inside functions"

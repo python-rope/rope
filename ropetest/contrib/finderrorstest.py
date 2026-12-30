@@ -51,3 +51,18 @@ class FindErrorsTest(unittest.TestCase):
         result = finderrors.find_errors(self.project, self.mod)
         self.assertEqual(1, len(result))
         self.assertEqual(4, result[0].lineno)
+
+    @testutils.only_for_versions_higher("3.12")
+    def test_type_parameters_of_type_alias(self):
+        self.mod.write("type A[T] = list[T]\n")
+        result = finderrors.find_errors(self.project, self.mod)
+        self.assertEqual(0, len(result))
+
+    @testutils.only_for_versions_higher("3.12")
+    def test_defined_later_in_generic_type_alias(self):
+        self.mod.write(dedent("""\
+            type A[T] = dict[T, var]
+            var = int
+        """))
+        result = finderrors.find_errors(self.project, self.mod)
+        self.assertEqual(["1: Defined later var"], [str(error) for error in result])
