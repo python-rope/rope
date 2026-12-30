@@ -159,15 +159,18 @@ class GITCommands:
     def move(self, path, new_location):
         if self._do(["mv", self._in_dir(path), self._in_dir(new_location)]) == 0:
             return
-        # Git refuses to move files that it doesn't track.
-        if os.path.exists(new_location):
+        # Git refuses to move files that it doesn't track. The new location can be
+        # the same file if only the case of the name changes.
+        if os.path.exists(new_location) and not os.path.samefile(path, new_location):
             raise exceptions.RopeError(f"Resource <{new_location}> already exists")
         self.normal_actions.move(path, new_location)
 
     def remove(self, path):
-        if self._do(["rm", self._in_dir(path)]) != 0 and os.path.exists(path):
-            # Git refuses to remove folders and untracked or modified files.
-            self.normal_actions.remove(path)
+        # Without --cached, git also removes the parent folder if it gets empty.
+        self._do(
+            ["rm", "-r", "-f", "-q", "--cached", "--ignore-unmatch", self._in_dir(path)]
+        )
+        self.normal_actions.remove(path)
 
     def write(self, path, data):
         # XXX: should we use ``git add``?

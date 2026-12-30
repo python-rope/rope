@@ -1059,11 +1059,33 @@ class GITCommandsTest(unittest.TestCase):
         self.assertEqual("x = 1\n", old.read())
         self.assertEqual("y = 1\n", existing.read())
 
+    def test_changing_the_case_of_an_untracked_file(self):
+        old = self._create_untracked("Mod.py", "x = 1\n")
+        if not os.path.exists(os.path.join(self.project.address, "mod.py")):
+            self.skipTest("requires a case-insensitive file system")
+        old.move("mod.py")
+        self.assertIn("mod.py", os.listdir(self.project.address))
+        self.assertEqual("x = 1\n", self.project.get_file("mod.py").read())
+
+    def test_removing_modified_files_and_folders(self):
+        file_ = self.root.create_file("file.py")
+        folder = self.root.create_folder("folder")
+        folder.create_file("file.py")
+        identity = ["-c", "user.name=rope", "-c", "user.email=rope@example.com"]
+        self._git(self.project.address, *identity, "commit", "-q", "-m", "Add files")
+        file_.write("x = 1\n")
+        file_.remove()
+        folder.remove()
+        self.assertFalse(file_.exists())
+        self.assertFalse(folder.exists())
+        self.assertEqual("", self._git(self.project.address, "ls-files"))
+
     def test_undoing_creation_of_files_and_folders(self):
         folder = self.root.create_folder("folder")
         file_ = folder.create_file("file.py")
         self.project.history.undo()
         self.assertFalse(file_.exists())
+        self.assertEqual("", self._git(self.project.address, "ls-files"))
         self.assertTrue(folder.exists())
         self.project.history.undo()
         self.assertFalse(folder.exists())
