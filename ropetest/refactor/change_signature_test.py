@@ -689,7 +689,9 @@ class ChangeSignatureTest(unittest.TestCase):
                 signature = change_signature.ChangeSignature(
                     self.project, self.mod, code.index("step")
                 )
-                with self.assertRaises(rope.base.exceptions.RefactoringError):
+                with self.assertRaisesRegex(
+                    rope.base.exceptions.RefactoringError, r"mod\.py:7: "
+                ):
                     signature.get_changes(
                         [change_signature.ArgumentReorderer([0, 2, 1])]
                     )
@@ -705,17 +707,56 @@ class ChangeSignatureTest(unittest.TestCase):
                     self.value = self.value * 10 + left - right
                     return self.finish(self)
             obj = Builder(lambda obj: obj)
-            result = obj.step(8, 5).step(7, 3).value
         """)
-        self.mod.write(code)
-        signature = change_signature.ChangeSignature(
-            self.project, self.mod, code.index("step")
-        )
-        with self.assertRaisesRegex(
-            rope.base.exceptions.RefactoringError, "chained call"
+        for receiver in (
+            "obj.step(8, 5)",
+            "(obj.step(8, 5))",
+            "obj.step(8, 5).other(obj.step(1, 2))",
         ):
-            signature.get_changes([change_signature.ArgumentReorderer([0, 2, 1])])
-        self.assertEqual(code, self.mod.read())
+            with self.subTest(receiver=receiver):
+                source = code + f"result = {receiver}.step(7, 3).value\n"
+                self.mod.write(source)
+                signature = change_signature.ChangeSignature(
+                    self.project, self.mod, source.index("step")
+                )
+                with self.assertRaisesRegex(
+                    rope.base.exceptions.RefactoringError, r"mod\.py:9: .*chained call"
+                ):
+                    signature.get_changes(
+                        [change_signature.ArgumentReorderer([0, 2, 1])]
+                    )
+                self.assertEqual(source, self.mod.read())
+
+    def test_known_call_nested_inside_an_unrelated_receiver(self):
+        # Unlike the builtin dict, the factory has an unknown return type.
+        for receiver in (
+            "d[p.get(1, 2)]",
+            "dict(k=p.get(1, 2))",
+            "factory(k=p.get(1, 2))",
+            "(p.get(1, 2), d)[1]",
+        ):
+            with self.subTest(receiver=receiver):
+                code = dedent(f"""\
+                    class P:
+                        def get(self, a, b):
+                            return "x"
+                    p = P()
+                    def g(d, factory):
+                        return {receiver}.get("k")
+                """)
+                self.mod.write(code)
+                signature = change_signature.ChangeSignature(
+                    self.project, self.mod, code.index("get")
+                )
+                self.project.do(
+                    signature.get_changes(
+                        [change_signature.ArgumentReorderer([0, 2, 1])]
+                    )
+                )
+                self.assertEqual(
+                    code.replace("a, b", "b, a").replace("1, 2", "2, 1"),
+                    self.mod.read(),
+                )
 
     def test_known_call_in_arguments_of_an_unresolved_call(self):
         code = dedent("""\
