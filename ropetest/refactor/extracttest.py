@@ -2652,6 +2652,34 @@ class ExtractMethodTest(unittest.TestCase):
         ):
             self.do_extract_method(code, start, end, "extracted")
 
+    def test_extract_named_expr_shadowing_global_in_class_body(self):
+        code = dedent("""\
+            x = 1
+            class A:
+                if (x := x + 1):
+                    pass
+                z = x
+        """)
+        start, end = self._convert_line_range_to_offset(code, 3, 4)
+        with self.assertRaisesRegex(
+            rope.base.exceptions.RefactoringError, "assigned conditionally"
+        ):
+            self.do_extract_method(code, start, end, "extracted")
+
+    def test_extract_for_loop_shadowing_global_in_class_body(self):
+        code = dedent("""\
+            x = [1]
+            class A:
+                for x in x:
+                    pass
+                z = x
+        """)
+        start, end = self._convert_line_range_to_offset(code, 3, 4)
+        with self.assertRaisesRegex(
+            rope.base.exceptions.RefactoringError, "assigned conditionally"
+        ):
+            self.do_extract_method(code, start, end, "extracted")
+
     def test_extract_conditional_reassignment_shadowing_global_in_class_body(self):
         code = dedent("""\
             x = 1

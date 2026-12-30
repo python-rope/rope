@@ -1484,6 +1484,10 @@ class _ClassBodyNamesFinder(ast.RopeNodeVisitor):
         for target in node.targets:
             self.visit(target)
 
+    def _NamedExpr(self, node):
+        self.visit(node.value)
+        self.visit(node.target)
+
     def _AugAssign(self, node):
         if isinstance(node.target, ast.Name):
             self._read(node.target.id)
@@ -1557,7 +1561,18 @@ class _ClassBodyNamesFinder(ast.RopeNodeVisitor):
         self.generic_visit(node)
         self.conditional = previous
 
-    _If = _For = _AsyncFor = _While = _Try = _TryStar = _Match = _conditional_node
+    _If = _While = _Try = _TryStar = _Match = _conditional_node
+
+    def _For(self, node):
+        previous, self.conditional = self.conditional, True
+        # The iterable is evaluated before the first binding of the loop target.
+        self.visit(node.iter)
+        self.visit(node.target)
+        for stmt in chain(node.body, node.orelse):
+            self.visit(stmt)
+        self.conditional = previous
+
+    _AsyncFor = _For
 
     def _MatchAs(self, node):
         self._bind(node.name)
