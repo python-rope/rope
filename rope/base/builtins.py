@@ -119,6 +119,77 @@ class BuiltinUnknown(_BuiltinElement, pyobjects.PyObject):
         return _object_attributes(self.builtin, self)
 
 
+class BuiltinSubclassInstance(pyobjects.PyObject):
+    """An instance of a `PyClass` subclassing a parameterized `BuiltinClass`.
+
+    Preserves the subclass as `self.type` while delegating un-overridden
+    builtin attributes to `self.builtin_type`, so element types inferred by
+    the builtin constructor are kept alongside subclass attributes.
+    """
+
+    def __init__(self, pyclass, builtin_type, builtin_base):
+        super().__init__(pyclass)
+        self.builtin_type = builtin_type
+        self._builtin_base = builtin_base
+
+    def get_attributes(self):
+        result = dict(self.type.get_attributes())
+        base_attrs = self._builtin_base.get_attributes()
+        builtin_attrs = self.builtin_type.get_attributes()
+        for name, builtin_attr in builtin_attrs.items():
+            base_attr = base_attrs.get(name)
+            if base_attr is not None and result.get(name) is base_attr:
+                result[name] = builtin_attr
+        return result
+
+    def get_attribute(self, name):
+        attr = self.type.get_attribute(name)
+        base_attr = self._builtin_base.get_attributes().get(name)
+        if base_attr is not None and attr is base_attr:
+            builtin_attrs = self.builtin_type.get_attributes()
+            if name in builtin_attrs:
+                return builtin_attrs[name]
+        return attr
+
+    def __eq__(self, obj):
+        if self.__class__ != obj.__class__:
+            return False
+        return self.type == obj.type and self.builtin_type == obj.builtin_type
+
+    def __hash__(self):
+        return hash((self.type, self.builtin_type))
+
+
+def _find_builtin_base(pyclass, builtin_type):
+    seen = set()
+    stack = list(reversed(pyclass.get_superclasses()))
+    while stack:
+        base = stack.pop()
+        if base in seen:
+            continue
+        seen.add(base)
+        if type(base) is type(builtin_type) and base.builtin == builtin_type.builtin:
+            return base
+        if isinstance(base, pyobjects.AbstractClass):
+            stack.extend(reversed(base.get_superclasses()))
+    return None
+
+
+def wrap_builtin_subclass(pyclass, builtin_result):
+    builtin_type = builtin_result.get_type()
+    if isinstance(builtin_type, BuiltinClass):
+        builtin_base = _find_builtin_base(pyclass, builtin_type)
+        if builtin_base is not None and builtin_type is not builtin_base:
+            return BuiltinSubclassInstance(pyclass, builtin_type, builtin_base)
+    return pyobjects.PyObject(pyclass)
+
+
+def get_builtin_type(pyobject):
+    if isinstance(pyobject, BuiltinSubclassInstance):
+        return pyobject.builtin_type
+    return pyobject.get_type()
+
+
 def _object_attributes(obj, parent):
     attributes = {}
     for name in dir(obj):
@@ -360,14 +431,52 @@ class Dict(BuiltinClass):
         super().__init__(dict, collector.attributes)
 
     def _new_dict(self, args):
-        def do_create(holding=None):
-            if holding is None:
-                return get_dict()
-            type = holding.get_type()
-            if isinstance(type, Tuple) and len(type.get_holding_objects()) == 2:
-                return get_dict(*type.get_holding_objects())
+        has_positional = not isinstance(args.args, arguments.Arguments) or (
+            bool(args.args.args) and not isinstance(args.args.args[0], ast.keyword)
+        )
+        if has_positional:
+            pynames = args.get_pynames(["sequence"])
+            passed = pynames[0] if pynames else None
+            if passed is not None:
+                passed_obj = passed.get_object()
+                if isinstance(get_builtin_type(passed_obj), Dict):
+                    item_args = arguments.ObjectArguments([passed])
+                    item = (
+                        passed_obj["popitem"]
+                        .get_object()
+                        .get_returned_object(item_args)
+                    )
+                    if item is not None:
+                        item_type = get_builtin_type(item)
+                        if (
+                            isinstance(item_type, Tuple)
+                            and len(item_type.get_holding_objects()) == 2
+                        ):
+                            keys, values = item_type.get_holding_objects()
+                            if keys is not None or values is not None:
+                                return get_dict(keys, values)
 
-        return _create_builtin(args, do_create)
+            def do_create(holding=None):
+                if holding is None:
+                    return None
+                type = get_builtin_type(holding)
+                if isinstance(type, Tuple) and len(type.get_holding_objects()) == 2:
+                    return get_dict(*type.get_holding_objects())
+
+            result = _create_builtin(args, do_create)
+            if result is not None:
+                return result
+
+        if isinstance(args.args, arguments.Arguments):
+            for arg in args.args.args:
+                if isinstance(arg, ast.keyword) and arg.arg is not None:
+                    value_pyname = args.args._evaluate(arg.value)
+                    if value_pyname is not None:
+                        value = value_pyname.get_object()
+                        if value != pyobjects.get_unknown():
+                            return get_dict(get_str(), value)
+
+        return get_dict()
 
     def _dict_add(self, context):
         if self.keys is not None:
@@ -419,7 +528,7 @@ class Dict(BuiltinClass):
         if self.keys is not None:
             return
         new_dict = context.get_pynames(["self", "d"])[1]
-        if new_dict and isinstance(new_dict.get_object().get_type(), Dict):
+        if new_dict and isinstance(get_builtin_type(new_dict.get_object()), Dict):
             args = arguments.ObjectArguments([new_dict])
             items = (
                 new_dict.get_object()["popitem"].get_object().get_returned_object(args)
@@ -427,7 +536,7 @@ class Dict(BuiltinClass):
             context.save_per_name(items)
         else:
             holding = _infer_sequence_for_pyname(new_dict)
-            if holding is not None and isinstance(holding.get_type(), Tuple):
+            if holding is not None and isinstance(get_builtin_type(holding), Tuple):
                 context.save_per_name(holding)
 
 

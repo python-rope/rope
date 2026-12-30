@@ -48,6 +48,151 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
         refactored = self._local_rename(code, code.index("label"), "title")
         self.assertEqual(code.replace("label", "title"), refactored)
 
+    def test_rename_method_on_elements_of_builtin_subclasses(self):
+        cases = [
+            (
+                "list",
+                dedent("""\
+                    class C:
+                        def meth(self):
+                            print('hi')
+
+                    class L(list):
+                        pass
+
+                    l = L([C()])
+                    l[0].meth()
+                    l.pop().meth()
+                    for x in l:
+                        x.meth()
+                """),
+            ),
+            (
+                "set",
+                dedent("""\
+                    class C:
+                        def meth(self):
+                            print('hi')
+
+                    class S(set):
+                        pass
+
+                    s = S([C()])
+                    s.pop().meth()
+                    for x in s:
+                        x.meth()
+                """),
+            ),
+            (
+                "tuple",
+                dedent("""\
+                    class C:
+                        def meth(self):
+                            print('hi')
+
+                    class T(tuple):
+                        pass
+
+                    t = T([C()])
+                    t[0].meth()
+                    a, = t
+                    a.meth()
+                    for x in t:
+                        x.meth()
+                """),
+            ),
+            (
+                "dict_values_from_pairs",
+                dedent("""\
+                    class C:
+                        def meth(self):
+                            print('hi')
+
+                    class D(dict):
+                        pass
+
+                    d = D([('a', C())])
+                    d['a'].meth()
+                    d.pop('a').meth()
+                    for v in d.values():
+                        v.meth()
+                    for _, v in d.items():
+                        v.meth()
+                """),
+            ),
+            (
+                "dict_values_from_mapping",
+                dedent("""\
+                    class C:
+                        def meth(self):
+                            print('hi')
+
+                    class D(dict):
+                        pass
+
+                    d = D({'a': C()})
+                    d['a'].meth()
+                    for v in d.values():
+                        v.meth()
+                """),
+            ),
+            (
+                "dict_keys",
+                dedent("""\
+                    class C:
+                        def meth(self):
+                            print('hi')
+
+                    class D(dict):
+                        pass
+
+                    d = D([(C(), 1)])
+                    for k in d:
+                        k.meth()
+                    for k in d.keys():
+                        k.meth()
+                    for k, _ in d.items():
+                        k.meth()
+                """),
+            ),
+        ]
+        for kind, code in cases:
+            with self.subTest(kind=kind):
+                mod = testutils.create_module(self.project, f"mod_{kind}")
+                mod.write(code)
+                self._rename(mod, code.index("meth"), "renamed", resources=[mod])
+                self.assertEqual(code.replace("meth", "renamed"), mod.read())
+
+    def test_rename_overridden_method_on_builtin_subclass_with_elements(self):
+        code = dedent("""\
+            class C:
+                pass
+
+            class L(list):
+                def extend(self, items):
+                    super().extend(items)
+                def custom_extend(self, items):
+                    self.extend(items)
+
+            l = L([C()])
+            l.extend([C()])
+            l.custom_extend([C()])
+        """)
+        for method_name, new_name in (
+            ("custom_extend", "add_all"),
+            ("extend", "append_many"),
+        ):
+            with self.subTest(method_name=method_name):
+                mod = testutils.create_module(self.project, f"mod_{method_name}")
+                mod.write(code)
+                self._rename(
+                    mod, code.index(f"def {method_name}") + 4, new_name, resources=[mod]
+                )
+                expected = code.replace(f"def {method_name}", f"def {new_name}")
+                expected = expected.replace(f"self.{method_name}", f"self.{new_name}")
+                expected = expected.replace(f"l.{method_name}", f"l.{new_name}")
+                self.assertEqual(expected, mod.read())
+
     def test_local_variable_but_not_parameter(self):
         code = dedent("""\
             a = 10

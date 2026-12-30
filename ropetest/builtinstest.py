@@ -22,6 +22,236 @@ class BuiltinTypesTest(unittest.TestCase):
         pymod = self.project.get_pymodule(self.mod)
         self.assertTrue("append" in pymod["l"].get_object())
 
+    def test_builtin_subclass_constructors(self):
+        for builtin in ("list", "dict", "tuple", "set", "str", "int"):
+            with self.subTest(builtin=builtin):
+                self.mod.write(dedent(f"""\
+                    class Subclass({builtin}):
+                        pass
+                    instance = Subclass()
+                """))
+                pymod = self.project.get_pymodule(self.mod)
+                self.assertEqual(
+                    pymod["Subclass"].get_object(),
+                    pymod["instance"].get_object().get_type(),
+                )
+
+    def test_inherited_builtin_subclass_constructors(self):
+        self.mod.write(dedent("""\
+            class Parent(list):
+                pass
+            class Child(Parent):
+                pass
+            instance = Child([1, 2])
+        """))
+        pymod = self.project.get_pymodule(self.mod)
+        self.assertEqual(
+            pymod["Child"].get_object(), pymod["instance"].get_object().get_type()
+        )
+
+    def test_builtin_subclass_custom_new(self):
+        self.mod.write(dedent("""\
+            class Subclass(list):
+                def __new__(cls):
+                    return {}
+            instance = Subclass()
+        """))
+        pymod = self.project.get_pymodule(self.mod)
+        self.assertIsInstance(pymod["instance"].get_object().get_type(), builtins.Dict)
+
+    def test_builtin_subclass_inherits_custom_new(self):
+        self.mod.write(dedent("""\
+            class Parent(list):
+                def __new__(cls):
+                    return {}
+            class Child(Parent):
+                pass
+            instance = Child()
+        """))
+        pymod = self.project.get_pymodule(self.mod)
+        self.assertIsInstance(pymod["instance"].get_object().get_type(), builtins.Dict)
+
+    def test_list_subclass_preserves_subclass_and_elements(self):
+        self.mod.write(dedent("""\
+            class C:
+                pass
+            class Other:
+                pass
+            class Parent(list):
+                def pop(self):
+                    return Other()
+            class Child(Parent):
+                def custom(self):
+                    return Other()
+            l = Child([C()])
+            indexed = l[0]
+            sliced = l[:].pop()
+            popped = l.pop()
+            custom_val = l.custom()
+            a, b = l
+            for item in l:
+                iterated = item
+        """))
+        pymod = self.project.get_pymodule(self.mod)
+        c_class = pymod["C"].get_object()
+        other_class = pymod["Other"].get_object()
+        child_class = pymod["Child"].get_object()
+        self.assertEqual(child_class, pymod["l"].get_object().get_type())
+        self.assertEqual(c_class, pymod["indexed"].get_object().get_type())
+        self.assertEqual(c_class, pymod["sliced"].get_object().get_type())
+        self.assertEqual(c_class, pymod["a"].get_object().get_type())
+        self.assertEqual(c_class, pymod["b"].get_object().get_type())
+        self.assertEqual(c_class, pymod["iterated"].get_object().get_type())
+        self.assertEqual(other_class, pymod["popped"].get_object().get_type())
+        self.assertEqual(other_class, pymod["custom_val"].get_object().get_type())
+
+    def test_list_subclass_overridden_getitem_keeps_iter(self):
+        self.mod.write(dedent("""\
+            class C:
+                pass
+            class Other:
+                pass
+            class L(list):
+                def __getitem__(self, idx):
+                    return Other()
+            l = L([C()])
+            indexed = l[0]
+            for item in l:
+                iterated = item
+        """))
+        pymod = self.project.get_pymodule(self.mod)
+        self.assertEqual(
+            pymod["Other"].get_object(), pymod["indexed"].get_object().get_type()
+        )
+        self.assertEqual(
+            pymod["C"].get_object(), pymod["iterated"].get_object().get_type()
+        )
+
+    def test_set_subclass_preserves_subclass_and_elements(self):
+        self.mod.write(dedent("""\
+            class C:
+                pass
+            class Other:
+                pass
+            class S(set):
+                def custom(self):
+                    return Other()
+            s = S([C()])
+            popped = s.pop()
+            custom_val = s.custom()
+            for item in s:
+                iterated = item
+            for item in s.copy():
+                copied = item
+        """))
+        pymod = self.project.get_pymodule(self.mod)
+        c_class = pymod["C"].get_object()
+        self.assertEqual(pymod["S"].get_object(), pymod["s"].get_object().get_type())
+        self.assertEqual(c_class, pymod["popped"].get_object().get_type())
+        self.assertEqual(c_class, pymod["iterated"].get_object().get_type())
+        self.assertEqual(c_class, pymod["copied"].get_object().get_type())
+        self.assertEqual(
+            pymod["Other"].get_object(), pymod["custom_val"].get_object().get_type()
+        )
+
+    def test_tuple_subclass_preserves_subclass_and_elements(self):
+        self.mod.write(dedent("""\
+            class C:
+                pass
+            class Other:
+                pass
+            class T(tuple):
+                def custom(self):
+                    return Other()
+            t = T([C()])
+            indexed = t[0]
+            custom_val = t.custom()
+            a, b = t
+            for item in t:
+                iterated = item
+        """))
+        pymod = self.project.get_pymodule(self.mod)
+        c_class = pymod["C"].get_object()
+        self.assertEqual(pymod["T"].get_object(), pymod["t"].get_object().get_type())
+        self.assertEqual(c_class, pymod["indexed"].get_object().get_type())
+        self.assertEqual(c_class, pymod["a"].get_object().get_type())
+        self.assertEqual(c_class, pymod["b"].get_object().get_type())
+        self.assertEqual(c_class, pymod["iterated"].get_object().get_type())
+        self.assertEqual(
+            pymod["Other"].get_object(), pymod["custom_val"].get_object().get_type()
+        )
+
+    def test_dict_subclass_preserves_subclass_and_elements(self):
+        self.mod.write(dedent("""\
+            class K:
+                pass
+            class V:
+                pass
+            class Other:
+                pass
+            class D(dict):
+                def custom(self):
+                    return Other()
+            d_pairs = D([(K(), V())])
+            val_pairs = d_pairs[K()]
+            pop_pairs = d_pairs.pop(K())
+            custom_val = d_pairs.custom()
+            for k in d_pairs:
+                key_iter = k
+            for v in d_pairs.values():
+                val_iter = v
+            for k, v in d_pairs.items():
+                item_k = k
+                item_v = v
+            d_map = D({K(): V()})
+            val_map = d_map[K()]
+            d_copy = D(d_pairs)
+            val_copy = d_copy[K()]
+            d_kw = D(a=V())
+            val_kw = d_kw["a"]
+        """))
+        pymod = self.project.get_pymodule(self.mod)
+        k_class = pymod["K"].get_object()
+        v_class = pymod["V"].get_object()
+        d_class = pymod["D"].get_object()
+        self.assertEqual(d_class, pymod["d_pairs"].get_object().get_type())
+        self.assertEqual(d_class, pymod["d_map"].get_object().get_type())
+        self.assertEqual(d_class, pymod["d_copy"].get_object().get_type())
+        self.assertEqual(d_class, pymod["d_kw"].get_object().get_type())
+        self.assertEqual(v_class, pymod["val_pairs"].get_object().get_type())
+        self.assertEqual(v_class, pymod["pop_pairs"].get_object().get_type())
+        self.assertEqual(k_class, pymod["key_iter"].get_object().get_type())
+        self.assertEqual(v_class, pymod["val_iter"].get_object().get_type())
+        self.assertEqual(k_class, pymod["item_k"].get_object().get_type())
+        self.assertEqual(v_class, pymod["item_v"].get_object().get_type())
+        self.assertEqual(v_class, pymod["val_map"].get_object().get_type())
+        self.assertEqual(v_class, pymod["val_copy"].get_object().get_type())
+        self.assertEqual(v_class, pymod["val_kw"].get_object().get_type())
+        self.assertEqual(
+            pymod["Other"].get_object(), pymod["custom_val"].get_object().get_type()
+        )
+
+    def test_builtin_subclass_returned_from_function_preserves_elements(self):
+        self.mod.write(dedent("""\
+            class C:
+                pass
+            class L(list):
+                pass
+            def make():
+                return L([C()])
+            first = make()
+            second = make()
+            a = first[0]
+            b = second[0]
+        """))
+        pymod = self.project.get_pymodule(self.mod)
+        c_class = pymod["C"].get_object()
+        l_class = pymod["L"].get_object()
+        self.assertEqual(l_class, pymod["first"].get_object().get_type())
+        self.assertEqual(l_class, pymod["second"].get_object().get_type())
+        self.assertEqual(c_class, pymod["a"].get_object().get_type())
+        self.assertEqual(c_class, pymod["b"].get_object().get_type())
+
     def test_holding_type_information(self):
         self.mod.write(dedent("""\
             class C(object):

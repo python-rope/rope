@@ -191,6 +191,15 @@ class StatementEvaluator(ast.RopeNodeVisitor):
             if "__new__" in pyobject:
                 new_function = pyobject["__new__"].get_object()
                 result = _get_returned(new_function)
+                # Builtin constructors return a builtin instance that may carry
+                # inferred element types; keep both the subclass and those types.
+                if (
+                    isinstance(pyobject, pyobjects.PyClass)
+                    and isinstance(new_function, rope.base.builtins.BuiltinFunction)
+                    and result is not None
+                    and result != rope.base.pyobjects.get_unknown()
+                ):
+                    result = rope.base.builtins.wrap_builtin_subclass(pyobject, result)
             if result is None or result == rope.base.pyobjects.get_unknown():
                 result = rope.base.pyobjects.PyObject(pyobject)
             self.result = rope.base.pynames.UnboundName(pyobject=result)

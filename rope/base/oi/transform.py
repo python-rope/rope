@@ -40,6 +40,15 @@ class PyObjectToTextual:
             return result
         return ("unknown",)
 
+    def BuiltinSubclassInstance_to_textual(self, pyobject):
+        result = self.transform(pyobject.get_type())
+        if result[0] == "defined":
+            builtin = self.transform(pyobject.builtin_type)
+            if builtin[0] == "builtin":
+                return ("instance", result, builtin)
+            return ("instance", result)
+        return ("unknown",)
+
     def PyFunction_to_textual(self, pyobject):
         return self._defined_to_textual(pyobject)
 
@@ -204,6 +213,10 @@ class TextualToPyObject:
     def instance_to_pyobject(self, textual):
         type = self.transform(textual[1])
         if type is not None:
+            if len(textual) == 3:
+                builtin = self.transform(textual[2])
+                if builtin is not None:
+                    return rope.base.builtins.wrap_builtin_subclass(type, builtin)
             return rope.base.pyobjects.PyObject(type)
 
     def _get_pymodule(self, path):
