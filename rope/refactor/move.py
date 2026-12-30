@@ -590,9 +590,7 @@ class MoveModule:
             pymodule=pymodule,
             resource=resource if not changed else None,
         )
-        should_import = self.tools.occurs_in_module(
-            pymodule=pymodule, resource=resource, imports=False
-        )
+        should_import = self._needs_global_import(pymodule)
         pymodule = self.tools.new_pymodule(pymodule, source)
         source = self.tools.remove_old_imports(pymodule)
         if should_import:
@@ -602,6 +600,30 @@ class MoveModule:
         if source is not None and source != pymodule.resource.read():
             return source
         return None
+
+    def _needs_global_import(self, pymodule):
+        """Check whether a rewritten use still needs a module-level import."""
+        module_scope = pymodule.get_scope()
+        words = worder.Worder(pymodule.source_code)
+        local_imports = set()
+        uses = set()
+        finder = self.tools._create_finder(imports=True)
+        for occurrence in finder.find_occurrences(pymodule=pymodule):
+            scope = module_scope.get_inner_scope_for_offset(occurrence.offset)
+            start, _ = occurrence.get_primary_range()
+            binding = scope.lookup(words.get_word_at(start))
+            if not occurrence.is_in_import_statement():
+                uses.add(binding)
+            elif (
+                scope is not module_scope
+                and isinstance(binding, pynames.ImportedModule)
+                and words.is_import_statement(occurrence.offset)
+                and not words.is_import_statement_aliased_module(occurrence.offset)
+            ):
+                # The rewritten local import already binds the renamed uses
+                # that resolve to this same binding, including closures.
+                local_imports.add(binding)
+        return bool(uses - local_imports)
 
     def _change_import_statements(self, dest, new_name, module_imports):
         moving_module = self.source
