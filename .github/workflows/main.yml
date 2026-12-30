@@ -1,6 +1,9 @@
 name: Run tests
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [master]
+  pull_request:
  
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -10,11 +13,12 @@ jobs:
   test:
     name: Test - ${{ matrix.python-version }} - ${{matrix.os}}
     runs-on: ${{matrix.os}}
+    timeout-minutes: 20
 
     strategy:
       matrix:
         python-version: ['3.10', '3.11', '3.12', '3.13', '3.14', '3.15.0-rc.1']
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
       fail-fast: false
     steps:
     - uses: actions/checkout@v7

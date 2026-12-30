@@ -342,7 +342,7 @@ class _RealFinder:
         line_start = self._get_line_start(last_import)
         return (
             self._find_import_end(last_import + 7) >= offset
-            and self._find_word_start(line_start) == last_import
+            and not self.code[line_start:last_import].strip()
         )
 
     def is_from_statement(self, offset):
@@ -489,6 +489,12 @@ class _RealFinder:
         if double not in ("==", "<=", ">=", "!="):
             for op in [single, double, triple]:
                 if op.endswith("="):
+                    for end in range(next_char, next_char + len(op) - 1):
+                        if self.code[end] in ")]":
+                            # A subscript index is read, unlike an unpacking target.
+                            parens_start = self._find_parens_start(end)
+                            if self._find_primary_start(end) < parens_start:
+                                return None
                     return op
 
     def get_primary_range(self, offset):

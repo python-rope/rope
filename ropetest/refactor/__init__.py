@@ -181,6 +181,64 @@ class MethodObjectTest(unittest.TestCase):
         with self.assertRaises(RefactoringError):
             MethodObject(self.project, self.mod, code.index("my_var"))
 
+    def test_refusing_an_existing_class_name(self):
+        code = dedent("""\
+            class _New(object):
+                pass
+
+            def func():
+                return 1
+        """)
+        self.mod.write(code)
+        replacer = MethodObject(self.project, self.mod, code.index("func"))
+        with self.assertRaises(RefactoringError):
+            replacer.get_changes("_New")
+
+    def test_refusing_the_name_of_a_parameter(self):
+        code = dedent("""\
+            def func(_New):
+                return 1
+        """)
+        self.mod.write(code)
+        replacer = MethodObject(self.project, self.mod, code.index("func"))
+        with self.assertRaises(RefactoringError):
+            replacer.get_changes("_New")
+
+    def test_refusing_a_name_in_an_enclosing_function(self):
+        code = dedent("""\
+            def outer():
+                _New = 1
+                def func():
+                    return 1
+                return func, _New
+        """)
+        self.mod.write(code)
+        replacer = MethodObject(self.project, self.mod, code.index("func"))
+        with self.assertRaises(RefactoringError):
+            replacer.get_changes("_New")
+
+    def test_allowing_the_name_of_a_local_variable(self):
+        code = dedent("""\
+            def func():
+                _New = 1
+                return _New
+        """)
+        self.mod.write(code)
+        replacer = MethodObject(self.project, self.mod, code.index("func"))
+        self.project.do(replacer.get_changes("_New"))
+        expected = dedent("""\
+            def func():
+                return _New()()
+
+
+            class _New(object):
+
+                def __call__(self):
+                    _New = 1
+                    return _New
+        """)
+        self.assertEqual(expected, self.mod.read())
+
     def test_changing_the_module(self):
         code = dedent("""\
             def func():
@@ -808,6 +866,62 @@ class EncapsulateFieldTest(unittest.TestCase):
         """)
         self.assertEqual(expected, self.mod1.read())
 
+    def _assert_usage_changed(self, code, expected):
+        self.mod1.write(code)
+        self.mod.write(self.a_class)
+        self._encapsulate(self.mod, self.mod.read().index("attr") + 1)
+        self.assertEqual(expected, self.mod1.read())
+
+    def test_augmented_assignment_groups_value_only_if_needed(self):
+        code = dedent("""\
+            import mod
+            a_var = mod.A()
+            a_var.attr *= 1 + 2
+            a_var.attr -= 1 - 2
+            a_var.attr += 2 * 3
+            a_var.attr *= (1 + 2)
+            a_var.attr *= a_var.attr + 1
+            a_var.attr += 1 if a_var.attr else 2
+            a_var.attr = 1 if a_var.attr else 2
+        """)
+        expected = dedent("""\
+            import mod
+            a_var = mod.A()
+            a_var.set_attr(a_var.get_attr() * (1 + 2))
+            a_var.set_attr(a_var.get_attr() - (1 - 2))
+            a_var.set_attr(a_var.get_attr() + 2 * 3)
+            a_var.set_attr(a_var.get_attr() * (1 + 2))
+            a_var.set_attr(a_var.get_attr() * (a_var.get_attr() + 1))
+            a_var.set_attr(a_var.get_attr() + (1 if a_var.get_attr() else 2))
+            a_var.set_attr(1 if a_var.get_attr() else 2)
+        """)
+        self._assert_usage_changed(code, expected)
+
+    def test_augmented_assignment_keeps_trailing_comment(self):
+        code = dedent("""\
+            import mod
+            a_var = mod.A()
+            a_var.attr += 1  # one
+            a_var.attr *= 1 + 2  # two # three
+            a_var.attr += "# literal"
+            a_var.attr += "# literal"  # comment
+            a_var.attr *= (  # inner
+                1 + 2
+            ) + 3  # outer
+        """)
+        expected = dedent("""\
+            import mod
+            a_var = mod.A()
+            a_var.set_attr(a_var.get_attr() + 1)  # one
+            a_var.set_attr(a_var.get_attr() * (1 + 2))  # two # three
+            a_var.set_attr(a_var.get_attr() + "# literal")
+            a_var.set_attr(a_var.get_attr() + "# literal")  # comment
+            a_var.set_attr(a_var.get_attr() * ((  # inner
+                1 + 2
+            ) + 3))  # outer
+        """)
+        self._assert_usage_changed(code, expected)
+
     def test_changing_occurrences_inside_the_class(self):
         new_class = (
             self.a_class + "\n" "    def a_func(self):\n" "        self.attr = 1\n"
@@ -992,6 +1106,29 @@ class IntroduceParameterTest(unittest.TestCase):
         with self.assertRaises(RefactoringError):
             self._introduce_parameter(offset, "p1")
             self.assertEqual("def f(p1=var):\n    b = p1 + c\n", self.mod.read())
+
+    def test_refusing_an_existing_parameter_name(self):
+        code = dedent("""\
+            var = 1
+            def f(a):
+                b = var
+        """)
+        self.mod.write(code)
+        offset = self.mod.read().rindex("var")
+        with self.assertRaises(RefactoringError):
+            self._introduce_parameter(offset, "a")
+
+    def test_refusing_a_name_used_in_the_function(self):
+        code = dedent("""\
+            var = 1
+            other = 2
+            def f():
+                b = var + other
+        """)
+        self.mod.write(code)
+        offset = self.mod.read().index("var +")
+        with self.assertRaises(RefactoringError):
+            self._introduce_parameter(offset, "other")
 
     def test_failing_when_not_inside(self):
         self.mod.write("var = 10\nb = var\n")

@@ -286,6 +286,9 @@ class StatementEvaluator(ast.RopeNodeVisitor):
 
     def _what_does_comprehension_hold(self, node):
         scope = self._make_comprehension_scope(node)
+        if isinstance(node.elt, ast.Starred):
+            iterable = eval_node(scope, node.elt.value)
+            return rope.base.builtins._infer_sequence_for_pyname(iterable)
         pyname = eval_node(scope, node.elt)
         return pyname.get_object() if pyname is not None else None
 
@@ -327,9 +330,7 @@ class StatementEvaluator(ast.RopeNodeVisitor):
         return primary, pyobject
 
     def _Subscript(self, node):
-        if isinstance(node.slice, ast.Index):
-            self._call_function(node.value, "__getitem__", [node.slice.value])
-        elif isinstance(node.slice, ast.Slice):
+        if isinstance(node.slice, ast.Slice):
             self._call_function(node.value, "__getitem__", [node.slice])
         elif isinstance(node.slice, ast.expr):
             self._call_function(node.value, "__getitem__", [node.value])

@@ -37,6 +37,15 @@ class MethodObject:
                 stacklevel=2,
             )
             classname = new_class_name
+        module_scope = self.pymodule.get_scope()
+        sourceutils.check_new_name(self.pymodule, module_scope, classname)
+        # The body moves to the new class, so only the parameters remain
+        sourceutils.check_name_not_hidden(
+            self.pyfunction.get_scope(),
+            module_scope,
+            classname,
+            names=self._get_parameter_names(),
+        )
         collector = codeanalyze.ChangeCollector(self.pymodule.source_code)
         start, end = sourceutils.get_body_region(self.pyfunction)
         indents = sourceutils.get_indents(

@@ -314,7 +314,7 @@ class _RopeConfigSource(Source):
                 "__file__": config.real_path,
             }
         )
-        with open(config.real_path) as f:
+        with open(config.real_path, "rb") as f:
             code = compile(f.read(), config.real_path, "exec")
             exec(code, self.run_globals)
         return True
