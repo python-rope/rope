@@ -1,4 +1,5 @@
 import re
+import symtable
 from contextlib import contextmanager
 from itertools import chain
 from typing import Dict
@@ -544,6 +545,8 @@ class _ExceptionalConditionChecker:
             self.one_line_conditions(info)
         else:
             self.multi_line_conditions(info)
+        if info.variable and info.make_global:
+            self.global_variable_conditions(info)
         self.new_name_conditions(info)
 
     def base_conditions(self, info):
@@ -607,6 +610,22 @@ class _ExceptionalConditionChecker:
         if unbalanced_region_finder.error:
             raise RefactoringError(
                 "Extracted piece cannot contain the start of a block without the end."
+            )
+
+    def global_variable_conditions(self, info):
+        if info.awaiting or any(
+            isinstance(node, (ast.Yield, ast.YieldFrom))
+            for node in ast.walk(info._parsed_extracted)
+        ):
+            raise RefactoringError(
+                "Cannot extract a global variable from an expression with await or "
+                "yield."
+            )
+        names = _find_local_names(info)
+        if names:
+            raise RefactoringError(
+                "Cannot extract a global variable from an expression using local "
+                f"names: {', '.join(sorted(names))}."
             )
 
     def new_name_conditions(self, info):
@@ -1397,6 +1416,77 @@ class _NamedExprFinder:
         return start < self.end and self.start < end
 
 
+def _find_local_names(info):
+    """Return the names in the extracted expression which are not global
+
+    The expression is put in a lambda, so that the symbol tables of Python tell
+    which names come from the scopes around it.  The names of a class body are
+    looked for separately, because a lambda in it does not see them.
+    """
+    parameter = "_rope_extracted_"
+    start, end = info.region
+    start = end - len(info.extracted.lstrip())
+    source = (
+        f"{info.source[:start]}(lambda {parameter}: ({info.source[start:end]}))"
+        f"{info.source[end:]}"
+    )
+    try:
+        statements = ast.parse(source).body
+    except SyntaxError:
+        statements = []
+    found = [
+        (statement, node)
+        for statement in statements
+        for node in ast.walk(statement)
+        if isinstance(node, ast.Lambda)
+        and [arg.arg for arg in node.args.args] == [parameter]
+    ]
+    if not found:
+        raise RefactoringError("Extracted piece should be a complete expression.")
+    statement, extracted = found[0]
+    tables = _get_symbol_tables(source, statement, parameter)
+    symbols = tables[-1].get_symbols()
+    names = {symbol.get_name() for symbol in symbols if symbol.is_free()}
+    if len(tables) > 2:
+        # In a function or class, `:=` usually binds a local name.
+        names.update(_get_named_expr_names([extracted.body]))
+    for node in ast.walk(statement):
+        if isinstance(node, ast.ClassDef):
+            names |= _NamesReadFromClassFinder.find_names(node, extracted)
+    return names
+
+
+def _get_symbol_tables(source, statement, parameter):
+    """Return the symbol tables from the module to the lambda with the parameter
+
+    `statement` is the one which has the lambda.  The rest of the module is only
+    looked at if needed: `symtable` can fail on it while `ast` does not, and skips
+    the annotations after `from __future__ import annotations`.
+    """
+    # `ast.parse` of rope ignores the byte order mark too.
+    source = source.lstrip("\ufeff")
+    # The decorators are not in the segment.
+    for code in [ast.get_source_segment(source, statement), source]:
+        try:
+            module_table = symtable.symtable(code, "<extracted>", "exec")
+        except SyntaxError:
+            continue
+        tables = _find_symbol_tables(module_table, parameter)
+        if tables:
+            return tables
+    raise RefactoringError("Cannot find out if the expression uses local names.")
+
+
+def _find_symbol_tables(table, parameter):
+    if parameter in table.get_identifiers():
+        return [table]
+    for child in table.get_children():
+        tables = _find_symbol_tables(child, parameter)
+        if tables:
+            return [table, *tables]
+    return []
+
+
 class _VariableReadsAndWritesFinder(ast.RopeNodeVisitor):
     def __init__(self):
         self.written = set()
@@ -1511,6 +1601,77 @@ class _ClassBodyNamesFinder(ast.RopeNodeVisitor):
     def _MatchMapping(self, node):
         self._bind(node.rest)
         self.generic_visit(node)
+
+
+class _NamesReadFromClassFinder(_ClassBodyNamesFinder):
+    """Find the names of a class body which the lambda `extracted` should read
+
+    The statements are visited in the order they run, because a name which is only
+    bound after the lambda is read from the module.  Too many names can be found:
+    `del` is ignored, and the branches of `try` and `match` are not told apart.
+    Annotations are taken as evaluated with their statement.
+    """
+
+    def __init__(self, extracted):
+        super().__init__()
+        self.extracted = extracted
+        self.bound = {"__module__", "__qualname__"}
+        self.found = set()
+
+    @classmethod
+    def find_names(cls, class_node, extracted):
+        finder = cls(extracted)
+        finder._visit_all(class_node.body)
+        return finder.found
+
+    def _bind(self, name):
+        if name is not None:
+            self.bound.add(name)
+
+    def _visit_all(self, nodes):
+        for node in nodes:
+            self.visit(node)
+
+    def _Lambda(self, node):
+        if node is not self.extracted:
+            return super()._Lambda(node)
+        finder = _ClassBodyNamesFinder()
+        finder.visit(node.body)
+        self.found |= self.bound.intersection(finder.read)
+
+    def _Assign(self, node):
+        self._visit_all([node.value, *node.targets])
+
+    def _AugAssign(self, node):
+        self._visit_all([node.value, node.target])
+
+    def _AnnAssign(self, node):
+        if node.value is not None:
+            self._visit_all([node.value, node.target])
+        self.visit(node.annotation)
+
+    def _FunctionDef(self, node):
+        children = ast.iter_child_nodes(node)
+        self._visit_all(child for child in children if child not in node.body)
+        self._bind(node.name)
+
+    def _If(self, node):
+        self.visit(node.test)
+        before = set(self.bound)
+        self._visit_all(node.body)
+        after_body, self.bound = self.bound, before
+        self._visit_all(node.orelse)
+        self.bound |= after_body
+
+    # What is bound at the end of a loop can be read when it runs again.
+    def _For(self, node):
+        self.visit(node.iter)
+        self._visit_all([node.target, *node.body] * 2 + node.orelse)
+
+    def _While(self, node):
+        self._visit_all([node.test, *node.body] * 2 + node.orelse)
+
+    _ExceptHandler = _ClassBodyNamesFinder._MatchAs
 
 
 class _BaseErrorFinder(ast.RopeNodeVisitor):
