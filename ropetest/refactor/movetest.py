@@ -823,6 +823,79 @@ class MoveRefactoringTest(unittest.TestCase):
         """)
         self.assertEqual(expected, self.mod1.read())
 
+    def test_moving_module_used_after_local_import(self) -> None:
+        self.mod1.write(dedent("""\
+            def use_mod2():
+                import mod2
+                return mod2.VALUE
+
+
+            VALUE = 42
+        """))
+        self.mod2.write("from mod1 import VALUE\n")
+        self._move(self.mod2, None, self.destination_pkg_root)
+        self.assertEqual(
+            dedent("""\
+                def use_mod2():
+                    import destination_pkg_root.mod2
+                    return destination_pkg_root.mod2.VALUE
+
+
+                VALUE = 42
+            """),
+            self.mod1.read(),
+        )
+
+    def test_moving_module_used_in_closure_of_local_import(self) -> None:
+        self.mod1.write(dedent("""\
+            def outer():
+                import pkg.mod4
+
+                def inner():
+                    return pkg.mod4.VALUE
+
+                return inner
+        """))
+        self.mod4.write("VALUE = 1\n")
+        self._move(self.mod4, None, self.destination_pkg_root)
+        self.assertEqual(
+            dedent("""\
+                def outer():
+                    import destination_pkg_root.mod4
+
+                    def inner():
+                        return destination_pkg_root.mod4.VALUE
+
+                    return inner
+            """),
+            self.mod1.read(),
+        )
+
+    def test_moving_module_with_global_and_local_uses(self) -> None:
+        self.mod1.write(dedent("""\
+            import mod2
+
+            VALUE = mod2.VALUE
+
+            def use_mod2():
+                import mod2
+                return mod2.VALUE
+        """))
+        self.mod2.write("VALUE = 1\n")
+        self._move(self.mod2, None, self.destination_pkg_root)
+        self.assertEqual(
+            dedent("""\
+                import destination_pkg_root.mod2
+
+                VALUE = destination_pkg_root.mod2.VALUE
+
+                def use_mod2():
+                    import destination_pkg_root.mod2
+                    return destination_pkg_root.mod2.VALUE
+            """),
+            self.mod1.read(),
+        )
+
     def test_moving_module_with_local_aliased_import(self) -> None:
         self.mod1.write(dedent("""\
             def use_mod2():

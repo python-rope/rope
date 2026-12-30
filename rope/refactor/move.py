@@ -11,6 +11,7 @@ import typing
 from typing import List, Optional, Union
 
 from rope.base import (
+    ast,
     codeanalyze,
     evaluate,
     exceptions,
@@ -590,9 +591,7 @@ class MoveModule:
             pymodule=pymodule,
             resource=resource if not changed else None,
         )
-        should_import = self.tools.occurs_in_module(
-            pymodule=pymodule, resource=resource, imports=False
-        )
+        should_import = self._needs_module_level_import(pymodule)
         pymodule = self.tools.new_pymodule(pymodule, source)
         source = self.tools.remove_old_imports(pymodule)
         if should_import:
@@ -602,6 +601,34 @@ class MoveModule:
         if source is not None and source != pymodule.resource.read():
             return source
         return None
+
+    def _needs_module_level_import(self, pymodule):
+        """Check whether a renamed use needs a new module-level binding."""
+        module_name = libutils.modname(self.source)
+        root_name = module_name.split(".", 1)[0]
+        module_scope = pymodule.get_scope()
+        local_bindings = set()
+        for node in ast.walk(pymodule.get_ast()):
+            if isinstance(node, ast.Import) and any(
+                alias.name == module_name and alias.asname is None
+                for alias in node.names
+            ):
+                scope = module_scope.get_inner_scope_for_line(node.lineno)
+                if scope.get_kind() == "Function":
+                    local_bindings.add(scope.lookup(root_name))
+
+        finder = self.tools._create_finder(imports=False)
+        for occurrence in finder.find_occurrences(pymodule=pymodule):
+            if not local_bindings:
+                return True
+            start, end = occurrence.get_primary_range()
+            primary = pymodule.source_code[start:end]
+            if primary != module_name:
+                return True
+            scope = module_scope.get_inner_scope_for_offset(occurrence.offset)
+            if scope.lookup(root_name) not in local_bindings:
+                return True
+        return False
 
     def _change_import_statements(self, dest, new_name, module_imports):
         moving_module = self.source
