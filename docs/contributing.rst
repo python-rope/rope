@@ -179,7 +179,7 @@ To re-generate the cache key, run this command:
 
 
 Writing a pluggable type-hinting provider
-========================================
+=========================================
 
 When Rope cannot infer an object's type from the source or recorded calls, it
 can consult type hints. A project can provide additional hints without
@@ -206,8 +206,10 @@ put the following in an importable module named ``custom_type_hinting.py``:
    :language: python
 
 The custom provider runs first in this composite. If it returns ``None``,
-the original return provider is tried next. The default parameter and
-assignment providers, including their inheritance handling, are unchanged.
+the original return provider is tried next. Wrapping the custom provider in
+``inheritance.ReturnProvider`` makes it also look at the overridden methods in
+superclasses, as the default providers do. The default parameter and
+assignment providers are unchanged.
 
 Then configure each project with the dotted name of the factory instance::
 

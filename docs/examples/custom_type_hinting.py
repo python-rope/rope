@@ -1,5 +1,5 @@
 from rope.base.oi.type_hinting.factory import TypeHintingFactory
-from rope.base.oi.type_hinting.providers import composite, interfaces
+from rope.base.oi.type_hinting.providers import composite, inheritance, interfaces
 
 
 class ReturnProvider(interfaces.IReturnProvider):
@@ -17,7 +17,7 @@ class ReturnProvider(interfaces.IReturnProvider):
 class Factory(TypeHintingFactory):
     def make_return_provider(self):
         return composite.ReturnProvider(
-            ReturnProvider(self.make_resolver()),
+            inheritance.ReturnProvider(ReturnProvider(self.make_resolver())),
             super().make_return_provider(),
         )
 
