@@ -881,20 +881,34 @@ class TestProjectGetResource:
             assert isinstance(project_file, File)
             assert project_file.pathlib.is_relative_to(sample_project.address)
 
+        @pytest.mark.parametrize("disable_validation", [False, True])
         @pytest.mark.parametrize("slash_path", ["ospathsep", "forward-slash"], indirect=True)
         def test_get_resource_absolute_path_to_existing_file(
-            self, sample_project, slash_path
+            self, sample_project, slash_path, disable_validation
         ):
             """
             slash_path is a file that exists, but cannot be retrieved by
             Project since absolute paths are treated as relative to project
             root.
             """
+            sample_project.set(
+                "_integrator.disable_projectroot_validation", disable_validation
+            )
             with pytest.raises(
                 exceptions.ResourceNotFoundError,
                 match="Resource <.*> does not exist",
             ):
                 sample_project.get_resource(slash_path)
+
+        @pytest.mark.skipif(os.name != "nt", reason="drive names are Windows-only")
+        def test_get_resource_with_drive_name(self, sample_project):
+            path = os.path.join(sample_project.address, "sample_file.txt")
+            assert os.path.exists(path)
+            with pytest.raises(
+                exceptions.ResourceNotFoundError,
+                match="must not contain drive name",
+            ):
+                sample_project.get_resource(path)
 
         @pytest.mark.parametrize("slash_path", ["ospathsep", "forward-slash"], indirect=True)
         def test_no_project_get_resource_absolute_path_to_existing_file(

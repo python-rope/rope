@@ -299,13 +299,13 @@ class Project(_Project):
         ]
 
     def _get_resource_path(self, name: str) -> str:
-        if self.prefs._integrator.disable_projectroot_validation:
-            return os.path.join(self._address, *name.split("/"))
-        else:
-            validated_path, errors = self._validate_resource_path(name)
+        if not self.prefs._integrator.disable_projectroot_validation:
+            _, errors = self._validate_resource_path(name)
             if errors:
                 raise errors[0]
-            return os.path.join(self._address, *name.split("/"))
+        _, name = os.path.splitdrive(name)
+        name = name.replace(os.path.sep, "/").lstrip("/")
+        return os.path.join(self._address, *name.split("/"))
 
     def _validate_resource_path(
         self, original_name: str
@@ -315,7 +315,7 @@ class Project(_Project):
         if drive:
             errors.append(
                 exceptions.ResourceNotFoundError(
-                    f"Invalid resource name <{original_name}: must not contain drive name",
+                    f"Invalid resource name <{original_name}>: must not contain drive name",
                 ),
             )
 
