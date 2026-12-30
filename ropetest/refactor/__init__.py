@@ -893,6 +893,8 @@ class EncapsulateFieldTest(unittest.TestCase):
             a_var.attr *= 1 + 2; y = a_var.attr  # comment
             a_var.attr = 1; a_var.attr += 2
             a_var.attr = "a;b";
+            a_var.attr = f"{x};{y}"
+            a_var.attr += f"{x};{y}"
         """)
         expected = dedent("""\
             import mod
@@ -901,6 +903,8 @@ class EncapsulateFieldTest(unittest.TestCase):
             a_var.set_attr(a_var.get_attr() * (1 + 2)); y = a_var.get_attr()  # comment
             a_var.set_attr(1); a_var.set_attr(a_var.get_attr() + 2)
             a_var.set_attr("a;b");
+            a_var.set_attr(f"{x};{y}")
+            a_var.set_attr(a_var.get_attr() + f"{x};{y}")
         """)
         self._assert_usage_changed(code, expected)
 

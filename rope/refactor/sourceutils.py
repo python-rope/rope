@@ -180,9 +180,13 @@ def simple_statement_end(source, start, end):
         for token in tokenize.generate_tokens(io.StringIO(code).readline):
             if not token.string.strip():
                 continue
-            if depth == 0 and (token.type == tokenize.COMMENT or token.string == ";"):
+            # The text of an f-string can be a ";" token of its own.
+            is_operator = token.type == tokenize.OP
+            if depth == 0 and (
+                token.type == tokenize.COMMENT or (is_operator and token.string == ";")
+            ):
                 break
-            if token.type == tokenize.OP:
+            if is_operator:
                 depth += (token.string in "([{") - (token.string in ")]}")
             row, column = token.end
             result = start + line_starts[row - 1] + column
