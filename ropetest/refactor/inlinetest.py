@@ -1,6 +1,6 @@
 import ast
 import unittest
-from textwrap import dedent
+from textwrap import dedent, indent
 from unittest.mock import patch
 
 import rope.base.exceptions
@@ -836,6 +836,104 @@ class InlineTest(unittest.TestCase):
             """),
             self.mod.read(),
         )
+
+    def _check_inlined_body(self, body, expected, call="a_func(1)"):
+        header = "def a_func(arg):\n"
+        code = header + indent(body, "    ") + call + "\n"
+        self.assertEqual(expected, self._inline(code, code.index("a_func")))
+
+    def test_inlining_ignores_the_word_return_in_fstrings(self):
+        for body, expected in [
+            ('print(f"return {arg}")', 'print(f"return {1}")'),
+            (r'print(rf"\d return {arg}")', r'print(rf"\d return {1}")'),
+            (r'print(fr"\d return {arg}")', r'print(fr"\d return {1}")'),
+            ('print(f"""a\nreturn {arg}""")', 'print(f"""a\nreturn {1}""")'),
+            ('print("return" f"return {arg}")', 'print("return" f"return {1}")'),
+            ("print(f\"{'return'} {arg}\")", "print(f\"{'return'} {1}\")"),
+            ('print(f"{arg:return}")', 'print(f"{1:return}")'),
+            ('return f"return {arg}"', 'f"return {1}"'),
+        ]:
+            with self.subTest(body):
+                self._check_inlined_body(body + "\n", expected + "\n")
+
+    @testutils.only_for("3.12")
+    def test_inlining_ignores_the_word_return_in_nested_fstrings(self):
+        self._check_inlined_body(
+            'print(f"return {f"return {arg}"} return")\n',
+            'print(f"return {f"return {1}"} return")\n',
+        )
+
+    @testutils.only_for("3.14")
+    def test_inlining_ignores_the_word_return_in_tstrings(self):
+        self._check_inlined_body(
+            'print(t"return {arg}", f"return {t"return {arg}"}")\nreturn arg\n',
+            'print(t"return {1}", f"return {t"return {1}"}")\na = 1\n',
+            call="a = a_func(1)",
+        )
+
+    def test_inlining_finds_the_return_after_an_fstring(self):
+        for body, expected in [
+            ('print(f"return {arg}")\nreturn 2', 'print(f"return {1}")\na = 2'),
+            ('print(f"é return {arg}"); return 2', 'print(f"é return {1}"); a = 2'),
+            ('print(f"""{arg}""")\nreturn """b"""', 'print(f"""{1}""")\na = """b"""'),
+            ('return f"return {arg}"', 'a = f"return {1}"'),
+        ]:
+            with self.subTest(body):
+                self._check_inlined_body(
+                    body + "\n", expected + "\n", call="a = a_func(1)"
+                )
+
+    def test_inlining_multiple_returns_with_fstrings(self):
+        self._check_inlined_body(
+            dedent("""\
+                if arg:
+                    print(f"return {arg}")
+                    return
+                return f"return"
+            """),
+            dedent("""\
+                if 1:
+                    print(f"return {1}")
+                    pass
+                f"return"
+            """),
+        )
+
+    def test_inlining_method_with_the_word_return_in_an_fstring(self):
+        code = dedent("""\
+            class C:
+                attr = 1
+                def a_func(self, arg):
+                    print(f"return {arg}")
+                    return arg
+            c = C()
+            a = c.a_func(1)
+        """)
+        expected = dedent("""\
+            class C:
+                attr = 1
+            c = C()
+            print(f"return {1}")
+            a = 1
+        """)
+        self.assertEqual(expected, self._inline(code, code.index("a_func")))
+
+    def test_inlining_ignores_the_word_return_in_a_string_after_a_keyword(self):
+        self._check_inlined_body(
+            'if"return":\n    print(arg)\nreturn 2\n',
+            'if"return":\n    print(1)\na = 2\n',
+            call="a = a_func(1)",
+        )
+
+    @testutils.only_for_versions_lower("3.12")
+    def test_inlining_unterminated_string_into_fstring_raises_exception(self):
+        code = dedent("""\
+            def a_func(arg):
+                print(f"{arg}")
+            a_func("(")
+        """)
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self._inline(code, code.index("a_func"))
 
     def test_raising_exception_for_list_arguments(self):
         self.mod.write(dedent("""\
