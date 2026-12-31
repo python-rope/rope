@@ -641,6 +641,7 @@ class MoveModule:
                     new_name,
                     import_stmt.import_info.level,
                     import_stmt.import_info.names_and_aliases,
+                    is_lazy=import_stmt.import_info.is_lazy,
                 )
                 changed = True
 
@@ -659,9 +660,12 @@ class MoveModule:
                 if name == self.old_name:
                     changed = True
                     new_import = importutils.FromImport(
-                        libutils.modname(dest), 0, [(self.old_name, alias)]
+                        libutils.modname(dest),
+                        0,
+                        [(self.old_name, alias)],
+                        is_lazy=import_stmt.import_info.is_lazy,
                     )
-                    module_imports.add_import(new_import)
+                    module_imports.add_import(new_import, match_lazy_status=True)
                 else:
                     new_imports.append((name, alias))
 
@@ -673,6 +677,7 @@ class MoveModule:
                         import_stmt.import_info.module_name,
                         import_stmt.import_info.level,
                         new_imports,
+                        is_lazy=import_stmt.import_info.is_lazy,
                     )
                 else:
                     import_stmt.empty_import()
