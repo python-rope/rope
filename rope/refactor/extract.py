@@ -6,6 +6,7 @@ from typing import Dict
 from rope.base import ast, codeanalyze
 from rope.base.change import ChangeContents, ChangeSet
 from rope.base.exceptions import RefactoringError
+from rope.base.oi.type_hinting.utils import get_mro
 from rope.base.utils.datastructures import OrderedSet
 from rope.refactor import patchedast, similarfinder, sourceutils, suites, usefunction
 
@@ -822,13 +823,39 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
                 args.remove(cls_name)
                 prefix = cls_name + "."
             elif self._extracting_staticmethod() or self._extracting_classmethod():
-                prefix = self.info.scope.parent.pyobject.get_name() + "."
+                return self.info.scope.parent.pyobject.get_name() + "."
             else:
                 self_name = self._get_self_name()
                 if self_name in args:
                     args.remove(self_name)
                 prefix = self_name + "."
+            self._check_subclass_names()
         return prefix
+
+    def _check_subclass_names(self):
+        """Calls through self or cls can resolve to a method on a subclass."""
+        target = self.info.scope.parent.pyobject
+        name = self.info.new_name
+        class_name = target.get_name().lstrip("_")
+        if class_name and name.startswith("__") and not name.endswith("__"):
+            name = f"_{class_name}{name}"
+        inherited = target.get_attributes().get(name)
+        pending = [self.info.global_scope]
+        while pending:
+            scope = pending.pop()
+            pending.extend(scope.get_scopes())
+            if scope.get_kind() != "Class":
+                continue
+            subclass = scope.pyobject
+            if target not in get_mro(subclass)[1:]:
+                continue
+            # Overriding a method inherited by the target class is allowed.
+            existing = subclass.get_attributes().get(name)
+            if existing is not None and existing is not inherited:
+                raise RefactoringError(
+                    f"Invalid refactoring target name. '{name}' is already"
+                    f" in use in subclass '{subclass.get_name()}'."
+                )
 
     def _get_comma_form(self, names):
         return ", ".join(names)
