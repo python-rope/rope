@@ -21,7 +21,14 @@ from rope.base import (
     worder,
 )
 from rope.base.change import ChangeContents, ChangeSet, MoveResource
-from rope.refactor import functionutils, importutils, occurrences, rename, sourceutils
+from rope.refactor import (
+    functionutils,
+    importutils,
+    occurrences,
+    patchedast,
+    rename,
+    sourceutils,
+)
 from rope.refactor.importutils.module_imports import (
     get_first_decorator_or_function_start_line,
 )
@@ -609,13 +616,14 @@ class MoveModule:
         uses = set()
         finder = self.tools._create_finder(imports=True)
         for occurrence in finder.find_occurrences(pymodule=pymodule):
-            scope = module_scope.get_inner_scope_for_offset(occurrence.offset)
+            scope = self._get_import_binding_scope(module_scope, occurrence.offset)
             start, _ = occurrence.get_primary_range()
             binding = scope.lookup(words.get_word_at(start))
             if not occurrence.is_in_import_statement():
                 uses.add(binding)
             elif (
-                scope is not module_scope
+                # Class-local imports are invisible to lambdas and comprehensions.
+                scope.get_kind() == "Function"
                 and isinstance(binding, pynames.ImportedModule)
                 and words.is_import_statement(occurrence.offset)
                 and not words.is_import_statement_aliased_module(occurrence.offset)
@@ -624,6 +632,21 @@ class MoveModule:
                 # that resolve to this same binding, including closures.
                 local_imports.add(binding)
         return bool(uses - local_imports)
+
+    @staticmethod
+    def _get_import_binding_scope(module_scope, offset):
+        scope = module_scope.get_inner_scope_for_offset(offset)
+        enclosing = scope
+        while enclosing is not module_scope:
+            if enclosing.get_kind() in ("Class", "Function"):
+                # Definition headers do not see body imports, even when the
+                # offset is in a comprehension or the body is on the same line.
+                body_start, _ = patchedast.node_region(
+                    enclosing.pyobject.get_ast().body[0]
+                )
+                return enclosing.parent if offset < body_start else scope
+            enclosing = enclosing.parent
+        return scope
 
     def _change_import_statements(self, dest, new_name, module_imports):
         moving_module = self.source
