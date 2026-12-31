@@ -726,9 +726,12 @@ class _InlineFunctionCallsForModuleHandle:
             returns=returns,
         )
         # The body goes above the line: that is outside the loop or branch.
-        if definition.strip() and re.match(
-            r"\s*(while|elif)\b", self.source[line_start:]
-        ):
+        # Comments and blank lines can move; statements can't.
+        has_statements = any(
+            line.strip() and not line.lstrip().startswith("#")
+            for line in definition.splitlines()
+        )
+        if has_statements and re.match(r"\s*(while|elif)\b", self.source[line_start:]):
             raise exceptions.RefactoringError(
                 "Cannot inline a function with statements into a"
                 " `while` or `elif` condition."
