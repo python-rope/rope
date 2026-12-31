@@ -92,14 +92,20 @@ class SharedLine:
 
     """
 
-    def __init__(self, text, parts, ending, is_movable):
+    def __init__(self, text, parts, ending, is_movable, has_docstring):
         self.text = text
         self.parts = parts
         self.ending = ending
         self.is_movable = is_movable
+        self.has_docstring = has_docstring
         self.imports = [part for part in parts if isinstance(part, ImportStatement)]
         for import_stmt in self.imports:
             import_stmt.shared_line = self
+
+    def is_order_relevant(self):
+        """Whether the line runs other code between the imports at the top"""
+        has_statements = len(self.imports) < len(self.parts)
+        return self.is_movable and has_statements and bool(self.get_moved_import())
 
     def get_moved_import(self):
         if self.is_movable:

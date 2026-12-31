@@ -2425,25 +2425,61 @@ class ImportsSharingALineTest(unittest.TestCase):
         code = "import os; from mod1 import f; f(os.sep)\n"
         self._assert_organized(code, code)
 
-    def test_sorting_keeps_the_statements_together(self):
+    def test_not_sorting_when_a_line_has_other_statements(self):
+        for code in (
+            """\
+            import sys; sys.path.insert(0, "lib")
+            import mod1
+            import os
+
+
+            print(mod1, os)
+            """,
+            """\
+            import sys; x = sys.argv
+            import os; print(x, os)
+            """,
+        ):
+            self._assert_organized(code, code)
+
+    def test_docstring_on_the_line_of_an_import(self):
+        for docstring in ('"""doc"""', '"""doc\nmore"""'):
+            for name in ("organize_imports", "expand_stars"):
+                code = f"{docstring}; import sys\nimport os\n\n\nprint(os, sys)\n"
+                with self.subTest(code=code, name=name):
+                    self.assertEqual(code, self._run(name, code))
+
+    def test_docstring_on_the_line_of_a_removed_import(self):
         self._assert_organized(
             """\
-            import sys; sys.path.insert(0, "lib")
+            '''doc
+            more'''; import \\
+                sys; import os
             import mod1
-            import os
+            import abc
 
 
-            print(mod1, os)
+            print(os, mod1, abc)
             """,
             """\
-            import os
-            import sys; sys.path.insert(0, "lib")
+            '''doc
+            more'''; import os
+            import abc
 
             import mod1
 
 
-            print(mod1, os)
+            print(os, mod1, abc)
             """,
+        )
+
+    def test_pulling_imports_below_the_docstring(self):
+        self.assertEqual(
+            '"""doc"""; import sys\nimport os\n\n\nx = 1\nprint(x, os, sys)\n',
+            self._run(
+                "organize_imports",
+                '"""doc"""; import sys\nx = 1\nimport os\nprint(x, os, sys)\n',
+            ),
         )
 
     def test_line_after_other_code_is_not_pulled_to_the_top(self):

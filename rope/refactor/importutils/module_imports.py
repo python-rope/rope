@@ -140,7 +140,7 @@ class ModuleImports:
 
         after_removing = self._remove_imports(self.imports)
         first_non_blank = self._first_non_blank_line(after_removing, 0)
-        first_import = self._first_import_line() - 1
+        first_import = self._first_import_line() - 1 + self._get_added_docstring_lines()
         result = []
         # Writing module docs
         result.extend(after_removing[first_non_blank:first_import])
@@ -185,10 +185,21 @@ class ModuleImports:
                 )
             after_removing.extend(lines[last_index : start - 1 - blank_lines])
             if kept_line:
-                after_removing.append(kept_line + "\n")
+                after_removing.extend(f"{line}\n" for line in kept_line.split("\n"))
             last_index = end - 1
         after_removing.extend(lines[last_index:])
         return after_removing
+
+    def _get_added_docstring_lines(self):
+        """By how much a line with the docstring and imports gets longer
+
+        It gets shorter when an import on several lines is changed.
+        """
+        for stmt in self.imports:
+            line = stmt.shared_line
+            if line is not None and line.has_docstring:
+                return line.get_text().count("\n") - line.text.count("\n")
+        return 0
 
     def _get_kept_line(self, stmt):
         """What stays in place of `stmt` when imports are pulled to the top"""
@@ -309,6 +320,12 @@ class ModuleImports:
         else:
             sort_kwargs = dict(key=self._key_imports)
 
+        for import_statement in self.imports:
+            line = import_statement.shared_line
+            if line is not None and line.is_order_relevant():
+                self.separating_lines = 2
+                return
+
         # IDEA: Sort from import list
         visitor = actions.SortingVisitor(self.project, self._current_folder())
         for import_statement in self.imports:
@@ -330,7 +347,13 @@ class ModuleImports:
         nodes = self.pymodule.get_ast().body
         lineno = 0
         if self.pymodule.get_doc() is not None:
+            # Nothing is written before the line on which the docstring ends.
+            docstring_end = self.pymodule.logical_lines.logical_line_in(
+                nodes[0].end_lineno
+            )[1]
             lineno = 1
+            while lineno < len(nodes) and nodes[lineno].lineno <= docstring_end:
+                lineno += 1
         if len(nodes) > lineno:
             if isinstance(nodes[lineno], ast.Import) or isinstance(
                 nodes[lineno], ast.ImportFrom
@@ -717,12 +740,18 @@ class _GlobalImportFinder:
             else:
                 parts.append(source)
         last_line = self.lines.get_line(nodes[-1].end_lineno).encode()
+        has_docstring = (
+            nodes[0] is self.pymodule.get_ast().body[0]
+            and self.pymodule.get_doc() is not None
+        )
         importinfo.SharedLine(
             self._get_text(start_line, end_line),
             parts,
             ending=last_line[nodes[-1].end_col_offset :].decode(),
             # Other statements can depend on the code before their line
-            is_movable=is_first_block or all(map(_is_import, nodes)),
+            is_movable=not has_docstring
+            and (is_first_block or all(map(_is_import, nodes))),
+            has_docstring=has_docstring,
         )
 
 
