@@ -1034,6 +1034,40 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
+    def test_extract_variable_from_one_line_elif(self):
+        code = dedent("""\
+            def a_func(a, b):
+                if a: return 1
+                elif b + 2: return 2
+        """)
+        start = code.index("b + 2")
+        end = start + len("b + 2")
+        refactored = self.do_extract_variable(code, start, end, "new_var")
+        expected = dedent("""\
+            def a_func(a, b):
+                new_var = b + 2
+                if a: return 1
+                elif new_var: return 2
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_variable_from_body_of_one_line_elif(self):
+        code = dedent("""\
+            def a_func(a, b):
+                if a: return 1
+                elif b: return b + 2
+        """)
+        start = code.index("b + 2")
+        end = start + len("b + 2")
+        refactored = self.do_extract_variable(code, start, end, "new_var")
+        expected = dedent("""\
+            def a_func(a, b):
+                new_var = b + 2
+                if a: return 1
+                elif b: return new_var
+        """)
+        self.assertEqual(expected, refactored)
+
     def test_extract_variable_multiple_lines(self):
         code = dedent("""\
             a = 1

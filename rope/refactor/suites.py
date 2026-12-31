@@ -9,8 +9,12 @@ def find_visible(node, lines):
     line = find_visible_for_suite(root, lines)
     suite = root.find_suite(line)
     # Nothing can be put between an ``if`` and its ``elif``.
-    while suite is not None and suite.is_elif and line == suite.local_start():
-        line = suite.get_start()
+    while suite is not None and line == suite.local_start():
+        if suite.is_elif:
+            line = suite.get_start()
+        elif line != suite.get_start():
+            # Only the suite of a one-line body starts on the ``elif`` line.
+            break
         suite = suite.parent
     return line
 
