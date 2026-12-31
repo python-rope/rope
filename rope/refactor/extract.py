@@ -153,6 +153,7 @@ class _ExtractInfo:
         self.similar = similar
         self._init_parts(start, end)
         self.kind = None
+        self.receiver = None
         self._init_scope()
         self.make_global = make_global
 
@@ -426,6 +427,15 @@ class _ExtractPerformer:
             lineno = self.info.lines.get_line_number(match.get_region()[0])
             scope = self.info.global_scope.get_inner_scope_for_line(lineno)
             self.info.check_new_name_not_hidden(scope)
+            if self.info.receiver and self.info.one_line:
+                # The new attribute cannot be hidden, but its receiver can.
+                names = _EnclosingNamesFinder.find_names(
+                    self.info.scope.parent.pyobject.get_ast(), *match.get_region()
+                )
+                if self.info.receiver in names:
+                    raise RefactoringError(
+                        f"Method receiver <{self.info.receiver}> is hidden."
+                    )
 
     @staticmethod
     def _is_assignment(region_match):
@@ -820,14 +830,15 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
             if cls_name in args:
                 # Not the name of the class: `cls` can be a subclass.
                 args.remove(cls_name)
-                prefix = cls_name + "."
+                self.info.receiver = cls_name
             elif self._extracting_staticmethod() or self._extracting_classmethod():
-                prefix = self.info.scope.parent.pyobject.get_name() + "."
+                self.info.receiver = self.info.scope.parent.pyobject.get_name()
             else:
                 self_name = self._get_self_name()
                 if self_name in args:
                     args.remove(self_name)
-                prefix = self_name + "."
+                self.info.receiver = self_name
+            prefix = self.info.receiver + "."
         return prefix
 
     def _get_comma_form(self, names):
