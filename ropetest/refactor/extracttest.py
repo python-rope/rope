@@ -890,6 +890,26 @@ class ExtractMethodTest(unittest.TestCase):
         with self.assertRaises(rope.base.exceptions.RefactoringError):
             self.do_extract_method(code, start, start + len("1 + 2"), "ext")
 
+    def test_extract_method_with_receiver_hidden_in_second_iterable(self):
+        code = dedent("""\
+            class Builder:
+                def build(self):
+                    return [self for item in [0] for self in range(1 + 2)]
+        """)
+        start = code.index("1 + 2")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_method(code, start, start + len("1 + 2"), "ext")
+
+    def test_extract_method_with_receiver_hidden_in_earlier_filter(self):
+        code = dedent("""\
+            class Builder:
+                def build(self):
+                    return [self for item in [0] if 1 + 2 for self in [1]]
+        """)
+        start = code.index("1 + 2")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_method(code, start, start + len("1 + 2"), "ext")
+
     def test_extract_method_with_receiver_hidden_in_similar_lambda(self):
         code = dedent("""\
             class Builder:
