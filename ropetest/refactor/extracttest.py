@@ -1,3 +1,4 @@
+import ast
 import unittest
 from pathlib import Path
 from textwrap import dedent
@@ -36,6 +37,81 @@ class ExtractMethodTest(unittest.TestCase):
     def _convert_line_range_to_offset(self, code, start, end):
         lines = rope.base.codeanalyze.SourceLinesAdapter(code)
         return lines.get_line_start(start), lines.get_line_end(end)
+
+    def _check_receiver(self, *cases, hidden, last=False):
+        module = testutils.create_module(self.project, "testmod")
+        for params, expression in cases:
+            with self.subTest(params=params, expression=expression):
+                code = dedent(f"""\
+                    class Builder:
+                        def build({params}):
+                            return {expression}
+                """)
+                module.write(code)
+                start = code.rindex("1 + 2") if last else code.index("1 + 2")
+                end = start + len("1 + 2")
+                method = extract.ExtractMethod(self.project, module, start, end)
+                if hidden:
+                    with self.assertRaises(rope.base.exceptions.RefactoringError):
+                        method.get_changes("ext")
+                    self.assertEqual(code, module.read())
+                else:
+                    changes = method.get_changes("ext")
+                    self.assertEqual(code, module.read())
+                    self.project.do(changes)
+                    receiver = params.partition(",")[0]
+                    edited = code[:start] + f"{receiver}.ext()" + code[end:]
+                    expected = edited + f"\n    def ext({receiver}):\n        return 1 + 2\n"
+                    self.assertEqual(
+                        ast.unparse(ast.parse(expected)),
+                        ast.unparse(ast.parse(module.read())),
+                    )
+
+    # For repeated expressions, change only which occurrence is selected.
+    _lambda_pair = "lambda self=1 + 2: self + (1 + 2)"
+    _list_pair = "[builder + (1 + 2) for builder in range(1 + 2)]"
+
+    def test_extract_method_receiver_hidden_in_lambda(self):
+        self._check_receiver(
+            ("self", "lambda self: self.amount + (1 + 2)"),
+            ("builder", "lambda builder: builder.amount + (1 + 2)"),
+            ("builder", "lambda a, builder, b: a + b + (1 + 2)"),
+            ("self, items", "list(map(lambda self: self.amount + (1 + 2), items))"),
+            ("self", self._lambda_pair),
+            hidden=True,
+            last=True,
+        )
+
+    def test_extract_method_receiver_visible_in_lambda(self):
+        self._check_receiver(
+            ("self", "lambda self, n=1 + 2: self.amount + n"),
+            ("builder", "lambda self: self.amount + (1 + 2)"),
+            ("self", "lambda ext: ext.amount + (1 + 2)"),
+            ("self, items", "list(map(lambda item: item.amount + (1 + 2), items))"),
+            ("self", self._lambda_pair),
+            hidden=False,
+        )
+
+    def test_extract_method_receiver_hidden_in_comprehension(self):
+        self._check_receiver(
+            ("self, items", "[self.amount + (1 + 2) for self in items]"),
+            ("builder, items", "[builder.amount + (1 + 2) for builder in items]"),
+            ("self, items", "[1 + 2 for self in items]"),
+            ("builder, items", "[i + (1 + 2) for i, builder in enumerate(items)]"),
+            ("builder", self._list_pair),
+            hidden=True,
+        )
+
+    def test_extract_method_receiver_visible_in_comprehension(self):
+        self._check_receiver(
+            ("self", "[self for self in range(1 + 2)]"),
+            ("builder, items", "[self.amount + (1 + 2) for self in items]"),
+            ("self, items", "[ext.amount + (1 + 2) for ext in items]"),
+            ("self, items", "[item.amount + (1 + 2) for item in items]"),
+            ("builder", self._list_pair),
+            hidden=False,
+            last=True,
+        )
 
     def test_simple_extract_function(self):
         code = dedent("""\
