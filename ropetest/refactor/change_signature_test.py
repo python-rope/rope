@@ -651,6 +651,37 @@ class ChangeSignatureTest(unittest.TestCase):
             self.mod.read(),
         )
 
+    def test_reordering_parameters_of_a_method_keeps_the_receiver(self):
+        self.mod.write(dedent("""\
+            class Arguments:
+                def __init__(self, args, scope):
+                    self.args = args
+                    self.scope = scope
+
+
+            def create_arguments(args, scope):
+                return Arguments(args, scope)
+        """))
+        signature = change_signature.ChangeSignature(
+            self.project, self.mod, self.mod.read().index("def __init__") + len("def ")
+        )
+        self.project.do(
+            signature.get_changes([change_signature.ArgumentReorderer([1, 0])])
+        )
+        self.assertEqual(
+            dedent("""\
+                class Arguments:
+                    def __init__(self, scope, args):
+                        self.args = args
+                        self.scope = scope
+
+
+                def create_arguments(args, scope):
+                    return Arguments(scope, args)
+            """),
+            self.mod.read(),
+        )
+
     def test_reordering_multi_line_function_headers(self):
         self.mod.write(dedent("""\
             def a_func(p1,

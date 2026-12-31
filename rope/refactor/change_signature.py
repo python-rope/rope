@@ -304,9 +304,13 @@ class ArgumentReorderer(_ArgumentChanger):
         self.autodef = autodef
 
     def change_definition_info(self, definition_info):
-        new_args = list(definition_info.args_with_defaults)
+        args = definition_info.args_with_defaults
+        # A method's receiver is bound by the call, not passed by the caller,
+        # so it is never part of the reordering.
+        offset = 1 if definition_info.is_method and args else 0
+        new_args = list(args)
         for new_index, index in enumerate(self.new_order):
-            new_args[new_index] = definition_info.args_with_defaults[index]
+            new_args[new_index + offset] = args[index + offset]
         seen_default = False
         for index, (arg, default) in enumerate(list(new_args)):
             if default is not None:
