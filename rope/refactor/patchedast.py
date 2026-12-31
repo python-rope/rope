@@ -1,12 +1,16 @@
 import collections
 import numbers
 import re
+import unicodedata
 import warnings
 from itertools import chain
 
 from rope.base import ast, codeanalyze, exceptions
 
 COMMA_IN_WITH_PATTERN = re.compile(r"\(.*?\)|(,)")
+# A run of characters that can make up a name: ASCII letters, digits and
+# underscores, and any non-ASCII character.
+NAME_PATTERN = re.compile(r"[\w\u0080-\U0010ffff]+")
 
 
 def get_patched_ast(source, sorted_children=False):
@@ -456,7 +460,7 @@ class _PatchingASTWalker:
         self._handle_for_loop_node(node, is_async=True)
 
     def _ImportFrom(self, node):
-        children = ["from"]
+        children = ["lazy", "from"] if getattr(node, "is_lazy", False) else ["from"]
         if node.level:
             children.extend("." * node.level)
         if node.module:
@@ -569,7 +573,8 @@ class _PatchingASTWalker:
         return self._handle(node, [node.body, "if", node.test, "else", node.orelse])
 
     def _Import(self, node):
-        children = ["import", *self._child_nodes(node.names, ",")]
+        children = ["lazy", "import"] if getattr(node, "is_lazy", False) else ["import"]
+        children.extend(self._child_nodes(node.names, ","))
         self._handle(node, children)
 
     def _keyword(self, node):
@@ -880,7 +885,7 @@ class _Source:
     def consume(self, token, skip_comment=True):
         try:
             while True:
-                new_offset = self.source.index(token, self.offset)
+                new_offset, end = self._find_token(token)
                 if self._good_token(token, new_offset) or not skip_comment:
                     break
                 else:
@@ -889,8 +894,22 @@ class _Source:
             raise MismatchedTokenError(
                 f"Token <{token}> at {self._get_location()} cannot be matched"
             )
-        self.offset = new_offset + len(token)
+        self.offset = end
         return (new_offset, self.offset)
+
+    def _find_token(self, token):
+        start = self.source.find(token, self.offset)
+        # Python keeps names in NFKC form, so a name written with, say, the
+        # micro sign or fullwidth letters is spelled differently in the AST.
+        if token.isidentifier():
+            stop = len(self.source) if start == -1 else start
+            if not self.source[self.offset : stop].isascii():
+                for match in NAME_PATTERN.finditer(self.source, self.offset, stop):
+                    if unicodedata.normalize("NFKC", match.group()) == token:
+                        return match.span()
+        if start == -1:
+            raise ValueError(f"{token!r} not found")
+        return start, start + len(token)
 
     def consume_joined_string(self, token):
         new_offset = self.source.index(token, self.offset)

@@ -490,7 +490,7 @@ if you select ``a * 2`` for method extraction and name the method
   class A(object):
 
       def f(self, a):
-          b = A.twice(a)
+          b = A.new_method(a)
 
       @classmethod
       def new_method(cls, a):
@@ -575,7 +575,7 @@ Rope can inline methods, too:
       var = 1
 
       def f(self, p):
-          result = self.var + pn
+          result = self.var + p
           return result
 
 
@@ -591,7 +591,7 @@ After inlining ``C.f()``, we'll have:
       var = 1
 
   c = C()
-  result = c.var + pn
+  result = c.var + 1
   x = result
 
 As another example we will inline a ``classmethod``:
@@ -623,7 +623,7 @@ instance in:
 
 .. code-block:: python
 
-  def f(p1=1, p2=1):
+  def f(p1=1, p2=2):
       pass
 
   f(3)
@@ -742,8 +742,8 @@ Stoppable Refactorings
 Some refactorings might take a long time to finish (based on the size of
 your project).  The ``get_changes()`` method of these refactorings take
 a parameter called ``task_handle``.  If you want to monitor or stop
-these refactoring you can pass a ``rope.refactor.taskhandle.TaskHandle``
-to this method.  See ``rope.refactor.taskhandle`` module for more
+these refactoring you can pass a ``rope.base.taskhandle.TaskHandle``
+to this method.  See ``rope.base.taskhandle`` module for more
 information.
 
 
@@ -1093,7 +1093,7 @@ Basic support for builtin types:
       #x.${codeassist}
   #a_list.pop().${codeassist}
 
-  a_dict = ['text': AClass()]
+  a_dict = {'text': AClass()}
   for key, value in a_dict.items():
       pass
       #key.${codeassist}
@@ -1228,7 +1228,7 @@ Builtin types can be handled in a limited way, too:
       result.append(A())
       return result
 
-  returned = f()
+  returned = f1()
   #returned[0].${codeassist}
 
 Test the the proposed completions after running this module.

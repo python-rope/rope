@@ -4,11 +4,22 @@ import io
 import re
 import tokenize
 
-from rope.base import codeanalyze
+from rope.base import builtins, codeanalyze, exceptions
+from rope.refactor import occurrences
 
 
 def get_indents(lines, lineno):
     return codeanalyze.count_line_indents(lines.get_line(lineno))
+
+
+def _split_form_feed(line):
+    """Split `line` after its leading form feeds
+
+    Python only counts the indentation after a form feed.
+    """
+    if "\f" in line and (match := re.match(r"\s*\f", line)):
+        return line[: match.end()], line[match.end() :]
+    return "", line
 
 
 def find_minimum_indents(source_code):
@@ -17,6 +28,7 @@ def find_minimum_indents(source_code):
     for line in lines:
         if line.strip() == "":
             continue
+        _, line = _split_form_feed(line)
         result = min(result, codeanalyze.count_line_indents(line))
     return result
 
@@ -24,17 +36,19 @@ def find_minimum_indents(source_code):
 def indent_lines(source_code, amount):
     if amount == 0:
         return source_code
-    lines = source_code.splitlines(True)
+    lines = codeanalyze.SourceLinesAdapter(source_code).get_lines_with_ends()
     result = []
     for line in lines:
         if line.strip() == "":
             result.append("\n")
             continue
+        prefix, line = _split_form_feed(line)
         if amount < 0:
             indents = codeanalyze.count_line_indents(line)
-            result.append(max(0, indents + amount) * " " + line.lstrip())
+            line = max(0, indents + amount) * " " + line.lstrip()
         else:
-            result.append(" " * amount + line)
+            line = " " * amount + line
+        result.append(prefix + line)
     return "".join(result)
 
 
@@ -106,7 +120,7 @@ def group_expression(source, start, end, expression):
         value = ast.parse(f"({expression}\n)", mode="eval").body
     except SyntaxError:
         return expression
-    code = _strip_trailing_comment(expression)
+    code = strip_trailing_comment(expression)
     if source[end:].split("\n", 1)[0].strip():
         expression = code
     # Most values can't be split by an operator, so skip the check for them.
@@ -150,11 +164,17 @@ _SELF_CONTAINED = (
 )
 
 
-def _strip_trailing_comment(expression):
+def strip_trailing_comment(expression):
+    """Remove a trailing comment without removing hashes inside strings."""
+    if "#" not in expression:
+        return expression
     code = f"({expression}\n)"
     tokens = tokenize.generate_tokens(io.StringIO(code).readline)
-    # The last one is the parenthesis added above.
-    *_, last, _ = (token for token in tokens if token.string.strip())
+    try:
+        # The last one is the parenthesis added above.
+        *_, last, _ = (token for token in tokens if token.string.strip())
+    except (tokenize.TokenError, SyntaxError):
+        return expression
     if last.type != tokenize.COMMENT:
         return expression
     return expression[: expression.rindex(last.string)].rstrip()
@@ -203,3 +223,65 @@ def _dump(source):
 
 def get_indent(project):
     return project.prefs.get("indent_size", 4)
+
+
+def check_new_name(pymodule, scope, name, replaced=None):
+    """Raise `RefactoringError` if `name` is already in use in `scope`
+
+    `name` is in use if it is defined in `scope`, or if defining it in
+    `scope` would shadow a name that is used there.  Uses of `replaced`
+    are ignored, because the refactoring replaces them with `name`.
+    Classes can override the names which they inherit.
+    """
+    pyname = _get_own_names(scope).get(name)
+    if pyname is not None and not isinstance(pyname, builtins.BuiltinName):
+        raise exceptions.RefactoringError(
+            f"Invalid refactoring target name. '{name}' is already defined"
+            " in the target scope."
+        )
+    # Methods do not see the names defined in their class body
+    if scope.get_kind() == "Class":
+        return
+    pyname = scope.lookup(name)
+    if pyname is None or occurrences.same_pyname(replaced, pyname):
+        return
+    start = pymodule.lines.get_line_start(scope.get_body_start())
+    end = pymodule.lines.get_line_end(scope.get_end())
+    finder = occurrences.create_finder(
+        pymodule.pycore.project, name, pyname, keywords=False
+    )
+    for occurrence in finder.find_occurrences(pymodule=pymodule):
+        if start <= occurrence.offset <= end:
+            raise exceptions.RefactoringError(
+                f"Invalid refactoring target name. '{name}' would shadow"
+                " a name used in the target scope."
+            )
+
+
+def check_name_not_hidden(scope, target_scope, name, names=None):
+    """Raise `RefactoringError` if `scope` cannot see `name` in `target_scope`
+
+    `target_scope` should be `scope` or one of the scopes around it, but not
+    a class.  `names` are the names defined in `scope`, if the refactoring
+    does not keep all of them.
+    """
+    if names is None:
+        names = _get_own_names(scope)
+    while scope is not target_scope:
+        if name in names:
+            raise exceptions.RefactoringError(
+                f"Invalid refactoring target name. '{name}' is already defined"
+                " in a scope which would use the new name."
+            )
+        scope = scope.parent
+        # The scopes in a class body do not see the names defined in it
+        while scope.get_kind() == "Class":
+            scope = scope.parent
+        names = scope.get_names()
+
+
+def _get_own_names(scope):
+    """Return the names of `scope` without those inherited by a class"""
+    if scope.get_kind() == "Class":
+        return scope.get_defined_names()
+    return scope.get_names()

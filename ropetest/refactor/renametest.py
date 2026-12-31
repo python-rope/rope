@@ -34,6 +34,20 @@ class RenameTestMixin:
 
 
 class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
+    @testutils.only_for_versions_higher("3.15")
+    def test_rename_method_on_item_from_unpacked_list_comprehension(self):
+        code = dedent("""\
+            class Item:
+                def label(self):
+                    pass
+
+            rows = [[Item()]]
+            flat = [*row for row in rows]
+            flat[0].label()
+        """)
+        refactored = self._local_rename(code, code.index("label"), "title")
+        self.assertEqual(code.replace("label", "title"), refactored)
+
     def test_local_variable_but_not_parameter(self):
         code = dedent("""\
             a = 10
@@ -227,7 +241,6 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
             refactored,
         )
 
-    @testutils.only_for_versions_higher("3.8")
     def test_renaming_inline_assignment(self):
         code = dedent("""\
             while a_var := next(foo):
@@ -1628,6 +1641,87 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
             mod1.read(),
         )
 
+    def test_rename_updates_exports_used_by_star_import(self):
+        source = testutils.create_module(self.project, "source")
+        source.write(dedent("""\
+            __all__ = ['old_name']
+            old_name = 1
+            label = "old_name"
+        """))
+        consumer = testutils.create_module(self.project, "consumer")
+        consumer.write(dedent("""\
+            from source import *
+            print(old_name)
+        """))
+
+        self._rename(source, source.read().index("old_name ="), "new_name")
+
+        self.assertEqual(
+            dedent("""\
+                __all__ = ['new_name']
+                new_name = 1
+                label = "old_name"
+            """),
+            source.read(),
+        )
+        self.assertEqual(
+            dedent("""\
+                from source import *
+                print(new_name)
+            """),
+            consumer.read(),
+        )
+
+    def test_rename_updates_only_exports_of_the_same_binding(self):
+        source = testutils.create_module(self.project, "source")
+        source.write("def old_name(): pass\n")
+        facade = testutils.create_module(self.project, "facade")
+        facade.write(dedent("""\
+            from source import old_name
+            __all__ = ("café", "old_name")
+        """))
+        other = testutils.create_module(self.project, "other")
+        original = dedent("""\
+            old_name = 0
+            __all__ = ["old_name"]
+        """)
+        other.write(original)
+
+        self._rename(source, source.read().index("old_name"), "new_name")
+
+        self.assertEqual(
+            dedent("""\
+                from source import new_name
+                __all__ = ("café", "new_name")
+            """),
+            facade.read(),
+        )
+        self.assertEqual(original, other.read())
+
+    def test_rename_updates_exports_of_names_from_outside_the_project(self):
+        code = dedent("""\
+            from os.path import join
+            __all__ = ["join"]
+            path = join("a", "b")
+        """)
+        refactored = self._local_rename(code, code.index("join"), "new_name")
+        self.assertEqual(
+            dedent("""\
+                from os.path import join as new_name
+                __all__ = ["new_name"]
+                path = new_name("a", "b")
+            """),
+            refactored,
+        )
+
+    def test_rename_updates_exports_only_once_with_docs(self):
+        code = dedent("""\
+            old_name = 1
+            __all__ = ["old_name"]
+        """)
+        refactored = self._local_rename(code, 0, "new_name", docs=True)
+        self.assertEqual(code.replace("old_name", "new_name"), refactored)
+
     def test_renaming_in_strings_and_comments(self):
         code = dedent("""\
             a_var = 1
@@ -1713,7 +1807,6 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
         refactored = self._local_rename(code, code.index("a_var") + 1, "new_var")
         self.assertEqual(code.replace("a_var", "new_var", 2), refactored)
 
-    @testutils.only_for_versions_higher("3.5")
     def test_renaming_in_generalized_dict_unpacking(self):
         code = dedent("""\
             a_var = {**{'stuff': 'can'}, **{'stuff': 'crayon'}}
@@ -2178,3 +2271,47 @@ class ImplicitInterfacesTest(unittest.TestCase):
             """),
             self.mod2.read(),
         )
+
+
+class RenameWithFormFeedTest(RenameTestMixin, unittest.TestCase):
+    """`str.splitlines()` splits at more characters than Python does"""
+
+    def setUp(self):
+        super().setUp()
+        self.mod = testutils.create_module(self.project, "mod")
+
+    def _assert_renamed(self, code):
+        self.mod.write(code)
+        self._rename(self.mod, code.index("old"), "renamed")
+        self.assertEqual(code.replace("old", "renamed"), self.mod.read())
+
+    def test_form_feed(self):
+        for code in [
+            "\x0c\nold = 1\nprint(old)\n",
+            "import os\n\x0c\nold = 1\n\x0c\n\x0c\nprint('é', old, old)\n",
+            "x = 1\n\x0cold = 1\n\x0c\x0cprint(old)\n",
+            "\x0c\ndef old():\n    pass\n\x0c\nold()\n",
+            "class C:\n\x0c\n    def old(self):\n        pass\n\x0c\nC().old()\n",
+            "\x0c\nold = 1\nprint(f'é{old}', f'{old=}')\n",
+        ]:
+            with self.subTest(code=code):
+                self._assert_renamed(code)
+
+    def test_line_separators_in_strings_and_comments(self):
+        for char in "\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029":
+            for code in [
+                f"# a{char}b\nold = 1\nprint(old)\n",
+                f"x = 'a{char}b'\nold = 1\nprint(old)\n",
+                f"x = '''a{char}\n{char}b'''\nold = 1\nprint(old)\n",
+            ]:
+                with self.subTest(code=code):
+                    self._assert_renamed(code)
+
+    def test_form_feed_with_other_newlines(self):
+        for newline in [b"\r\n", b"\r"]:
+            with self.subTest(newline=newline):
+                mod = testutils.create_module(self.project, f"mod{len(newline)}")
+                code = b"x = 1\n\x0c\nold = 1\nprint(old)\n".replace(b"\n", newline)
+                mod.pathlib.write_bytes(code)
+                self._rename(mod, mod.read().index("old"), "renamed")
+                self.assertEqual(code.replace(b"old", b"renamed"), mod.read_bytes())
