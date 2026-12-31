@@ -321,6 +321,23 @@ class PyCoreTest(unittest.TestCase):
         self.assertEqual(module, self.project.find_module("tools_ns"))
         self.assertIsNone(self.project.find_module("tools_ns.worker"))
 
+    def test_module_alongside_a_test_directory_still_owns_its_name(self):
+        namespace = self.project.root.create_folder("tools_ns")
+        testutils.create_module(self.project, "worker", namespace)
+        tests = self.project.root.create_folder("tests")
+        testutils.create_module(self.project, "tools_ns", tests)
+        tests.create_folder("tools_ns")
+        self.assertIsNone(self.project.find_module("tools_ns.worker"))
+
+    def test_root_namespace_does_not_extend_a_regular_package(self):
+        namespace = self.project.root.create_folder("tools_ns")
+        testutils.create_module(self.project, "worker", namespace)
+        tests = self.project.root.create_folder("tests")
+        testutils.create_module(self.project, "conftest", tests)
+        package = testutils.create_package(self.project, "tools_ns", tests)
+        self.assertEqual(package, self.project.find_module("tools_ns"))
+        self.assertIsNone(self.project.find_module("tools_ns.worker"))
+
     def test_root_namespace_does_not_expose_unrelated_directories(self):
         self.project.root.create_folder("data_only").create_file("readme.txt")
         src = self.project.root.create_folder("src")

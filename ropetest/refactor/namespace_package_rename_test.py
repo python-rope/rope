@@ -4,6 +4,8 @@ import unittest
 from pathlib import Path
 from textwrap import dedent
 
+from rope.refactor.importutils import ImportOrganizer
+from rope.refactor.move import MoveModule
 from rope.refactor.rename import Rename
 from ropetest import testutils
 
@@ -94,6 +96,66 @@ class NamespacePackageRenameTest(unittest.TestCase):
         self.assertEqual(2, base.read().count("def split_words("))
         self.assertEqual(2, caller.read().count(".split_words("))
         self._run("client.run", "['one', 'two']\n['three']\n")
+
+    def _create_namespace_caller(self, source):
+        self._file("main/base.py", "def f(a, b=1): return a\n")
+        return self._file("client/run.py", dedent(source))
+
+    def test_absolute_namespace_imports_are_not_shortened(self):
+        caller = self._create_namespace_caller(
+            """\
+            import main.base
+            import main.base as alias
+            from main.base import f
+
+            print(main.base.f(1), alias.f(2), f(3))
+            """
+        )
+        organizer = ImportOrganizer(self.project)
+        self.assertIsNone(organizer.relatives_to_absolutes(caller))
+        self._run("client.run", "1 2 3\n")
+
+    def test_froms_to_imports_preserves_namespace_prefix(self):
+        caller = self._create_namespace_caller(
+            """\
+            from main.base import f
+
+            print(f(1))
+            """
+        )
+        self.project.do(ImportOrganizer(self.project).froms_to_imports(caller))
+        self.assertIn("import main.base", caller.read())
+        self.assertIn("main.base.f(1)", caller.read())
+        self._run("client.run", "1\n")
+
+    def test_moving_caller_preserves_absolute_namespace_import(self):
+        caller = self._create_namespace_caller(
+            """\
+            from main.base import f
+
+            print(f(1))
+            """
+        )
+        destination = self.project.root.create_folder("other")
+        self.project.do(MoveModule(self.project, caller).get_changes(destination))
+        self.assertIn("from main.base import f", destination.get_child("run.py").read())
+        self._run("other.run", "1\n")
+
+    def test_mirrored_test_tree_does_not_hide_namespace_from_rename(self):
+        caller = self._create_namespace_caller(
+            """\
+            from main.base import f
+
+            print(f(1))
+            """
+        )
+        self._file("tests/conftest.py", "")
+        self._file("tests/main/test_base.py", "")
+        base = self.project.get_file("main/base.py")
+        rename = Rename(self.project, base, base.read().index("f("))
+        self.project.do(rename.get_changes("renamed"))
+        self.assertIn("from main.base import renamed", caller.read())
+        self._run("client.run", "1\n")
 
     def test_namespace_directory_rename_preserves_saved_module_value(self):
         foreign = dedent("""\

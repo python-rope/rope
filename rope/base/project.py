@@ -263,12 +263,15 @@ class Project(_Project):
             if module is not None:
                 return module
         other_folders = self.get_python_path_folders()
-        if folder is not None:
-            other_folders.append(folder)
         for src in other_folders:
             module = _find_module_in_folder(src, modname)
             if module is not None:
                 return module
+        if folder is not None:
+            module = _find_module_in_folder(folder, modname)
+            if module is not None:
+                return module
+            other_folders.append(folder)
 
         # With only main/base.py and tests/test.py, source discovery finds
         # main and tests but not their parent. Keep unqualified imports working
@@ -286,8 +289,7 @@ class Project(_Project):
         # A real module or package found earlier owns that name even if it
         # does not contain the requested child.
         if dot and any(
-            _find_module_in_folder(src, top) is not None
-            for src in source_folders + other_folders
+            _owns_module_name(src, top) for src in source_folders + other_folders
         ):
             return None
         return module
@@ -507,6 +509,18 @@ def _realpath(path: str) -> str:
             path = "/cygdrive/" + path[0] + path[2:]
         return os.path.abspath(os.path.expanduser(path))
     return os.path.realpath(os.path.abspath(os.path.expanduser(path)))
+
+
+def _owns_module_name(folder: Folder, name: str) -> bool:
+    # A namespace directory (e.g. tests/main) can coexist with other
+    # portions of the same namespace, or even a main.py in this folder.
+    filename = name + ".py"
+    if folder.has_child(filename) and not folder.get_child(filename).is_folder():
+        return True
+    if not folder.has_child(name):
+        return False
+    candidate = folder.get_child(name)
+    return candidate.is_folder() and candidate.has_child("__init__.py")
 
 
 def _find_module_in_folder(folder: Folder, modname: str) -> Optional[Resource]:
