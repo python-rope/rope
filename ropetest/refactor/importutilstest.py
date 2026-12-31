@@ -1,5 +1,5 @@
 import unittest
-from textwrap import dedent
+from textwrap import dedent, indent
 
 from rope.base.prefs import (
     DEFAULT_IMPORT_STYLE,
@@ -696,6 +696,54 @@ class ImportUtilsTest(unittest.TestCase):
             class A:
                 pkg1 = 1
         """)
+
+    def test_not_removing_import_used_as_base_after_its_name_may_be_bound(self):
+        for statements in (
+            "if 0:\n    json = None",
+            "for json in ():\n    pass",
+            "while 0:\n    json = None",
+            "with a:\n    b\n    json = None",
+            "try:\n    1/1\nexcept Exception:\n    json = None",
+            "try:\n    1/0\nexcept Exception as json:\n    pass",
+            "json = 1\ndel json",
+            "if 1:\n    json: int",
+        ):
+            for use in (
+                "class B(json.JSONEncoder): pass",
+                "@json.x\nclass B: pass",
+                "x = json",
+            ):
+                body = indent(f"{statements}\n{use}\n", "    ")
+                self._assert_import_is_kept(f"import json\nclass A:\n{body}")
+
+    def test_not_removing_import_used_after_a_pattern_with_its_name(self):
+        for pattern in ("json", "[*json]", "{**json}", "int() as json"):
+            self._assert_import_is_kept(f"""\
+                import json
+                class A:
+                    match a:
+                        case {pattern}: pass
+                    x = json
+            """)
+
+    def test_not_removing_import_used_after_a_nested_annotation(self):
+        self._assert_import_is_kept("""\
+            from datetime import date
+            class A:
+                if 1:
+                    date: date
+                end: date
+        """)
+
+    def test_removing_import_replaced_before_it_is_used(self):
+        for statement in ("json = 1", "def json(): pass", "class json: pass"):
+            with self.subTest(statement=statement):
+                rest = f"class A:\n    {statement}\n    x = json\n"
+                self.mod.write(f"import json\n{rest}")
+                pymod = self.project.get_pymodule(self.mod)
+                module_with_imports = self.import_tools.module_imports(pymod)
+                module_with_imports.remove_unused_imports()
+                self.assertEqual(rest, module_with_imports.get_changed_source())
 
     def test_removing_import_replaced_by_default_value(self):
         self.mod.write(dedent("""\

@@ -398,6 +398,9 @@ def _count_blank_lines(get_line, start, end, step=1):
     return count
 
 
+_DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+
 class _OneTimeSelector:
     def __init__(self, names):
         self.names = names
@@ -422,17 +425,55 @@ class _OneTimeSelector:
         return False
 
 
+def _walk_scope(node):
+    """Walk `node` without the bodies of the functions and classes in it"""
+    yield node
+    if not isinstance(node, _DEFINITIONS):
+        for child in ast.iter_child_nodes(node):
+            yield from _walk_scope(child)
+
+
 def _get_bound_names(node):
-    """Find the names that running `node` binds in its own scope, except imports"""
-    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-        yield node.name
-        return
-    if isinstance(node, ast.AnnAssign) and node.value is None:
-        return
-    if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
-        yield node.id
-    for child in ast.iter_child_nodes(node):
-        yield from _get_bound_names(child)
+    """Find the names that `node` can bind in its own scope, except imports"""
+    annotations = _get_annotated_names(node)
+    for child in _walk_scope(node):
+        if isinstance(child, _DEFINITIONS):
+            yield child.name
+        elif isinstance(child, ast.Name) and isinstance(child.ctx, ast.Store):
+            if child not in annotations:
+                yield child.id
+        else:
+            # ``except E as name`` and the patterns of ``match``
+            for field in ("name", "rest"):
+                name = getattr(child, field, None)
+                if isinstance(name, str) and not isinstance(child, ast.alias):
+                    yield name
+
+
+def _get_annotated_names(node):
+    """Find the names in `node` with an annotation but without a value
+
+    Such an annotation does not bind the name.
+    """
+    return [
+        child.target
+        for child in _walk_scope(node)
+        if isinstance(child, ast.AnnAssign)
+        and child.value is None
+        and isinstance(child.target, ast.Name)
+    ]
+
+
+def _get_deleted_names(node):
+    for child in _walk_scope(node):
+        if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Del):
+            yield child.id
+
+
+def _is_compound(statement):
+    """Whether `statement` has blocks that may not run, or only partly"""
+    has_blocks = hasattr(statement, "body") or hasattr(statement, "cases")
+    return has_blocks and not isinstance(statement, _DEFINITIONS)
 
 
 class _UnboundNameFinder(ast.RopeNodeVisitor):
@@ -440,7 +481,7 @@ class _UnboundNameFinder(ast.RopeNodeVisitor):
 
     def __init__(self, pyobject):
         self.pyobject = pyobject
-        # Names of this scope that are not bound yet at the current statement
+        # Names of this scope that may not be bound at the current statement
         self.later_names = set()
 
     def _visit_statements(self, statements):
@@ -449,15 +490,14 @@ class _UnboundNameFinder(ast.RopeNodeVisitor):
         In ``date: date`` or ``json = json`` the second name is not the one of
         this scope, because that one does not exist yet.
         """
-        bound_names = [set(_get_bound_names(statement)) for statement in statements]
-        self.later_names.update(*bound_names)
         for statement in statements:
-            if isinstance(statement, ast.AnnAssign):
-                # Without a value, an annotation does not bind the name
-                self.later_names.update(_get_bound_names(statement.target))
-        for statement, names in zip(statements, bound_names):
+            self.later_names.update(_get_bound_names(statement))
+            self.later_names.update(name.id for name in _get_annotated_names(statement))
+        for statement in statements:
             self.visit(statement)
-            self.later_names -= names
+            if not _is_compound(statement):
+                self.later_names.difference_update(_get_bound_names(statement))
+            self.later_names.update(_get_deleted_names(statement))
 
     def _visit_child_scope(self, node):
         pyobject = (
