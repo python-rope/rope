@@ -725,6 +725,14 @@ class _InlineFunctionCallsForModuleHandle:
             scope.get_names(),
             returns=returns,
         )
+        # The body goes above the line: that is outside the loop or branch.
+        if definition.strip() and re.match(
+            r"\s*(while|elif)\b", self.source[line_start:]
+        ):
+            raise exceptions.RefactoringError(
+                "Cannot inline a function with statements into a"
+                " `while` or `elif` condition."
+            )
 
         end = min(line_end + 1, len(self.source))
         change_collector.add_change(
