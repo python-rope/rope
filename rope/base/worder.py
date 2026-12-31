@@ -340,9 +340,11 @@ class _RealFinder:
         except ValueError:
             return False
         line_start = self._get_line_start(last_import)
-        return (
-            self._find_import_end(last_import + 7) >= offset
-            and not self.code[line_start:last_import].strip()
+        import_end = last_import + len("import ")
+        prefix = self.code[line_start:import_end].split()
+        return self._find_import_end(import_end) >= offset and prefix in (
+            ["import"],
+            ["lazy", "import"],
         )
 
     def is_from_statement(self, offset):
@@ -360,8 +362,8 @@ class _RealFinder:
             return False
         stmt_start = self._find_primary_start(offset)
         line_start = self._get_line_start(stmt_start)
-        prev_word = self.code[line_start:stmt_start].strip()
-        return prev_word == "from"
+        prefix = self.code[line_start:stmt_start].split()
+        return prefix in (["from"], ["lazy", "from"])
 
     def is_import_statement_aliased_module(self, offset):
         if not self.is_import_statement(offset):

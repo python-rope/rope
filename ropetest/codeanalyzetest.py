@@ -344,6 +344,7 @@ class WordRangeFinderTest(unittest.TestCase):
             "def f():\n    # import mod\n    pass\n",
             'def f():\n    s = "import mod"\n',
             "def f():\n    my_import = mod\n",
+            "lazyimport = mod\n",
         ]
         for code in non_import_cases:
             with self.subTest(code=code):
