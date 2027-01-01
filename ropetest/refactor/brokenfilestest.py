@@ -78,7 +78,48 @@ class BrokenFilesTest(unittest.TestCase):
     def test_generate_from_broken_module(self):
         goal = testutils.create_module(self.project, "goal")
         for kind in ["function", "class", "variable", "module", "package"]:
+            for goal_resource in [None, goal]:
+                for offset in [0, BROKEN.index("keep")]:
+                    with self.subTest(kind=kind, goal=goal_resource, offset=offset):
+                        with self.assertRaises(exceptions.ModuleSyntaxError):
+                            create_generate(
+                                kind, self.project, self.broken, offset, goal_resource
+                            ).get_changes()
+
+    def test_generate_into_broken_goal_module(self):
+        code = "new()\n"
+        source = testutils.create_module(self.project, "source")
+        source.write(code)
+        for kind in ["class", "variable"]:
             with self.subTest(kind=kind):
-                generator = create_generate(kind, self.project, self.broken, 0, goal)
+                generator = create_generate(
+                    kind, self.project, source, code.index("new"), self.broken
+                )
                 with self.assertRaises(exceptions.ModuleSyntaxError):
                     generator.get_changes()
+
+    def test_generate_attribute_of_broken_module(self):
+        code = "import broken\nbroken.new()\n"
+        source = testutils.create_module(self.project, "source")
+        source.write(code)
+        for kind in ["function", "class", "variable"]:
+            with self.subTest(kind=kind):
+                generator = create_generate(
+                    kind, self.project, source, code.index("new")
+                )
+                with self.assertRaises(exceptions.ModuleSyntaxError):
+                    generator.get_changes()
+
+    def test_generate_module_in_package_with_broken_init(self):
+        code = "import pkg\npkg.new\n"
+        pkg = testutils.create_package(self.project, "pkg")
+        init = pkg.get_child("__init__.py")
+        init.write(BROKEN)
+        source = testutils.create_module(self.project, "source")
+        source.write(code)
+        generator = create_generate("module", self.project, source, code.index("new"))
+
+        self.project.do(generator.get_changes())
+
+        self.assertTrue(pkg.has_child("new.py"))
+        self.assertEqual(BROKEN, init.read())

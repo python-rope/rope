@@ -98,13 +98,17 @@ class _Generate:
             )
 
     def get_changes(self):
+        resource = self.info.get_insertion_resource()
+        # With ignored syntax errors, the insertion offsets would be computed
+        # in an empty module and damage the real file.
+        self.project.get_pymodule(resource, force_errors=True)
+
         changes = change.ChangeSet(f"Generate {self._get_element_kind()} <{self.name}>")
         indents = self.info.get_scope_indents()
         blanks = self.info.get_blank_lines()
         base_definition = sourceutils.fix_indentation(self._get_element(), indents)
         definition = "\n" * blanks[0] + base_definition + "\n" * blanks[1]
 
-        resource = self.info.get_insertion_resource()
         start, end = self.info.get_insertion_offsets()
 
         collector = codeanalyze.ChangeCollector(resource.read())
@@ -240,7 +244,9 @@ class _GenerationInfo:
         self.resource = resource
         self.offset = offset
         self.goal_resource = goal_resource
-        self.source_pymodule = self.pycore.project.get_pymodule(resource)
+        self.source_pymodule = self.pycore.project.get_pymodule(
+            resource, force_errors=True
+        )
         finder = evaluate.ScopeNameFinder(self.source_pymodule)
         self.primary, self.pyname = finder.get_primary_and_pyname_at(offset)
         self._init_fields()
