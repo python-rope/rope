@@ -46,6 +46,18 @@ class SourceLinesAdapterTest(unittest.TestCase):
         to_lines = SourceLinesAdapter("line1")
         self.assertEqual(1, to_lines.get_line_number(5))
 
+    def test_source_lines_get_lines_with_ends(self):
+        separators = "a\x0b\x1c\x1d\x1e\x85\u2028\u2029b\r\n"
+        for source, expected in [
+            ("", []),
+            ("line1", ["line1"]),
+            ("line1\n\nline3\n", ["line1\n", "\n", "line3\n"]),
+            ("\x0c\n" + separators, ["\x0c\n", separators]),
+        ]:
+            with self.subTest(source=source):
+                to_lines = SourceLinesAdapter(source)
+                self.assertEqual(expected, to_lines.get_lines_with_ends())
+
 
 class WordRangeFinderTest(unittest.TestCase):
     def _find_primary(self, code, offset):
@@ -300,6 +312,14 @@ class WordRangeFinderTest(unittest.TestCase):
 
             result = a.b.c.d.f()
 
+            def import_later():
+
+                import lazy
+                       +++++
+                import lazy as lz
+                       +++++++++++
+                from a.b import c
+
         """))
         word_finder = worder.Worder(code)
         self.assert_equal_annotation(
@@ -307,6 +327,28 @@ class WordRangeFinderTest(unittest.TestCase):
             annotations,
             self._make_offset_annotation(code, word_finder.is_import_statement),
         )
+
+    def test_is_import_statement_indented_and_edge_cases(self):
+        indented_cases = [
+            "def f():\n\timport mod\n",
+            "def f():\n    if cond:\n        import mod\n",
+            "def f():\n    import other, \\\n        mod as m\n",
+            "def f():\n    a = 1; import mod\n",
+        ]
+        for code in indented_cases:
+            with self.subTest(code=code):
+                word_finder = worder.Worder(code)
+                self.assertTrue(word_finder.is_import_statement(code.rindex("mod")))
+
+        non_import_cases = [
+            "def f():\n    # import mod\n    pass\n",
+            'def f():\n    s = "import mod"\n',
+            "def f():\n    my_import = mod\n",
+        ]
+        for code in non_import_cases:
+            with self.subTest(code=code):
+                word_finder = worder.Worder(code)
+                self.assertFalse(word_finder.is_import_statement(code.rindex("mod")))
 
     def test_is_import_statement_finding(self):
         code = dedent("""\
@@ -516,6 +558,10 @@ class WordRangeFinderTest(unittest.TestCase):
                +++++            +++++
             result = a.b.c.d.f()
 
+            def import_later():
+
+                import lazy as lz
+                       ++++
         """))
         word_finder = worder.Worder(code)
         self.assert_equal_annotation(

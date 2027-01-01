@@ -171,7 +171,7 @@ class ModuleImports:
             return stmt.get_old_location()[0]
 
     def _remove_imports(self, imports):
-        lines = self.pymodule.source_code.splitlines(True)
+        lines = self.pymodule.lines.get_lines_with_ends()
         after_removing = []
         first_import_line = self._first_import_line()
         last_index = 0
@@ -188,7 +188,7 @@ class ModuleImports:
         return after_removing
 
     def _rewrite_imports(self, imports):
-        lines = self.pymodule.source_code.splitlines(True)
+        lines = self.pymodule.lines.get_lines_with_ends()
         after_rewriting = []
         last_index = 0
         for stmt in imports:
@@ -203,8 +203,10 @@ class ModuleImports:
     def _first_non_blank_line(self, lines, lineno):
         return lineno + _count_blank_lines(lines.__getitem__, lineno, len(lines))
 
-    def add_import(self, import_info):
-        visitor = actions.AddingVisitor(self.project, [import_info])
+    def add_import(self, import_info, *, match_lazy_status=False):
+        visitor = actions.AddingVisitor(
+            self.project, [import_info], match_lazy_status=match_lazy_status
+        )
         for import_statement in self.imports:
             if import_statement.accept(visitor):
                 break
@@ -243,7 +245,9 @@ class ModuleImports:
     def remove_duplicates(self):
         added_imports = []
         for import_stmt in self.imports:
-            visitor = actions.AddingVisitor(self.project, [import_stmt.import_info])
+            visitor = actions.AddingVisitor(
+                self.project, [import_stmt.import_info], match_lazy_status=True
+            )
             for added_import in added_imports:
                 if added_import.accept(visitor):
                     import_stmt.empty_import()
@@ -258,13 +262,10 @@ class ModuleImports:
                 continue
             if len(import_info.names_and_aliases) > 1:
                 for name_and_alias in import_info.names_and_aliases:
-                    if hasattr(import_info, "module_name"):
-                        new_import = importinfo.FromImport(
-                            import_info.module_name, import_info.level, [name_and_alias]
-                        )
-                    else:
-                        new_import = importinfo.NormalImport([name_and_alias])
-                    self.add_import(new_import)
+                    self.add_import(
+                        import_info._with_names([name_and_alias]),
+                        match_lazy_status=True,
+                    )
                 import_stmt.empty_import()
 
     def get_relative_to_absolute_list(self):
@@ -448,16 +449,30 @@ class _UnboundNameFinder(ast.RopeNodeVisitor):
             if argument is not None:
                 self._visit_annotation(argument.annotation)
         self._visit_annotation(node.returns)
+        self._visit_type_params(node)
         self._visit_child_scope(node)
 
     _AsyncFunctionDef = _FunctionDef
 
     def _ClassDef(self, node):
+        self._visit_type_params(node)
         self._visit_child_scope(node)
 
     def _AnnAssign(self, node):
         self._visit_annotation(node.annotation)
         self.generic_visit(node)
+
+    def _TypeAlias(self, node):
+        self._visit_type_params(node)
+        self._visit_annotation(node.value)
+        self.generic_visit(node)
+
+    def _visit_type_params(self, node):
+        # PEP 695 bounds, constraints and (PEP 696) defaults are
+        # annotation expressions, so they may be quoted, too.
+        for type_param in getattr(node, "type_params", []):
+            self._visit_annotation(getattr(type_param, "bound", None))
+            self._visit_annotation(getattr(type_param, "default_value", None))
 
     def _visit_annotation(self, node):
         if node is None:
@@ -597,7 +612,10 @@ class _GlobalImportFinder:
     def visit_import(self, node, end_line):
         start_line = node.lineno
         import_statement = importinfo.ImportStatement(
-            importinfo.NormalImport(self._get_names(node.names)),
+            importinfo.NormalImport(
+                self._get_names(node.names),
+                is_lazy=bool(getattr(node, "is_lazy", False)),
+            ),
             start_line,
             end_line,
             self._get_text(start_line, end_line),
@@ -628,6 +646,7 @@ class _GlobalImportFinder:
             node.module or "",
             level,
             self._get_names(node.names),
+            is_lazy=bool(getattr(node, "is_lazy", False)),
         )
         start_line = node.lineno
         self.imports.append(

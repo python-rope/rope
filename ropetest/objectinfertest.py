@@ -348,6 +348,30 @@ class ObjectInferTest(unittest.TestCase):
         a_var = mod["a_var"].get_object()
         self.assertEqual(c_class, a_var.get_type())
 
+    @testutils.only_for_versions_higher("3.15")
+    def test_unpacked_list_comprehension(self):
+        code = dedent("""\
+            class Item:
+                pass
+            rows = [[Item()]]
+            flattened = [*row for row in rows]
+            item = flattened[0]
+        """)
+        mod = libutils.get_string_module(self.project, code)
+        self.assertEqual(mod["Item"].get_object(), mod["item"].get_object().get_type())
+
+    @testutils.only_for_versions_higher("3.15")
+    def test_unpacked_generator_expression(self):
+        code = dedent("""\
+            class Item:
+                pass
+            rows = [(Item(),)]
+            flattened = (*row for row in rows)
+            item = list(flattened)[0]
+        """)
+        mod = libutils.get_string_module(self.project, code)
+        self.assertEqual(mod["Item"].get_object(), mod["item"].get_object().get_type())
+
     def test_list_comprehensions_and_loop_var(self):
         code = dedent("""\
             class C(object):

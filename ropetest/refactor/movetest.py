@@ -801,6 +801,77 @@ class MoveRefactoringTest(unittest.TestCase):
             print(pkg2.pkg3.pkg4.origin_module_in_pkg)""")
         self.assertEqual(expected, self.mod1.read())
 
+    def test_moving_module_with_local_import(self) -> None:
+        self.mod1.write(dedent("""\
+            def use_mod2():
+                import mod2
+
+
+            VALUE = 42
+        """))
+        self.mod2.write(dedent("""\
+            from mod1 import VALUE
+        """))
+        self._move(self.mod2, None, self.destination_pkg_root)
+        self.assertIsNotNone(self.project.find_module("destination_pkg_root.mod2"))
+        expected = dedent("""\
+            def use_mod2():
+                import destination_pkg_root.mod2
+
+
+            VALUE = 42
+        """)
+        self.assertEqual(expected, self.mod1.read())
+
+    def test_moving_module_with_local_aliased_import(self) -> None:
+        self.mod1.write(dedent("""\
+            def use_mod2():
+                import mod2 as m2
+                return m2.do()
+        """))
+        self.mod2.write(dedent("""\
+            def do():
+                return 42
+        """))
+        self._move(self.mod2, None, self.destination_pkg_root)
+        self.assertIsNotNone(self.project.find_module("destination_pkg_root.mod2"))
+        expected = dedent("""\
+            def use_mod2():
+                import destination_pkg_root.mod2 as m2
+                return m2.do()
+        """)
+        self.assertEqual(expected, self.mod1.read())
+
+    def test_moving_package_module_with_local_import(self) -> None:
+        pkg2 = testutils.create_package(self.project, "pkg2")
+        pkg3 = testutils.create_package(self.project, "pkg3", pkg2)
+        pkg4 = testutils.create_package(self.project, "pkg4", pkg3)
+        self.mod1.write(dedent("""\
+            def import_bare():
+                import pkg.mod4
+
+
+            def import_aliased():
+                import pkg.mod4 as m4
+                return m4.do()
+        """))
+        self.mod4.write(dedent("""\
+            def do():
+                return 7
+        """))
+        self._move(self.mod4, None, pkg4)
+        self.assertIsNotNone(self.project.find_module("pkg2.pkg3.pkg4.mod4"))
+        expected = dedent("""\
+            def import_bare():
+                import pkg2.pkg3.pkg4.mod4
+
+
+            def import_aliased():
+                import pkg2.pkg3.pkg4.mod4 as m4
+                return m4.do()
+        """)
+        self.assertEqual(expected, self.mod1.read())
+
     def test_moving_module_referenced_by_relative_import(self) -> None:
         self.mod4.write(dedent("""\
             from .mod5 import a
@@ -813,6 +884,73 @@ class MoveRefactoringTest(unittest.TestCase):
             print(a)
         """)
         self.assertEqual(expected, self.mod4.read())
+
+    @testutils.only_for("3.15")
+    def test_moving_module_with_lazy_import(self) -> None:
+        self.origin_module.write(dedent("""\
+            lazy import pkg.mod4
+            print(pkg.mod4)
+        """))
+        self._move(self.mod4, None, self.destination_pkg_root)
+        self.assertEqual(
+            dedent("""\
+                lazy import destination_pkg_root.mod4
+                print(destination_pkg_root.mod4)
+            """),
+            self.origin_module.read(),
+        )
+
+    @testutils.only_for("3.15")
+    def test_moving_module_with_lazy_from_import(self) -> None:
+        self.origin_module.write(dedent("""\
+            lazy from pkg import mod4, mod5
+            print(mod4, mod5)
+        """))
+        self._move(self.mod4, None, self.destination_pkg_root)
+        self.assertEqual(
+            dedent("""\
+                lazy from pkg import mod5
+                lazy from destination_pkg_root import mod4
+                print(mod4, mod5)
+            """),
+            self.origin_module.read(),
+        )
+
+    @testutils.only_for("3.15")
+    def test_moving_module_with_lazy_from_import_next_to_eager_import(self) -> None:
+        testutils.create_module(self.project, "other", self.destination_pkg_root)
+        self.origin_module.write(dedent("""\
+            from destination_pkg_root import other
+            lazy from pkg import mod4
+            print(other, mod4)
+        """))
+        self._move(self.mod4, None, self.destination_pkg_root)
+        self.assertEqual(
+            dedent("""\
+                from destination_pkg_root import other
+                lazy from destination_pkg_root import mod4
+                print(other, mod4)
+            """),
+            self.origin_module.read(),
+        )
+
+    @testutils.only_for("3.15")
+    def test_moving_module_with_lazy_import_of_member(self) -> None:
+        self.mod4.write("mod4 = 1\n")
+        self.origin_module.write(dedent("""\
+            import pkg
+            lazy from pkg.mod4 import mod4
+            print(pkg, mod4)
+        """))
+        self._move(self.mod4, None, self.destination_pkg_root)
+        self.assertEqual(
+            dedent("""\
+                import pkg
+                lazy from destination_pkg_root.mod4 import mod4
+                print(pkg, mod4)
+            """),
+            self.origin_module.read(),
+        )
 
     def test_moving_package_with_from_and_normal_imports(self) -> None:
         code = dedent("""\

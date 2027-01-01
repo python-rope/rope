@@ -320,6 +320,67 @@ class ImportUtilsTest(unittest.TestCase):
         imports.remove_unused_imports()
         self.assertEqual(source, imports.get_changed_source())
 
+    @testutils.only_for_versions_higher("3.12")
+    def test_imports_used_in_type_alias_and_type_param_string_annotations(self):
+        annotations = [
+            'type T = "mod1.Baz"\n',
+            'type T = list["mod1.Baz"]\n',
+            'type T = "list[mod1.Baz]"\n',
+            "type T = mod1.Baz\n",
+            'class C:\n    type T = "mod1.Baz"\n',
+            'def f():\n    type T = "mod1.Baz"\n',
+            'type T[X: "mod1.Baz"] = list[X]\n',
+            'type T[X: ("mod1.Baz", int)] = list[X]\n',
+            'def f[X: "mod1.Baz"](x: X):\n    pass\n',
+            'async def f[X: "mod1.Baz"](x: X):\n    pass\n',
+            'class C[X: "mod1.Baz"]:\n    pass\n',
+        ]
+        for annotation in annotations:
+            with self.subTest(annotation=annotation):
+                source = "from pkg1 import mod1\n\n" + annotation
+                self.mod.write(source)
+                pymod = self.project.get_module("mod")
+                imports = self.import_tools.module_imports(pymod)
+                imports.remove_unused_imports()
+                self.assertEqual(source, imports.get_changed_source())
+
+    @testutils.only_for_versions_higher("3.13")
+    def test_imports_used_in_type_param_default_string_annotations(self):
+        annotations = [
+            'type T[X = "mod1.Baz"] = list[X]\n',
+            'def f[X = "mod1.Baz"](x: X):\n    pass\n',
+            'class C[X = "mod1.Baz"]:\n    pass\n',
+        ]
+        for annotation in annotations:
+            with self.subTest(annotation=annotation):
+                source = "from pkg1 import mod1\n\n" + annotation
+                self.mod.write(source)
+                pymod = self.project.get_module("mod")
+                imports = self.import_tools.module_imports(pymod)
+                imports.remove_unused_imports()
+                self.assertEqual(source, imports.get_changed_source())
+
+    @testutils.only_for_versions_higher("3.12")
+    def test_imports_not_used_by_type_alias_literal_or_invalid_strings(self):
+        self.mod.write(dedent("""\
+            from typing import Literal
+            from pkg1 import mod1
+
+            type T = Literal["mod1"]
+            type U = "invalid ["
+        """))
+        imports = self.import_tools.module_imports(self.project.get_module("mod"))
+        imports.remove_unused_imports()
+        self.assertEqual(
+            dedent("""\
+                from typing import Literal
+
+                type T = Literal["mod1"]
+                type U = "invalid ["
+            """),
+            imports.get_changed_source(),
+        )
+
     def test_imports_not_used_by_ordinary_strings(self):
         self.mod.write('from pkg1 import mod1\n\nvalue = "mod1.Baz"\n')
         imports = self.import_tools.module_imports(self.project.get_module("mod"))
@@ -1203,6 +1264,51 @@ class ImportUtilsTest(unittest.TestCase):
             contents, self.import_tools.organize_imports(pymod, unused=False)
         )
 
+    @testutils.only_for("3.15")
+    def test_filtering_preserves_lazy_imports(self):
+        self.mod.write(dedent("""\
+            lazy import sys, os as unused
+            lazy from sys import stdout as out, stderr
+            print(sys, out)
+        """))
+        imports = self.import_tools.module_imports(self.project.get_pymodule(self.mod))
+        imports.remove_unused_imports()
+        self.assertEqual(dedent("""\
+            lazy import sys
+            lazy from sys import stdout as out
+            print(sys, out)
+        """), imports.get_changed_source())
+
+    @testutils.only_for("3.15")
+    def test_do_not_merge_eager_and_lazy_from_imports(self):
+        self.mod.write(dedent("""\
+            from sys import stdout
+            lazy from sys import stderr
+        """))
+        imports = self.import_tools.module_imports(self.project.get_pymodule(self.mod))
+        imports.remove_duplicates()
+        self.assertEqual(self.mod.read(), imports.get_changed_source())
+
+    @testutils.only_for("3.15")
+    def test_organize_splits_lazy_imports_without_making_them_eager(self):
+        self.project.prefs["split_imports"] = True
+        self.mod.write(dedent("""\
+            import os
+            lazy import sys, os
+            lazy from pkg2 import mod3, mod4
+        """))
+        pymod = self.project.get_pymodule(self.mod)
+        self.assertEqual(
+            {
+                "import os",
+                "lazy import os",
+                "lazy import sys",
+                "lazy from pkg2 import mod3",
+                "lazy from pkg2 import mod4",
+            },
+            set(self.import_tools.organize_imports(pymod, unused=False).splitlines()) - {""},
+        )
+
     def test_splitting_imports(self):
         self.mod.write(dedent("""\
             from pkg1 import mod1
@@ -1891,7 +1997,6 @@ class ImportUtilsTest(unittest.TestCase):
         pymod = self.project.get_pymodule(self.mod)
         self.assertEqual(expected, self.import_tools.organize_imports(pymod))
 
-    @testutils.only_for_versions_higher("3")
     def test_organizing_imports_all_star_tolerates_non_list_of_str_1(self):
         code = expected = dedent("""\
             from package import name_one, name_two
@@ -2249,6 +2354,28 @@ class ImportUtilsTest(unittest.TestCase):
         imports = module_with_imports.get_used_imports(pymod)
         self.assertEqual(1, len(imports))
 
+    def test_changing_imports_after_a_form_feed(self):
+        self.project.prefs["pull_imports_to_top"] = False
+        code = "'''doc'''\n\x0c\nimport os\nimport sys\n\x0c\nprint(sys)\n"
+        self.mod.write(code)
+        pymod = self.project.get_module("mod")
+        module_imports = self.import_tools.module_imports(pymod)
+        module_imports.remove_unused_imports()
+        self.assertEqual(
+            "'''doc'''\n\x0c\nimport sys\n\x0c\nprint(sys)\n",
+            module_imports.get_changed_source(),
+        )
+
+    def test_organizing_imports_after_line_separators(self):
+        for char in "\x0c\x1c\x85\u2028":
+            with self.subTest(char=char):
+                self.mod.write(f"# a{char}b\nimport os\nimport sys\n\n\nprint(sys)\n")
+                pymod = self.project.get_module("mod")
+                self.assertEqual(
+                    f"# a{char}b\nimport sys\n\n\nprint(sys)\n",
+                    self.import_tools.organize_imports(pymod),
+                )
+
 
 class AddImportTest(unittest.TestCase):
     def setUp(self):
@@ -2279,6 +2406,23 @@ class AddImportTest(unittest.TestCase):
         result, name = add_import(self.project, pymod, "mod2", "myvar")
         self.assertEqual("from mod2 import myvar\n", result)
         self.assertEqual("myvar", name)
+
+    @testutils.only_for("3.15")
+    def test_not_reimporting_a_lazy_module(self):
+        testutils.create_module(self.project, "zz")
+        self.mod1.write("lazy import zz\n")
+        pymod = self.project.get_module("mod1")
+        result, name = add_import(self.project, pymod, "zz")
+        self.assertEqual("lazy import zz\n", result)
+        self.assertEqual("zz", name)
+
+    @testutils.only_for("3.15")
+    def test_extending_a_lazy_import(self):
+        self.mod1.write("lazy import pkg\n")
+        pymod = self.project.get_module("mod1")
+        result, name = add_import(self.project, pymod, "pkg.mod3")
+        self.assertEqual("lazy import pkg.mod3\n", result)
+        self.assertEqual("pkg.mod3", name)
 
     def test_adding_import_when_siblings_are_imported(self):
         self.mod2.write("var1 = None\nvar2 = None\n")
