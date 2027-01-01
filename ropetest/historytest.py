@@ -445,7 +445,8 @@ class SavingHistoryTest(unittest.TestCase):
         self.project.set("save_history", True)
         history = rope.base.history.History(self.project)
         myfile = self.project.root.create_file("myfile.txt")
-        myfile.write(original)
+        with open(myfile.real_path, "wb") as output_file:
+            output_file.write(original)
         history.do(rope.base.change.ChangeContents(myfile, "x = 2\n"))
         self.assertEqual(b"\xef\xbb\xbfx = 2\r\n", myfile.read_bytes())
         history.write()
