@@ -24,6 +24,16 @@ class FindItTest(unittest.TestCase):
         self.assertEqual(0, result[0].offset)
         self.assertEqual(False, result[0].unsure)
 
+    def test_finding_occurrences_after_a_form_feed(self):
+        mod = testutils.create_module(self.project, "mod")
+        code = "\x0c\na_var = 1\n# \u2028\nprint('é', a_var)\n"
+        mod.write(code)
+        result = find_occurrences(self.project, mod, code.index("a_var"))
+        self.assertEqual(
+            [(code.index("a_var"), 2), (code.rindex("a_var"), 4)],
+            [(item.offset, item.lineno) for item in result],
+        )
+
     def test_finding_occurrences_in_more_than_one_module(self):
         mod1 = testutils.create_module(self.project, "mod1")
         mod2 = testutils.create_module(self.project, "mod2")

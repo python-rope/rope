@@ -164,4 +164,6 @@ class _SuiteWalker(ast.RopeNodeVisitor):
         self.suites.append(Suite(node.body, node.lineno, self.suite, ignored=True))
 
     def _ClassDef(self, node):
-        self.suites.append(Suite(node.body, node.lineno, self.suite, ignored=True))
+        # Unlike the body of a function, the body of a class runs in place.
+        lineno = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+        self.suites.append(Suite(node.body, lineno, self.suite))

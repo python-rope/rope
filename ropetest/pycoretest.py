@@ -82,7 +82,6 @@ class PyCoreTest(unittest.TestCase):
         var = mod_element["var"]
         self.assertEqual(AssignedName, type(var))
 
-    @testutils.only_for_versions_higher("3.6")
     def test_global_variable_with_type_annotation(self):
         mod = testutils.create_module(self.project, "mod")
         mod.write("py3_var: str = foo_bar")
@@ -1256,6 +1255,11 @@ class TextChangeDetectorTest(unittest.TestCase):
         self.assertTrue(detector.is_changed(1, 2))
         self.assertTrue(detector.consume_changes(1, 2))
         self.assertFalse(detector.is_changed(1, 2))
+
+    def test_form_feeds_do_not_shift_the_lines(self):
+        detector = _TextChangeDetector("\x0c\n1\n2\n", "\x0c\n1\n3\n")
+        self.assertFalse(detector.is_changed(2, 2))
+        self.assertTrue(detector.is_changed(3, 3))
 
 
 class PyCoreProjectConfigsTest(unittest.TestCase):

@@ -1559,7 +1559,6 @@ class InlineTest(unittest.TestCase):
         )
         self.assertEqual(expected, refactored)
 
-    @testutils.only_for_versions_higher("3.6")
     def test_inlining_into_format_string(self):
         code = dedent("""\
             var = 123
@@ -1573,7 +1572,6 @@ class InlineTest(unittest.TestCase):
 
         self.assertEqual(expected, refactored)
 
-    @testutils.only_for_versions_higher("3.6")
     def test_inlining_into_format_string_containing_quotes(self):
         code = dedent('''\
             var = 123
@@ -2165,3 +2163,30 @@ class InlineTest(unittest.TestCase):
         """)
         refactored = self._inline(code, code.index("square") + 1)
         self.assertEqual("print((1 + 2) * (1 + 2))\n", refactored)
+
+    def test_inlining_variables_after_a_form_feed(self):
+        code = 'import os\n\x0c\nvar = "hello"\nprint(var)\n'
+        refactored = self._inline(code, code.index("var"))
+        self.assertEqual('import os\n\x0c\nprint("hello")\n', refactored)
+
+    def test_inlining_functions_after_a_form_feed(self):
+        code = "\x0c\ndef func(x):\n    return x\ny = 1\n\x0c\nprint(func(y))\n"
+        refactored = self._inline(code, code.index("func"))
+        self.assertEqual("\x0c\ny = 1\n\x0c\nprint(y)\n", refactored)
+
+    def test_inlining_methods_after_a_form_feed(self):
+        code = (
+            "\x0c\nclass C:\n    attr = 1\n\x0c\n"
+            "    def meth(self, x):\n        return x\n\n\nprint(C().meth(1))\n"
+        )
+        refactored = self._inline(code, code.index("meth"))
+        self.assertEqual("\x0c\nclass C:\n    attr = 1\n\x0c\nprint(1)\n", refactored)
+
+    def test_inlining_functions_keeps_line_separators_in_strings(self):
+        for char in "\x0c\x1c\x85\u2028":
+            with self.subTest(char=char):
+                string = f"'a{char}  b'"
+                code = f"def func():\n    x = {string}\n    return {string}\n"
+                code += "y = func()\n"
+                refactored = self._inline(code, code.index("func"))
+                self.assertEqual(f"x = {string}\ny = {string}\n", refactored)

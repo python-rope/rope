@@ -3,6 +3,33 @@ import unittest
 from rope.refactor import sourceutils
 
 
+class IndentLinesTest(unittest.TestCase):
+    def test_only_indents_at_newlines(self):
+        for char in "\x0c\x1c\x85\u2028":
+            with self.subTest(char=char):
+                code = f"x = 'a{char}  b'\n"
+                self.assertEqual("    " + code, sourceutils.indent_lines(code, 4))
+                self.assertEqual(code, sourceutils.indent_lines("    " + code, -4))
+
+    def test_indents_after_a_form_feed(self):
+        self.assertEqual(
+            "    def f():\n\n\x0c        pass\n",
+            sourceutils.indent_lines("def f():\n\x0c\n\x0c    pass\n", 4),
+        )
+
+    def test_dedents_after_a_form_feed(self):
+        self.assertEqual(
+            "    if x:\n\x0c        pass\n",
+            sourceutils.indent_lines("        if x:\n\x0c            pass\n", -4),
+        )
+
+    def test_fixing_indentation_after_a_form_feed(self):
+        self.assertEqual(
+            "if x:\n\x0c    pass\n",
+            sourceutils.fix_indentation("    if x:\n\x0c        pass\n", 0),
+        )
+
+
 class GroupExpressionTest(unittest.TestCase):
     def _group(self, source, expression):
         start = source.index("var")
