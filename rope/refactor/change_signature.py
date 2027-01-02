@@ -1,7 +1,7 @@
 import copy
 
 import rope.base.exceptions
-from rope.base import codeanalyze, evaluate, pyobjects, taskhandle, utils, worder
+from rope.base import ast, codeanalyze, evaluate, pyobjects, taskhandle, utils, worder
 from rope.base.change import ChangeContents, ChangeSet
 from rope.refactor import functionutils, occurrences
 
@@ -59,6 +59,7 @@ class ChangeSignature:
             self.project,
             self.name,
             self.pyname,
+            unsure=occurrences.Occurrence.is_called if self.is_method() else None,
             instance=self.primary,
             in_hierarchy=in_hierarchy and self.is_method(),
         )
@@ -325,24 +326,83 @@ class _ChangeCallsInModule:
 
     def get_changed_module(self):
         word_finder = worder.Worder(self.source)
-        change_collector = codeanalyze.ChangeCollector(self.source)
+        calls = []
         for occurrence in self.occurrence_finder.find_occurrences(self.resource):
             if not occurrence.is_called() and not occurrence.is_defined():
                 continue
             start, end = occurrence.get_primary_range()
+            if occurrence.is_unsure():
+                # Check the receiver only. Never rewrite an unresolved call.
+                calls.append((start, None, end, occurrence))
+                continue
             begin_parens, end_parens = word_finder.get_word_parens_range(end - 1)
-            if occurrence.is_called():
+            calls.append((start, begin_parens, end_parens, occurrence))
+
+        # Inner calls end first. Apply their changes before the enclosing
+        # call moves or removes the arguments containing them.
+        calls.sort(key=lambda call: call[2])
+        pending = []
+        for start, opening, end, occurrence in calls:
+            if opening is None:
+                if self._has_receiver_edit(start, end, pending):
+                    raise rope.base.exceptions.RefactoringError(
+                        f"{self.resource.path}:{occurrence.lineno}: "
+                        "Cannot resolve a chained call after a receiver edit."
+                    )
+                continue
+            is_call = occurrence.is_called()
+            call = self.source[start:end]
+            nested = codeanalyze.ChangeCollector(call)
+            while pending and pending[-1][1] > start:
+                left, right, replacement = pending.pop()
+                if not is_call or left <= opening or right >= end:
+                    raise rope.base.exceptions.RefactoringError(
+                        f"{self.resource.path}:{occurrence.lineno}: "
+                        "Cannot change overlapping calls outside the argument list."
+                    )
+                nested.add_change(left - start, right - start, replacement)
+            if is_call:
                 primary, pyname = occurrence.get_primary_and_pyname()
                 changed_call = self.call_changer.change_call(
-                    primary, pyname, self.source[start:end_parens]
+                    primary, pyname, nested.get_changed() or call
                 )
             else:
-                changed_call = self.call_changer.change_definition(
-                    self.source[start:end_parens]
-                )
+                changed_call = self.call_changer.change_definition(call)
             if changed_call is not None:
-                change_collector.add_change(start, end_parens, changed_call)
+                pending.append((start, end, changed_call))
+
+        change_collector = codeanalyze.ChangeCollector(self.source)
+        for start, end, changed_call in pending:
+            change_collector.add_change(start, end, changed_call)
         return change_collector.get_changed()
+
+    def _has_receiver_edit(self, start, end, pending):
+        # Both the edits and the receiver chain are ordered by end offset.
+        # Walk back along the chain, skipping edits in arguments and indices.
+        for left, right, _ in reversed(pending):
+            if left < start:
+                break
+            while end > right:
+                end = self._receiver_ends.get(end)
+                if end is None:
+                    return False
+            if end == right:
+                return True
+        return False
+
+    @property
+    @utils.saveit
+    def _receiver_ends(self):
+        # The AST ignores grouping parentheses but preserves the distinction
+        # between the receiver itself and expressions nested inside it.
+        positions = codeanalyze.ASTLinesAdapter(self.source)
+        ends = {}
+        for node in ast.walk(self.pymodule.get_ast()):
+            if isinstance(node, (ast.Attribute, ast.Subscript)):
+                ends[positions[node][1]] = positions[node.value][1]
+            elif isinstance(node, ast.Call):
+                ends[positions[node][1]] = positions[node.func][1]
+        return ends
 
     @property
     @utils.saveit
