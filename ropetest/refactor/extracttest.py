@@ -4432,6 +4432,28 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
+    def test_extract_similar_statement_keeps_used_values(self):
+        code = dedent("""\
+            def f():
+                h(3)
+                x = h(3)
+                h(3)
+                return (lambda q: h(3))(x)
+        """)
+        start, end = self._convert_line_range_to_offset(code, 2, 2)
+        refactored = self.do_extract_method(code, start, end, "extracted", similar=True)
+        expected = dedent("""\
+            def f():
+                extracted()
+                x = h(3)
+                extracted()
+                return (lambda q: h(3))(x)
+
+            def extracted():
+                h(3)
+        """)
+        self.assertEqual(expected, refactored)
+
     def test_extract_await_in_staticmethod(self):
         code = dedent("""\
             class Client:
