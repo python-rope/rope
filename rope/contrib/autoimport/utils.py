@@ -49,10 +49,15 @@ def get_package_source(
     """Detect the source of a given package. Rudimentary implementation."""
     if name in sys.builtin_module_names:
         return Source.BUILTIN
-    if project is not None and package.resolve().is_relative_to(
-        project.root.pathlib.resolve()
-    ):
-        return Source.PROJECT
+    if project is not None:
+        root = project.root.pathlib.resolve()
+        resolved = package.resolve()
+        if resolved.is_relative_to(root):
+            # ignored_resources patterns apply to "/"-separated paths relative
+            # to the project root
+            relative_path = resolved.relative_to(root).as_posix()
+            if not project.is_ignored(project.get_file(relative_path)):
+                return Source.PROJECT
     if "site-packages" in package.parts:
         return Source.SITE_PACKAGE
     if sys.version_info < (3, 10, 0):
