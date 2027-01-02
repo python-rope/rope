@@ -227,6 +227,22 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
             refactored,
         )
 
+    def test_renaming_generator_argument_loop_variables(self):
+        code = "a_var = sum(b_var for b_var, c_var in d_var if b_var == c_var)"
+        refactored = self._local_rename(code, code.index("b_var") + 1, "new_var")
+        self.assertEqual(
+            "a_var = sum(new_var for new_var, c_var in d_var if new_var == c_var)",
+            refactored,
+        )
+
+    def test_renaming_generator_argument_loop_variables_from_the_first_character(self):
+        code = "a_var = sum(b_var for b_var, c_var in d_var if b_var == c_var)"
+        refactored = self._local_rename(code, code.index("b_var"), "new_var")
+        self.assertEqual(
+            "a_var = sum(new_var for new_var, c_var in d_var if new_var == c_var)",
+            refactored,
+        )
+
     def test_renaming_comprehension_loop_variables_scope(self):
         code = dedent("""\
             [b_var for b_var, c_var in d_var if b_var == c_var]
@@ -1906,6 +1922,19 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
                 print(file)
         """)
         self.assertEqual(expected, mod1.read())
+
+    def test_rename_outside_generator_argument(self):
+        code = dedent("""\
+            some_var = 1
+            total = sum(some_var for some_var in range(10))
+        """)
+        offset = code.index("some_var")
+        refactored = self._local_rename(code, offset, "new_var")
+        expected = dedent("""\
+            new_var = 1
+            total = sum(some_var for some_var in range(10))
+        """)
+        self.assertEqual(refactored, expected)
 
     def test_rename_outside_list_comprehension(self):
         code = dedent("""\

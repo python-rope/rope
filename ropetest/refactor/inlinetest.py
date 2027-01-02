@@ -1430,6 +1430,21 @@ class InlineTest(unittest.TestCase):
             self.mod2.read(),
         )
 
+    def test_inlining_variables_skips_generator_argument_variables(self):
+        code = dedent("""\
+            some_var = 1
+            print(some_var)
+            total = sum(some_var for some_var in range(10))
+        """)
+        refactored = self._inline(code, code.index("some_var"))
+        self.assertEqual(
+            dedent("""\
+                print(1)
+                total = sum(some_var for some_var in range(10))
+            """),
+            refactored,
+        )
+
     def test_inlining_variables_and_back_importing(self):
         self.mod.write(dedent("""\
             mainvar = 1
