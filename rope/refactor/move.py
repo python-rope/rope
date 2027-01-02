@@ -622,16 +622,20 @@ class MoveModule:
             if isinstance(import_stmt.import_info, importutils.NormalImport):
                 continue
 
+            folder = None
+            if import_stmt.import_info.level:
+                folder = module_imports.pymodule.get_resource().parent
+            context = importutils.importinfo.ImportContext(self.project, folder)
+
             # Case 2: The moving module is from-imported.
             changed = (
                 self._handle_moving_in_from_import_stmt(
-                    dest, import_stmt, module_imports, parent_module
+                    dest, import_stmt, module_imports, parent_module, context
                 )
                 or changed
             )
 
             # Case 3: Names are imported from the moving module.
-            context = importutils.importinfo.ImportContext(self.project, None)
             if (
                 not import_stmt.import_info.is_empty()
                 and import_stmt.import_info.get_imported_resource(context)
@@ -639,7 +643,7 @@ class MoveModule:
             ):
                 import_stmt.import_info = importutils.FromImport(
                     new_name,
-                    import_stmt.import_info.level,
+                    0,
                     import_stmt.import_info.names_and_aliases,
                     is_lazy=import_stmt.import_info.is_lazy,
                 )
@@ -648,10 +652,9 @@ class MoveModule:
         return changed
 
     def _handle_moving_in_from_import_stmt(
-        self, dest, import_stmt, module_imports, parent_module
+        self, dest, import_stmt, module_imports, parent_module, context
     ):
         changed = False
-        context = importutils.importinfo.ImportContext(self.project, None)
         if import_stmt.import_info.get_imported_resource(context) == parent_module:
             imports = import_stmt.import_info.names_and_aliases
             new_imports = []

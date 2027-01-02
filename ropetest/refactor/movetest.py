@@ -801,6 +801,46 @@ class MoveRefactoringTest(unittest.TestCase):
             print(pkg2.pkg3.pkg4.origin_module_in_pkg)""")
         self.assertEqual(expected, self.mod1.read())
 
+    def test_moving_module_imported_with_relative_alias(self) -> None:
+        self.mod4.write(dedent("""\
+            from . import mod5 as alias, origin_module_in_pkg
+            print(alias, origin_module_in_pkg)
+        """))
+        self._move(self.mod5, None, self.destination_pkg_root)
+        expected = dedent("""\
+            from . import origin_module_in_pkg
+            from destination_pkg_root import mod5 as alias
+            print(alias, origin_module_in_pkg)
+        """)
+        self.assertEqual(expected, self.mod4.read())
+
+    def test_moving_module_imported_from_parent_package(self) -> None:
+        child = testutils.create_package(self.project, "child", self.pkg)
+        consumer = testutils.create_module(self.project, "consumer", child)
+        consumer.write(dedent("""\
+            from .. import mod5
+            print(mod5)
+        """))
+        self._move(self.mod5, None, self.destination_pkg_root)
+        expected = dedent("""\
+            from destination_pkg_root import mod5
+            print(mod5)
+        """)
+        self.assertEqual(expected, consumer.read())
+
+    def test_moving_module_with_same_named_relative_import(self) -> None:
+        self.mod5.write(dedent("mod5 = 42\n"))
+        self.mod4.write(dedent("""\
+            from .mod5 import mod5
+            print(mod5)
+        """))
+        self._move(self.mod5, None, self.destination_pkg_root)
+        expected = dedent("""\
+            from destination_pkg_root.mod5 import mod5
+            print(mod5)
+        """)
+        self.assertEqual(expected, self.mod4.read())
+
     def test_moving_module_with_local_import(self) -> None:
         self.mod1.write(dedent("""\
             def use_mod2():
