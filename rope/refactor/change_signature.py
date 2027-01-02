@@ -197,6 +197,7 @@ class _FunctionChangers:
         ):
             changer.change_argument_mapping(definition_info, mapping)
 
+        mapping.check_unpacking(self.definition_info, self.changed_definition_infos[-1])
         return mapping.to_call_info(self.changed_definition_infos[-1]).to_string()
 
 
