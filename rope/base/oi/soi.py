@@ -153,14 +153,17 @@ def _infer_assignment(assignment, pymodule):
 
 def _follow_levels(assignment, pyobject):
     for index in assignment.levels:
-        if isinstance(pyobject.get_type(), rope.base.builtins.Tuple):
-            holdings = pyobject.get_type().get_holding_objects()
+        builtin_type = rope.base.builtins.get_builtin_type(pyobject)
+        if isinstance(builtin_type, rope.base.builtins.Tuple):
+            holdings = builtin_type.get_holding_objects()
             if holdings:
                 pyobject = holdings[min(len(holdings) - 1, index)]
             else:
                 pyobject = None
-        elif isinstance(pyobject.get_type(), rope.base.builtins.List):
-            pyobject = pyobject.get_type().holding
+        elif isinstance(builtin_type, rope.base.builtins.List):
+            pyobject = builtin_type.holding
+        elif isinstance(builtin_type, rope.base.builtins.Set):
+            pyobject = builtin_type.holding
         else:
             pyobject = None
         if pyobject is None:

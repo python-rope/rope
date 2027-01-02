@@ -1061,6 +1061,124 @@ class InlineTest(unittest.TestCase):
             self.mod.read(),
         )
 
+    def test_inlining_overridden_builtin_method(self):
+        for init_args in ("", '["seed"]'):
+            code = dedent(f"""\
+                class Word(str):
+                    pass
+                class WordList(list):
+                    def append(self, obj):
+                        super().append(Word(obj))
+                    def extend(self, iterable):
+                        for e in iterable:
+                            self.append(e)
+                words = WordList({init_args})
+                words.extend(["hello", "world"])
+                result = [(str(word), type(word).__name__) for word in words]
+            """)
+            expected = [("hello", "Word"), ("world", "Word")]
+            if init_args:
+                expected = [("seed", "str")] + expected
+            for offset in (code.index("extend"), code.rindex("extend")):
+                with self.subTest(init_args=init_args, offset=offset):
+                    refactored = self._inline(code, offset)
+                    self.assertNotIn("def extend", refactored)
+                    self.assertNotIn("words.extend", refactored)
+                    self.assertIn("words.append(e)", refactored)
+                    namespace = {}
+                    exec(refactored, namespace)
+                    self.assertEqual(expected, namespace["result"])
+
+    def test_inlining_method_on_element_in_builtin_subclass(self):
+        cases = [
+            (
+                "list",
+                dedent("""\
+                    class C:
+                        def meth(self):
+                            print('hi')
+
+                    class L(list):
+                        pass
+
+                    l = L([C()])
+                    l[0].meth()
+                    for x in l:
+                        x.meth()
+                """),
+            ),
+            (
+                "tuple",
+                dedent("""\
+                    class C:
+                        def meth(self):
+                            print('hi')
+
+                    class T(tuple):
+                        pass
+
+                    t = T([C()])
+                    t[0].meth()
+                    for x in t:
+                        x.meth()
+                """),
+            ),
+            (
+                "set",
+                dedent("""\
+                    class C:
+                        def meth(self):
+                            print('hi')
+
+                    class S(set):
+                        pass
+
+                    s = S([C()])
+                    s.pop().meth()
+                    for x in s:
+                        x.meth()
+                """),
+            ),
+            (
+                "dict_pairs",
+                dedent("""\
+                    class C:
+                        def meth(self):
+                            print('hi')
+
+                    class D(dict):
+                        pass
+
+                    d = D([('a', C())])
+                    d['a'].meth()
+                    for v in d.values():
+                        v.meth()
+                """),
+            ),
+            (
+                "dict_mapping",
+                dedent("""\
+                    class C:
+                        def meth(self):
+                            print('hi')
+
+                    class D(dict):
+                        pass
+
+                    d = D({'a': C()})
+                    d['a'].meth()
+                    for v in d.values():
+                        v.meth()
+                """),
+            ),
+        ]
+        for kind, code in cases:
+            with self.subTest(kind=kind):
+                refactored = self._inline(code, code.index("meth"))
+                self.assertNotIn("def meth", refactored)
+                self.assertNotIn(".meth()", refactored)
+                self.assertEqual(2, refactored.count("print('hi')"))
+
     def test_simple_returns_with_backslashes(self):
         self.mod.write(dedent("""\
             def a_func():

@@ -296,6 +296,9 @@ class DynamicOITest(unittest.TestCase):
                 pass
             a_var = C()
             a_list = [C()]
+            class L(list):
+                pass
+            a_sublist = L([C()])
             a_str = "hey"
             a_file = open("file.txt")
         """)
@@ -314,6 +317,14 @@ class DynamicOITest(unittest.TestCase):
             ("f", ("defined", "mod.py", "f")),
             ("a_var", ("instance", ("defined", "mod.py", "C"))),
             ("a_list", ("builtin", "list", ("instance", ("defined", "mod.py", "C")))),
+            (
+                "a_sublist",
+                (
+                    "instance",
+                    ("defined", "mod.py", "L"),
+                    ("builtin", "list", ("instance", ("defined", "mod.py", "C"))),
+                ),
+            ),
             ("a_str", ("builtin", "str")),
             ("a_file", ("builtin", "file")),
         ]
