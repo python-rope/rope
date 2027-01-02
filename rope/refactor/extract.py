@@ -664,6 +664,33 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
         collector.prewritten |= collector.read & names.written
         collector.prewritten &= names.read | unsure
         collector.postread |= names.written | names.maybe_written
+        self._check_class_scope_names(names)
+
+    def _check_class_scope_names(self, names):
+        """Refuse names which only resolve inside the class body
+
+        The new function is defined outside the class, where its type
+        parameters are not visible and private names are not mangled. A
+        private name keeps its meaning only as a name in the class body
+        itself which is passed to the new function or assigned from it.
+        """
+        tree = self.info._parsed_extracted
+        loaded = {
+            node.id
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
+        }
+        if loaded & _class_type_parameters(self.info.scope):
+            raise RefactoringError(
+                "Cannot extract code using a type parameter of the class."
+            )
+        moved = self.info_collector.prewritten | names.written | names.maybe_written
+        kept = sum(1 for name in names.mangled if name in moved)
+        if kept != sum(1 for _ in _mangled_identifiers(tree)):
+            raise RefactoringError(
+                "Cannot extract private names from a class body; the class "
+                "mangles them, but the new function would not."
+            )
 
     def _get_kind_by_scope(self):
         if self.info.make_global:
@@ -1437,6 +1464,44 @@ class _VariableReadsAndWritesFinder(ast.RopeNodeVisitor):
         return visitor.read
 
 
+def _class_type_parameters(scope):
+    """The type parameters of a class scope and of the classes around it"""
+    names = set()
+    while scope is not None and scope.get_kind() == "Class":
+        for param in getattr(scope.pyobject.get_ast(), "type_params", ()):
+            names.add(param.name)
+        scope = scope.parent
+    return names
+
+
+def _is_mangled(name):
+    """Whether a class body would mangle this identifier, like `__x` to `_A__x`"""
+    return name.startswith("__") and not name.endswith("__")
+
+
+def _mangled_identifiers(tree):
+    """Each identifier in the tree that a class body would mangle
+
+    Mangling applies to every identifier in the class, so attributes,
+    keyword arguments, parameters and names in nested scopes count too.
+    """
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            name = node.id
+        elif isinstance(node, ast.Attribute):
+            name = node.attr
+        elif isinstance(node, (ast.arg, ast.keyword)):
+            name = node.arg
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            name = node.name
+        elif isinstance(node, ast.alias):
+            name = node.asname or node.name.split(".")[0]
+        else:
+            continue
+        if name is not None and _is_mangled(name):
+            yield name
+
+
 class _ClassBodyNamesFinder(ast.RopeNodeVisitor):
     """Find the names which code in a class body reads and binds in the class
 
@@ -1448,18 +1513,23 @@ class _ClassBodyNamesFinder(ast.RopeNodeVisitor):
         self.read = OrderedSet()
         self.written = OrderedSet()
         self.maybe_written = OrderedSet()
+        self.mangled = []  # each private name read or bound in the class body
         self.conditional = False
         self.unmovable = False
 
     def _bind(self, name):
         if name is not None:
             (self.maybe_written if self.conditional else self.written).add(name)
+            if _is_mangled(name):
+                self.mangled.append(name)
 
     def _Name(self, node):
         if isinstance(node.ctx, ast.Store):
             self._bind(node.id)
         else:
             self.read.add(node.id)
+            if _is_mangled(node.id):
+                self.mangled.append(node.id)
 
     def _AugAssign(self, node):
         if isinstance(node.target, ast.Name):
