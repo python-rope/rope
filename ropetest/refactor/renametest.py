@@ -1714,6 +1714,14 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
         refactored = self._local_rename(code, 0, "new_name", docs=True)
         self.assertEqual(code.replace("old_name", "new_name"), refactored)
 
+    def test_rename_refuses_offset_inside_string(self):
+        code = dedent("""\
+            __all__ = ["a_var"]
+            a_var = 1
+        """)
+        with self.assertRaises(exceptions.RefactoringError):
+            self._local_rename(code, code.index("a_var"), "new_var")
+
     def test_renaming_in_strings_and_comments(self):
         code = dedent("""\
             a_var = 1

@@ -34,7 +34,8 @@ class Rename:
             self.old_instance, self.old_pyname = evaluate.eval_location2(
                 this_pymodule, offset
             )
-            if self.old_pyname is None:
+            # The name is empty inside a string, even if the string can be resolved.
+            if not self.old_name or self.old_pyname is None:
                 raise exceptions.RefactoringError(
                     "Rename refactoring should be performed"
                     " on resolvable python identifiers."
