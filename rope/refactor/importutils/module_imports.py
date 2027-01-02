@@ -100,12 +100,11 @@ class ModuleImports:
                 assignments.append(assignment.right)
         return result
 
-    def remove_unused_imports(self):
-        can_select = _OneTimeSelector(
-            self._get_unbound_names(self.pymodule)
-            | self._get_all_star_list(self.pymodule)
-            | {"__all__"}
-        )
+    def remove_unused_imports(self, *, preserve_exports=True):
+        used_names = self._get_unbound_names(self.pymodule)
+        if preserve_exports:
+            used_names |= self._get_all_star_list(self.pymodule) | {"__all__"}
+        can_select = _OneTimeSelector(used_names)
         visitor = actions.RemovingVisitor(
             self.project, self._current_folder(), can_select
         )
