@@ -1,3 +1,4 @@
+import unicodedata
 from operator import itemgetter
 from typing import Optional, Tuple
 
@@ -152,8 +153,10 @@ class ScopeNameFinder:
         dots = 0
         while module_name[dots] == ".":
             dots += 1
+        # Python looks for the NFKC form of the name (PEP 3131)
+        module_name = unicodedata.normalize("NFKC", module_name[dots:])
         return rope.base.pynames.ImportedModule(
-            self.module_scope.pyobject, module_name[dots:], dots
+            self.module_scope.pyobject, module_name, dots
         )
 
 

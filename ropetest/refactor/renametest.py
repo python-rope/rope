@@ -990,6 +990,24 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
         )
         self.assertEqual("from newmod import a_func\n", mod2.read())
 
+    def test_renaming_modules_imported_with_another_unicode_spelling(self):
+        micro, mu = "\N{MICRO SIGN}", "\N{GREEK SMALL LETTER MU}"
+        for code, expected in [
+            (f"from {micro} import x\n", "from new import x\n"),
+            (f"from .{micro} import x\n", "from .new import x\n"),
+            (f"import {micro} as q\n", "import new as q\n"),
+        ]:
+            with self.subTest(code=code):
+                module = testutils.create_module(self.project, mu)
+                module.write("x = 1\n")
+                user = testutils.create_module(self.project, "user")
+                user.write(code)
+                self._rename(user, code.index(micro), "new")
+                self.assertEqual(expected, user.read())
+                self.assertFalse(module.exists())
+                self.project.get_file("new.py").remove()
+                user.remove()
+
     def test_renaming_modules_aliased(self):
         mod1 = testutils.create_module(self.project, "mod1")
         mod1.write(dedent("""\
