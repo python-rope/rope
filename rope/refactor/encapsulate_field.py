@@ -43,7 +43,12 @@ class EncapsulateField:
         if setter is None:
             setter = "set_" + self.name
         renamer = GetterSetterRenameInModule(
-            self.project, self.name, self.pyname, getter, setter
+            self.project,
+            self.name,
+            self.pyname,
+            getter,
+            setter,
+            skipped_resources=changes.skipped_resources,
         )
         for file in resources:
             job_set.started_job(file.path)
@@ -106,10 +111,14 @@ class EncapsulateField:
 
 
 class GetterSetterRenameInModule:
-    def __init__(self, project, name, pyname, getter, setter):
+    def __init__(
+        self, project, name, pyname, getter, setter, *, skipped_resources=None
+    ):
         self.project = project
         self.name = name
-        self.finder = occurrences.create_finder(project, name, pyname)
+        self.finder = occurrences.create_finder(
+            project, name, pyname, skipped_resources=skipped_resources
+        )
         self.getter = getter
         self.setter = setter
 

@@ -355,14 +355,24 @@ class MoveGlobal:
         for file_ in resources:
             job_set.started_job(file_.path)
             if file_ == self.source:
-                changes.add_change(self._source_module_changes(dest))
+                changes.add_change(
+                    self._source_module_changes(dest, changes.skipped_resources)
+                )
             elif file_ == dest:
-                changes.add_change(self._dest_module_changes(dest))
-            elif self.tools.occurs_in_module(resource=file_):
+                changes.add_change(
+                    self._dest_module_changes(dest, changes.skipped_resources)
+                )
+            elif self.tools.occurs_in_module(
+                resource=file_, skipped_resources=changes.skipped_resources
+            ):
                 pymodule = self.project.get_pymodule(file_)
                 # Changing occurrences
                 placeholder = "__rope_renaming_%s_" % self.old_name
-                source = self.tools.rename_in_module(placeholder, resource=file_)
+                source = self.tools.rename_in_module(
+                    placeholder,
+                    resource=file_,
+                    skipped_resources=changes.skipped_resources,
+                )
                 should_import = source is not None
                 # Removing out of date imports
                 pymodule = self.tools.new_pymodule(pymodule, source)
@@ -382,11 +392,14 @@ class MoveGlobal:
             job_set.finished_job()
         return changes
 
-    def _source_module_changes(self, dest):
+    def _source_module_changes(self, dest, skipped_resources=None):
         placeholder = "__rope_moving_%s_" % self.old_name
         handle = _ChangeMoveOccurrencesHandle(placeholder)
         occurrence_finder = occurrences.create_finder(
-            self.project, self.old_name, self.old_pyname
+            self.project,
+            self.old_name,
+            self.old_pyname,
+            skipped_resources=skipped_resources,
         )
         start, end = self._get_moving_region()
         renamer = ModuleSkipRenamer(occurrence_finder, self.source, handle, start, end)
@@ -405,10 +418,12 @@ class MoveGlobal:
     def _new_modname(self, dest):
         return libutils.modname(dest)
 
-    def _dest_module_changes(self, dest):
+    def _dest_module_changes(self, dest, skipped_resources=None):
         # Changing occurrences
         pymodule = self.project.get_pymodule(dest)
-        source = self.tools.rename_in_module(self.old_name, pymodule)
+        source = self.tools.rename_in_module(
+            self.old_name, pymodule, skipped_resources=skipped_resources
+        )
         pymodule = self.tools.new_pymodule(pymodule, source)
 
         moving, imports = self._get_moving_element_with_imports()
@@ -540,7 +555,11 @@ class MoveModule:
             if module == self.source:
                 self._change_moving_module(changes, dest)
             else:
-                source = self._change_occurrences_in_module(dest, resource=module)
+                source = self._change_occurrences_in_module(
+                    dest,
+                    resource=module,
+                    skipped_resources=changes.skipped_resources,
+                )
                 if source is not None:
                     changes.add_change(ChangeContents(module, source))
             job_set.finished_job()
@@ -562,13 +581,21 @@ class MoveModule:
             pymodule = self.project.get_pymodule(self.source)
             source = self.import_tools.relatives_to_absolutes(pymodule)
             pymodule = self.tools.new_pymodule(pymodule, source)
-            source = self._change_occurrences_in_module(dest, pymodule)
+            source = self._change_occurrences_in_module(
+                dest, pymodule, skipped_resources=changes.skipped_resources
+            )
             source = self.tools.new_source(pymodule, source)
             if source != self.source.read():
                 changes.add_change(ChangeContents(self.source, source))
 
-    def _change_occurrences_in_module(self, dest, pymodule=None, resource=None):
-        if not self.tools.occurs_in_module(pymodule=pymodule, resource=resource):
+    def _change_occurrences_in_module(
+        self, dest, pymodule=None, resource=None, skipped_resources=None
+    ):
+        if not self.tools.occurs_in_module(
+            pymodule=pymodule,
+            resource=resource,
+            skipped_resources=skipped_resources,
+        ):
             return
         if pymodule is None:
             pymodule = self.project.get_pymodule(resource)
@@ -589,9 +616,13 @@ class MoveModule:
             imports=True,
             pymodule=pymodule,
             resource=resource if not changed else None,
+            skipped_resources=skipped_resources,
         )
         should_import = self.tools.occurs_in_module(
-            pymodule=pymodule, resource=resource, imports=False
+            pymodule=pymodule,
+            resource=resource,
+            imports=False,
+            skipped_resources=skipped_resources,
         )
         pymodule = self.tools.new_pymodule(pymodule, source)
         source = self.tools.remove_old_imports(pymodule)
@@ -733,8 +764,17 @@ class _MoveTools:
         if old_source != new_source:
             return new_source
 
-    def rename_in_module(self, new_name, pymodule=None, imports=False, resource=None):
-        occurrence_finder = self._create_finder(imports)
+    def rename_in_module(
+        self,
+        new_name,
+        pymodule=None,
+        imports=False,
+        resource=None,
+        skipped_resources=None,
+    ):
+        occurrence_finder = self._create_finder(
+            imports, skipped_resources=skipped_resources
+        )
         source = rename.rename_in_module(
             occurrence_finder,
             new_name,
@@ -744,19 +784,22 @@ class _MoveTools:
         )
         return source
 
-    def occurs_in_module(self, pymodule=None, resource=None, imports=True):
-        finder = self._create_finder(imports)
+    def occurs_in_module(
+        self, pymodule=None, resource=None, imports=True, skipped_resources=None
+    ):
+        finder = self._create_finder(imports, skipped_resources=skipped_resources)
         occurrences = finder.find_occurrences(pymodule=pymodule, resource=resource)
         sentinel = object()
         return next(occurrences, sentinel) is not sentinel
 
-    def _create_finder(self, imports):
+    def _create_finder(self, imports, skipped_resources=None):
         return occurrences.create_finder(
             self.project,
             self.old_name,
             self.old_pyname,
             imports=imports,
             keywords=False,
+            skipped_resources=skipped_resources,
         )
 
     def new_pymodule(self, pymodule, source):

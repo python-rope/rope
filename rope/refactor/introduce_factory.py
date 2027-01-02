@@ -61,7 +61,9 @@ class IntroduceFactory:
                 self._change_resource(changes, factory_name, global_)
                 job_set.finished_job()
                 continue
-            changed_code = self._rename_occurrences(file_, replacement, global_)
+            changed_code = self._rename_occurrences(
+                file_, replacement, global_, changes.skipped_resources
+            )
             if changed_code is not None:
                 if global_:
                     new_pymodule = libutils.get_string_module(
@@ -78,7 +80,10 @@ class IntroduceFactory:
     def _change_resource(self, changes, factory_name, global_):
         class_scope = self.old_pyname.get_object().get_scope()
         source_code = self._rename_occurrences(
-            self.resource, self._new_function_name(factory_name, global_), global_
+            self.resource,
+            self._new_function_name(factory_name, global_),
+            global_,
+            changes.skipped_resources,
         )
         if source_code is None:
             source_code = self.pymodule.source_code
@@ -130,9 +135,15 @@ class IntroduceFactory:
         else:
             return self.old_name + "." + factory_name
 
-    def _rename_occurrences(self, file_, changed_name, global_factory):
+    def _rename_occurrences(
+        self, file_, changed_name, global_factory, skipped_resources=None
+    ):
         finder = occurrences.create_finder(
-            self.project, self.old_name, self.old_pyname, only_calls=True
+            self.project,
+            self.old_name,
+            self.old_pyname,
+            only_calls=True,
+            skipped_resources=skipped_resources,
         )
         return rename.rename_in_module(
             finder, changed_name, resource=file_, replace_primary=global_factory

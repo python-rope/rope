@@ -51,16 +51,20 @@ class UseFunction:
         if resources is None:
             resources = self.project.get_python_files()
         changes = change.ChangeSet("Using function <%s>" % self.pyfunction.get_name())
-        if self.resource in resources:
-            newresources = list(resources)
+        newresources = list(resources)
+        if self.resource in newresources:
             newresources.remove(self.resource)
-        for c in self._restructure(newresources, task_handle).changes:
+        restructure_changes = self._restructure(newresources, task_handle)
+        for c in restructure_changes.changes:
             changes.add_change(c)
+        changes.skipped_resources.update(restructure_changes.skipped_resources)
         if self.resource in resources:
-            for c in self._restructure(
+            restructure_changes = self._restructure(
                 [self.resource], task_handle, others=False
-            ).changes:
+            )
+            for c in restructure_changes.changes:
                 changes.add_change(c)
+            changes.skipped_resources.update(restructure_changes.skipped_resources)
         return changes
 
     def get_function_name(self):

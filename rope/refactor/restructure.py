@@ -148,13 +148,16 @@ class Restructure:
         for resource in files:
             job_set.started_job(resource.path)
             pymodule = self.project.get_pymodule(resource)
-            finder = similarfinder.SimilarFinder(pymodule, wildcards=self.wildcards)
-            matches = list(finder.get_matches(self.pattern, self.args))
-            computer = self._compute_changes(matches, pymodule)
-            result = computer.get_changed()
-            if result is not None:
-                imported_source = self._add_imports(resource, result, self.imports)
-                changes.add_change(change.ChangeContents(resource, imported_source))
+            if pymodule.has_errors:
+                changes.skipped_resources.add(resource)
+            else:
+                finder = similarfinder.SimilarFinder(pymodule, wildcards=self.wildcards)
+                matches = list(finder.get_matches(self.pattern, self.args))
+                computer = self._compute_changes(matches, pymodule)
+                result = computer.get_changed()
+                if result is not None:
+                    imported_source = self._add_imports(resource, result, self.imports)
+                    changes.add_change(change.ChangeContents(resource, imported_source))
             job_set.finished_job()
         return changes
 
