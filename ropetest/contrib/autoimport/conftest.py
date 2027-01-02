@@ -41,8 +41,7 @@ def example_external_package_path(
     return session_venv_site_packages / "external_fixturepkg"
 
 
-@pytest.fixture
-def compiled_lib():
-    import _sqlite3
-
-    return "_sqlite3", pathlib.Path(_sqlite3.__file__)
+@pytest.fixture(params=["abi3.so", "cp310-win_amd64.pyd"])
+def compiled_lib(request, compiled_fixturepkg, session_venv_site_packages):
+    name = "compiled_fixturepkg"
+    return name, session_venv_site_packages / f"{name}.{request.param}"
