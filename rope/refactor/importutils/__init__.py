@@ -52,7 +52,8 @@ class ImportOrganizer:
         )
 
     def _perform_command_on_import_tools(self, method, resource, offset):
-        pymodule = self.project.get_pymodule(resource)
+        # This file is rewritten; ignoring its syntax errors would erase it.
+        pymodule = self.project.get_pymodule(resource, force_errors=True)
         before_performing = pymodule.source_code
         import_filter = None
         if offset is not None:
