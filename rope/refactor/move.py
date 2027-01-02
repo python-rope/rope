@@ -545,7 +545,9 @@ class MoveModule:
                     changes.add_change(ChangeContents(module, source))
             job_set.finished_job()
         if self.project == self.source.project:
-            changes.add_change(MoveResource(self.source, dest.path))
+            move = MoveResource(self.source, dest.path)
+            rename.check_destination_is_free(self.source, move.new_resource.path)
+            changes.add_change(move)
         return changes
 
     def _new_modname(self, dest):

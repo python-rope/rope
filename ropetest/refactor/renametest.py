@@ -1955,6 +1955,29 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
         ):
             self._local_rename("a_var = 20\n", 2, "class")
 
+    def test_renaming_a_module_onto_an_existing_one(self):
+        mod1 = testutils.create_module(self.project, "mod1")
+        mod1.write("a = 1\n")
+        mod2 = testutils.create_module(self.project, "mod2")
+        mod2.write("import mod1\nprint(mod1.a)\n")
+        with self.assertRaisesRegex(exceptions.RefactoringError, "<mod2.py>"):
+            self._rename(mod1, None, "mod2")
+        self.assertEqual("a = 1\n", mod1.read())
+        self.assertEqual("import mod1\nprint(mod1.a)\n", mod2.read())
+
+    def test_renaming_a_package_onto_an_existing_one(self):
+        pkg1 = testutils.create_package(self.project, "pkg1")
+        pkg2 = testutils.create_package(self.project, "pkg2")
+        with self.assertRaisesRegex(exceptions.RefactoringError, "<pkg2>"):
+            self._rename(pkg1, None, "pkg2")
+        self.assertFalse(pkg2.has_child("pkg1"))
+
+    def test_renaming_a_module_to_its_own_name(self):
+        mod1 = testutils.create_module(self.project, "mod1")
+        mod1.write("a = 1\n")
+        self._rename(mod1, None, "mod1")
+        self.assertEqual("a = 1\n", mod1.read())
+
 
 class RenameRefactoringWithSuperclassTest(RenameTestMixin, unittest.TestCase):
     ORIGINAL_CODE = dedent("""\

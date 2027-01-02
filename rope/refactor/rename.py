@@ -1,3 +1,4 @@
+import os
 import warnings
 from keyword import iskeyword
 
@@ -242,7 +243,18 @@ class Rename:
             new_location = new_name
         else:
             new_location = parent_path + "/" + new_name
+        check_destination_is_free(resource, new_location)
         changes.add_change(MoveResource(resource, new_location))
+
+
+def check_destination_is_free(resource, new_location):
+    """Raise `RefactoringError` if another resource is at `new_location`"""
+    path = resource.project._get_resource_path(new_location)
+    # A case-only rename finds `resource` itself on some file systems
+    if os.path.exists(path) and not os.path.samefile(path, resource.real_path):
+        raise exceptions.RefactoringError(
+            f"Destination <{new_location}> already exists."
+        )
 
 
 class ChangeOccurrences:
