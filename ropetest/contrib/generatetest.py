@@ -524,3 +524,293 @@ class GenerateTest(unittest.TestCase):
 
         self.assertTrue(isinstance(result, generate.GenerateClass))
         self.assertIsNone(result.goal_resource)
+
+    def test_generating_function_keyword_literal_arguments(self):
+        code = dedent("""\
+            a_func(True, False, None)
+        """)
+        self.mod.write(code)
+        changes = self._get_generate_function(code.index("a_func")).get_changes()
+        self.project.do(changes)
+        expected = dedent("""\
+            def a_func(arg0, arg1, arg2):
+                pass
+
+
+            a_func(True, False, None)
+        """)
+        self.assertEqual(expected, self.mod.read())
+        compile(self.mod.read(), "<test>", "exec")
+
+    def test_generating_function_soft_keyword_arguments(self):
+        code = dedent("""\
+            match = case = type = 1
+            a_func(match, case, type)
+        """)
+        self.mod.write(code)
+        changes = self._get_generate_function(code.index("a_func")).get_changes()
+        self.project.do(changes)
+        expected = dedent("""\
+            match = case = type = 1
+            def a_func(match, case, type):
+                pass
+
+
+            a_func(match, case, type)
+        """)
+        self.assertEqual(expected, self.mod.read())
+        compile(self.mod.read(), "<test>", "exec")
+
+    def test_generating_function_duplicate_positional_arguments(self):
+        code = dedent("""\
+            a = 1
+            a_func(a, a)
+        """)
+        self.mod.write(code)
+        changes = self._get_generate_function(code.index("a_func")).get_changes()
+        self.project.do(changes)
+        expected = dedent("""\
+            a = 1
+            def a_func(a, arg1):
+                pass
+
+
+            a_func(a, a)
+        """)
+        self.assertEqual(expected, self.mod.read())
+        compile(self.mod.read(), "<test>", "exec")
+
+    def test_generating_function_generated_arg_avoids_later_positional_name(self):
+        code = dedent("""\
+            arg0 = 1
+            arg1 = 2
+            a_func(1, 2, arg0, arg1)
+        """)
+        self.mod.write(code)
+        changes = self._get_generate_function(code.index("a_func")).get_changes()
+        self.project.do(changes)
+        expected = dedent("""\
+            arg0 = 1
+            arg1 = 2
+            def a_func(arg2, arg3, arg0, arg1):
+                pass
+
+
+            a_func(1, 2, arg0, arg1)
+        """)
+        self.assertEqual(expected, self.mod.read())
+        compile(self.mod.read(), "<test>", "exec")
+
+    def test_generating_function_positional_collides_with_keyword_argument(self):
+        for call, expected_sig in (
+            ("a_func(x, x=2)", "def a_func(arg0, x):"),
+            ("a_func(1, arg0=2)", "def a_func(arg1, arg0):"),
+        ):
+            with self.subTest(call=call):
+                code = dedent(f"""\
+                    x = 1
+                    {call}
+                """)
+                self.mod.write(code)
+                changes = self._get_generate_function(
+                    code.index("a_func")
+                ).get_changes()
+                self.project.do(changes)
+                expected = dedent(f"""\
+                    x = 1
+                    {expected_sig}
+                        pass
+
+
+                    {call}
+                """)
+                self.assertEqual(expected, self.mod.read())
+                exec(compile(self.mod.read(), "<test>", "exec"), {})
+
+    def test_generating_method_constructor_and_call_with_self_argument(self):
+        cases = (
+            (
+                "method",
+                dedent("""\
+                    class C(object):
+                        pass
+                    class D(object):
+                        def run(self):
+                            C().helper(self)
+                """),
+                "helper",
+                dedent("""\
+                    class C(object):
+
+                        def helper(self, arg0):
+                            pass
+                    class D(object):
+                        def run(self):
+                            C().helper(self)
+                """),
+            ),
+            (
+                "constructor",
+                dedent("""\
+                    class C(object):
+                        pass
+                    class D(object):
+                        def run(self):
+                            C(self)
+                """),
+                "C(self)",
+                dedent("""\
+                    class C(object):
+
+                        def __init__(self, arg0):
+                            pass
+                    class D(object):
+                        def run(self):
+                            C(self)
+                """),
+            ),
+            (
+                "call",
+                dedent("""\
+                    class C(object):
+                        pass
+                    c = C()
+                    class D(object):
+                        def run(self):
+                            c(self)
+                """),
+                "c(self)",
+                dedent("""\
+                    class C(object):
+
+                        def __call__(self, arg0):
+                            pass
+                    c = C()
+                    class D(object):
+                        def run(self):
+                            c(self)
+                """),
+            ),
+            (
+                "staticmethod",
+                dedent("""\
+                    class C(object):
+                        pass
+                    class D(object):
+                        def run(self):
+                            C.static_helper(self)
+                """),
+                "static_helper",
+                dedent("""\
+                    class C(object):
+
+                        @staticmethod
+                        def static_helper(self):
+                            pass
+                    class D(object):
+                        def run(self):
+                            C.static_helper(self)
+                """),
+            ),
+        )
+        for label, code, needle, expected in cases:
+            with self.subTest(kind=label):
+                self.mod.write(code)
+                changes = self._get_generate_function(
+                    code.rindex(needle)
+                ).get_changes()
+                self.project.do(changes)
+                self.assertEqual(expected, self.mod.read())
+                compile(self.mod.read(), "<test>", "exec")
+
+    def test_generating_method_with_self_keyword_argument(self):
+        cases = (
+            ("c.helper(self=1)", "def helper(self_, self):"),
+            ("c.helper(self, self=1)", "def helper(self_, arg0, self):"),
+            ("c.helper(self_, self=1)", "def helper(self_, arg0, self):"),
+            ("c.helper(self=1, self_=2)", "def helper(self__, self, self_):"),
+        )
+        for call, expected_sig in cases:
+            with self.subTest(call=call):
+                code = dedent(f"""\
+                    class C(object):
+                        pass
+                    c = C()
+                    self = 0
+                    self_ = 0
+                    {call}
+                """)
+                self.mod.write(code)
+                changes = self._get_generate_function(
+                    code.rindex("helper")
+                ).get_changes()
+                self.project.do(changes)
+                expected = dedent(f"""\
+                    class C(object):
+
+                        {expected_sig}
+                            pass
+                    c = C()
+                    self = 0
+                    self_ = 0
+                    {call}
+                """)
+                self.assertEqual(expected, self.mod.read())
+                exec(compile(self.mod.read(), "<test>", "exec"), {})
+
+    def test_generating_function_nfkc_duplicate_arguments(self):
+        code = dedent("""\
+            \ufb01 = 1
+            a_func(\ufb01, fi)
+        """)
+        self.mod.write(code)
+        changes = self._get_generate_function(code.index("a_func")).get_changes()
+        self.project.do(changes)
+        expected = dedent("""\
+            \ufb01 = 1
+            def a_func(\ufb01, arg1):
+                pass
+
+
+            a_func(\ufb01, fi)
+        """)
+        self.assertEqual(expected, self.mod.read())
+        compile(self.mod.read(), "<test>", "exec")
+
+    def test_generating_function_from_non_call_reference(self):
+        code = dedent("""\
+            callback = a_func
+        """)
+        self.mod.write(code)
+        changes = self._get_generate_function(code.index("a_func")).get_changes()
+        self.project.do(changes)
+        expected = dedent("""\
+            def a_func():
+                pass
+
+
+            callback = a_func
+        """)
+        self.assertEqual(expected, self.mod.read())
+        compile(self.mod.read(), "<test>", "exec")
+
+    def test_generating_function_avoids_earlier_arg_name_collision(self):
+        code = dedent("""\
+            arg2 = 1
+            b = 2
+            a_func(arg2, b, 3)
+        """)
+        self.mod.write(code)
+        changes = self._get_generate_function(code.index("a_func")).get_changes()
+        self.project.do(changes)
+        expected = dedent("""\
+            arg2 = 1
+            b = 2
+            def a_func(arg2, b, arg3):
+                pass
+
+
+            a_func(arg2, b, 3)
+        """)
+        self.assertEqual(expected, self.mod.read())
+        compile(self.mod.read(), "<test>", "exec")
