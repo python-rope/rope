@@ -385,6 +385,15 @@ class PyCoreScopesTest(unittest.TestCase):
         self.assertEqual(c_scope, scope.get_inner_scope_for_offset(10))
         self.assertEqual(scope, scope.get_inner_scope_for_offset(1))
 
+    def test_get_scope_for_offset_for_generator_argument(self):
+        code = "a = sum(i for i in range(10))\n"
+        scope = libutils.get_string_scope(self.project, code)
+
+        c_scope = scope.get_scopes()[0]
+        self.assertEqual(c_scope, scope.get_inner_scope_for_offset(code.index("i ")))
+        self.assertEqual(scope, scope.get_inner_scope_for_offset(code.index("sum")))
+        self.assertEqual(scope, scope.get_inner_scope_for_offset(code.rindex(")")))
+
     def test_get_scope_for_offset_for_in_nested_comprehension(self):
         code = "[i for i in [j for j in k]]\n"
         scope = libutils.get_string_scope(self.project, code)

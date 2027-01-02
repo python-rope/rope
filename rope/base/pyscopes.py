@@ -112,7 +112,9 @@ class Scope:
         """Checks if offset is in scope region"""
 
         region = self.get_region()
-        return region[0] < offset < region[1]
+        # a generator that is the only argument of a call has no parentheses
+        # of its own, so its region starts with its first name
+        return region[0] <= offset < region[1]
 
 
 class GlobalScope(Scope):
