@@ -459,8 +459,17 @@ class PatchedASTTest(unittest.TestCase):
         checker.check_children("JoinedStr", ['f"', "abc", "FormattedValue", "", '"'])
         checker.check_children(
             "FormattedValue",
-            ["{", "", "Name", "", ":", "{", "Name", "}", "01", "", "}"],
+            ["{", "", "Name", "", ":", "", "FormattedValue", "", "01", "", "}"],
         )
+
+    def test_dynamic_width_at_end_of_format_spec(self):
+        source = 'f"{n:{width}}"'
+        tree = patchedast.get_patched_ast(source, True)
+        outer = tree.body[0].value.values[0]
+        inner = outer.format_spec.values[0]
+        self.assertEqual(source[slice(*outer.region)], "{n:{width}}")
+        self.assertEqual(source[slice(*inner.region)], "{width}")
+        self.assertEqual(patchedast.write_ast(tree), source)
 
     def test_handling_format_strings_with_expression(self):
         source = 'f"abc{a + b}"\n'
