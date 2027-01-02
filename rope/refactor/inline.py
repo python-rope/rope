@@ -162,11 +162,11 @@ class InlineMethod(_Inliner):
         for file in resources:
             job_set.started_job(file.path)
             if file == self.resource:
-                changes.add_change(
-                    self._defining_file_changes(
-                        changes, remove=remove, only_current=only_current
-                    )
+                change = self._defining_file_changes(
+                    changes, remove=remove, only_current=only_current
                 )
+                if change.new_contents is not None:
+                    changes.add_change(change)
             else:
                 aim = None
                 if only_current and self.original == file:
