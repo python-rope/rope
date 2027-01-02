@@ -200,6 +200,15 @@ class Rename:
         new_name: str,
         **_unused,
     ):
+        # An ordinary name can also be bound to a special method, as in
+        # `size = __len__`; renaming that one is safe.
+        if sourceutils.is_special_name(self.old_name) and sourceutils.is_special_method(
+            self.old_pyname.get_object()
+        ):
+            raise exceptions.RefactoringError(
+                f"Cannot rename special method `{self.old_name}`; "
+                "Python calls it implicitly"
+            )
         if iskeyword(new_name):
             raise exceptions.RefactoringError(
                 f"Invalid refactoring target name. '{new_name}' is a Python keyword."

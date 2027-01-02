@@ -48,6 +48,64 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
         refactored = self._local_rename(code, code.index("label"), "title")
         self.assertEqual(code.replace("label", "title"), refactored)
 
+    def test_refuses_renaming_special_method(self):
+        code = dedent("""\
+            class C:
+                def __len__(self):
+                    return 1
+            result = C().__len__()
+        """)
+        mod = testutils.create_module(self.project, "mod")
+        mod.write(code)
+        for offset in (code.index("__len__"), code.rindex("__len__")):
+            with self.subTest(offset=offset):
+                with self.assertRaisesRegex(
+                    exceptions.RefactoringError,
+                    "Cannot rename special method `__len__`; Python calls it implicitly",
+                ):
+                    Rename(self.project, mod, offset).get_changes("length")
+                self.assertEqual(code, mod.read())
+
+    def test_rename_ordinary_alias_of_special_method(self):
+        code = dedent("""\
+            class C:
+                def __len__(self):
+                    return 1
+                size = __len__
+            result = C().size()
+        """)
+        self.assertEqual(
+            code.replace("size", "length"),
+            self._local_rename(code, code.index("size"), "length"),
+        )
+
+    def test_refuses_renaming_special_alias_of_special_method(self):
+        code = dedent("""\
+            class C:
+                def __add__(self, other):
+                    return 1
+                __radd__ = __add__
+        """)
+        with self.assertRaisesRegex(
+            exceptions.RefactoringError,
+            "Cannot rename special method `__radd__`; Python calls it implicitly",
+        ):
+            self._local_rename(code, code.index("__radd__"), "reflected_add")
+
+    def test_rename_method_named_with_only_underscores(self):
+        code = "class C:\n    def __(self):\n        return 1\nC().__()\n"
+        self.assertEqual(
+            code.replace("__", "method"),
+            self._local_rename(code, code.index("__"), "method"),
+        )
+
+    def test_rename_module_function_with_special_name(self):
+        code = "def __len__():\n    return 1\nresult = __len__()\n"
+        self.assertEqual(
+            code.replace("__len__", "length"),
+            self._local_rename(code, code.rindex("__len__"), "length"),
+        )
+
     def test_local_variable_but_not_parameter(self):
         code = dedent("""\
             a = 10
