@@ -1,4 +1,6 @@
 import copy
+import io
+import tokenize
 
 import rope.base.exceptions
 from rope.base import codeanalyze, evaluate, pyobjects, taskhandle, utils, worder
@@ -183,13 +185,47 @@ class _FunctionChangers:
             result.append(definition_info)
         return result
 
+    def _remove_commented_argument(self, source, call_info=None):
+        # Rebuilding the argument list discards comments between arguments.
+        if (
+            "#" not in source
+            or len(self.changers) != 1
+            or not isinstance(self.changers[0], ArgumentRemover)
+        ):
+            return None
+
+        index = self.changers[0].index
+        params = self.definition_info.args_with_defaults
+        if not 0 <= index < len(params):
+            return None
+        count = len(params)
+        if call_info is not None:
+            implicit = int(call_info.implicit_arg or call_info.constructor)
+            if index >= len(call_info.args):
+                names = [name for name, _ in call_info.keywords]
+                name = params[index][0]
+                if name not in names:
+                    return source
+                index = len(call_info.args) + names.index(name)
+            index -= implicit
+            count = len(call_info.args) + len(call_info.keywords) - implicit
+        if index < 0:
+            return None
+        return _remove_argument_from_source(source, index, count)
+
     def change_definition(self, call):
+        preserved = self._remove_commented_argument(call)
+        if preserved is not None:
+            return preserved
         return self.changed_definition_infos[-1].to_string()
 
     def change_call(self, primary, pyname, call):
         call_info = functionutils.CallInfo.read(
             primary, pyname, self.definition_info, call
         )
+        preserved = self._remove_commented_argument(call, call_info)
+        if preserved is not None:
+            return preserved
         mapping = functionutils.ArgumentMapping(self.definition_info, call_info)
 
         for definition_info, changer in zip(
@@ -198,6 +234,58 @@ class _FunctionChangers:
             changer.change_argument_mapping(definition_info, mapping)
 
         return mapping.to_call_info(self.changed_definition_infos[-1]).to_string()
+
+
+def _remove_argument_from_source(source, index, count):
+    """Remove one argument without reformatting the surrounding comments."""
+    lines = codeanalyze.SourceLinesAdapter(source)
+
+    def offset(position):
+        line, column = position
+        return lines.get_line_start(line) + column
+
+    # Collect the argument spans and their separators in the final pair
+    # of parentheses. Ignore commas inside strings, comments and nested calls.
+    depth = 0
+    spans = []
+    has_comment = False
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if token.type == tokenize.COMMENT:
+            has_comment = True
+            continue
+        if token.type == tokenize.NL:
+            continue
+        if token.type == tokenize.OP:
+            if token.string in "([{":
+                depth += 1
+                if depth == 1:
+                    spans = []
+                    start = None
+                    continue
+            elif token.string in ")]}":
+                depth -= 1
+                if depth == 0:
+                    if start is not None:
+                        spans.append((start, end, None))
+                    continue
+            elif token.string == "," and depth == 1:
+                spans.append((start, end, offset(token.start)))
+                start = None
+                continue
+        if depth:
+            if start is None:
+                start = offset(token.start)
+            end = offset(token.end)
+
+    # A lambda parameter list, for example, can introduce extra commas.
+    if not has_comment or len(spans) != count:
+        return None
+    start, end, comma = spans[index]
+    if index and source[spans[index - 1][1] : start].strip() == ",":
+        start = spans[index - 1][1]
+    elif comma is not None:
+        return source[:start] + source[end:comma] + source[comma + 1 :].lstrip(" \t")
+    return source[:start] + source[end:]
 
 
 class _ArgumentChanger:

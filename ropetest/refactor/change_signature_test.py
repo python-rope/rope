@@ -219,6 +219,104 @@ class ChangeSignatureTest(unittest.TestCase):
             self.mod.read(),
         )
 
+    def test_removing_argument_preserves_comments_in_signature_and_call(self):
+        self.mod.write(dedent("""\
+            def save(path,
+                     # how to open the file
+                     mode="rb",
+                     logger=None):
+                pass
+            save(path=filename,  # new (14:08)
+                 # mode="wb",
+                 mode="rb",
+                 logger=log)
+        """))
+        signature = change_signature.ChangeSignature(self.project, self.mod, 5)
+        self.project.do(signature.get_changes([change_signature.ArgumentRemover(2)]))
+        self.assertEqual(
+            dedent("""\
+                def save(path,
+                         # how to open the file
+                         mode="rb"):
+                    pass
+                save(path=filename,  # new (14:08)
+                     # mode="wb",
+                     mode="rb")
+            """),
+            self.mod.read(),
+        )
+
+    def test_removing_argument_with_comments_and_reordered_keywords(self):
+        self.mod.write(dedent("""\
+            def save(path, logger=None, mode=None):
+                pass
+            save(mode="rb",  # keep this
+                 logger=make_log(1, 2), path="a,b")
+            save("a", log,  # keep this too
+                 "rb")
+            save("a",  # logger omitted
+                 mode="rb")
+        """))
+        signature = change_signature.ChangeSignature(self.project, self.mod, 5)
+        self.project.do(signature.get_changes([change_signature.ArgumentRemover(1)]))
+        self.assertEqual(
+            dedent("""\
+                def save(path, mode=None):
+                    pass
+                save(mode="rb",  # keep this
+                     path="a,b")
+                save("a",  # keep this too
+                     "rb")
+                save("a",  # logger omitted
+                     mode="rb")
+            """),
+            self.mod.read(),
+        )
+
+    def test_removing_first_argument_keeps_comment_before_comma(self):
+        self.mod.write(dedent("""\
+            def save(logger, path):
+                pass
+            save(log  # log, if requested
+                 , "file")
+        """))
+        signature = change_signature.ChangeSignature(self.project, self.mod, 5)
+        self.project.do(signature.get_changes([change_signature.ArgumentRemover(0)]))
+        self.assertEqual(
+            dedent("""\
+                def save(path):
+                    pass
+                save(  # log, if requested
+                     "file")
+            """),
+            self.mod.read(),
+        )
+
+    def test_removing_method_argument_with_commented_call(self):
+        self.mod.write(dedent("""\
+            class Writer:
+                def save(self, path, logger):
+                    pass
+            Writer().save("café",  # path
+                          logger=make_log(1, 2),  # temporary
+            )
+        """))
+        signature = change_signature.ChangeSignature(
+            self.project, self.mod, self.mod.read().index("save")
+        )
+        self.project.do(signature.get_changes([change_signature.ArgumentRemover(2)]))
+        self.assertEqual(
+            dedent("""\
+                class Writer:
+                    def save(self, path):
+                        pass
+                Writer().save("café",  # path
+                              # temporary
+                )
+            """),
+            self.mod.read(),
+        )
+
     def test_removing_arguments(self):
         self.mod.write(dedent("""\
             def a_func(p1):
