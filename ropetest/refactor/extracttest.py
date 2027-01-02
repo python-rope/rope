@@ -2584,6 +2584,191 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
+    def test_extract_reading_names_imported_in_class_body(self):
+        code = dedent("""\
+            class A:
+                import os
+                x = os.getcwd()
+        """)
+        selected = "x = os.getcwd()"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+
+            def extracted(os):
+                x = os.getcwd()
+                return x
+
+            class A:
+                import os
+                x = extracted(os)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_reading_names_imported_in_function(self):
+        code = dedent("""\
+            def f():
+                import os.path, json as j
+                from sys import argv, path as p
+                print(os, j, argv, p)
+        """)
+        selected = "print(os, j, argv, p)"
+        start, end = code.index(selected), code.index(selected) + len(selected)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            def f():
+                import os.path, json as j
+                from sys import argv, path as p
+                extracted(os, j, argv, p)
+
+            def extracted(os, j, argv, p):
+                print(os, j, argv, p)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_import_in_function_returns_names_read_later(self):
+        code = dedent("""\
+            def f():
+                import os, sys
+                print(sys)
+                return os
+        """)
+        start, end = self._convert_line_range_to_offset(code, 2, 3)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            def f():
+                os = extracted()
+                return os
+
+            def extracted():
+                import os, sys
+                print(sys)
+                return os
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_import_does_not_return_names_imported_in_nested_function(self):
+        code = dedent("""\
+            def f():
+                import os
+                def g():
+                    import os
+                    return os
+                return g
+        """)
+        start, end = self._convert_line_range_to_offset(code, 2, 2)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            def f():
+                extracted()
+                def g():
+                    import os
+                    return os
+                return g
+
+            def extracted():
+                import os
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_returns_assigned_names_which_may_be_imported_later(self):
+        code = dedent("""\
+            def f(x):
+                yaml = None
+                if x:
+                    import yaml
+                return yaml
+        """)
+        start, end = self._convert_line_range_to_offset(code, 2, 2)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            def f(x):
+                yaml = extracted()
+                if x:
+                    import yaml
+                return yaml
+
+            def extracted():
+                yaml = None
+                return yaml
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_import_does_not_return_names_imported_again_later(self):
+        code = dedent("""\
+            def f():
+                try:
+                    import yaml
+                except ImportError:
+                    install()
+                import yaml
+                return yaml
+        """)
+        start, end = self._convert_line_range_to_offset(code, 2, 5)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            def f():
+                extracted()
+                import yaml
+                return yaml
+
+            def extracted():
+                try:
+                    import yaml
+                except ImportError:
+                    install()
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_does_not_pass_names_imported_in_extracted_code(self):
+        code = dedent("""\
+            def f(x):
+                if x:
+                    import yaml
+                if x:
+                    yaml = None
+                import yaml
+                print(yaml)
+        """)
+        start, end = self._convert_line_range_to_offset(code, 4, 7)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            def f(x):
+                if x:
+                    import yaml
+                extracted(x)
+
+            def extracted(x):
+                if x:
+                    yaml = None
+                import yaml
+                print(yaml)
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_global_extract_does_not_pass_or_return_names_imported_in_module(self):
+        code = dedent("""\
+            import json
+            import os
+            if os.name == "nt":
+                import json.tool
+            print(json)
+        """)
+        start, end = self._convert_line_range_to_offset(code, 3, 4)
+        refactored = self.do_extract_method(code, start, end, "extracted", global_=True)
+        expected = dedent("""\
+            import json
+            import os
+
+            def extracted():
+                if os.name == "nt":
+                    import json.tool
+
+            extracted()
+            print(json)
+        """)
+        self.assertEqual(expected, refactored)
+
     def test_extract_named_expression_in_class_body_returns_attribute(self):
         code = dedent("""\
             class A:

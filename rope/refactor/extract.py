@@ -1020,6 +1020,8 @@ class _FunctionInformationCollector(ast.RopeNodeVisitor):
         self.read = OrderedSet()
         self.postread = OrderedSet()
         self.postwritten = OrderedSet()
+        self.assigned = OrderedSet()
+        self.module_imports = OrderedSet()
         self.host_function = True
         self.conditional = False
         self.globals_ = OrderedSet()
@@ -1036,8 +1038,10 @@ class _FunctionInformationCollector(ast.RopeNodeVisitor):
             if name not in self.postwritten:
                 self.postread.add(name)
 
-    def _written_variable(self, name, lineno):
+    def _written_variable(self, name, lineno, imported=False):
         if self.start <= lineno <= self.end:
+            if not imported:
+                self.assigned.add(name)
             if self.conditional:
                 self.maybe_written.add(name)
             else:
@@ -1078,6 +1082,18 @@ class _FunctionInformationCollector(ast.RopeNodeVisitor):
             self._written_variable(node.id, node.lineno)
         if not isinstance(node.ctx, ast.Store):
             self._read_variable(node.id, node.lineno)
+
+    def _alias(self, node):
+        name = node.asname or node.name.split(".")[0]
+        if self.is_global and node.lineno < self.start:
+            # The extracted function can read the names imported in the module.
+            self.module_imports.add(name)
+            return
+        earlier = self.assigned if self.end < node.lineno else self.module_imports
+        if name in earlier:
+            # The import may not run, and then the earlier value is needed.
+            return
+        self._written_variable(name, node.lineno, imported=True)
 
     def _MatchAs(self, node):
         self._written_variable(node.name, node.lineno)
@@ -1407,6 +1423,9 @@ class _VariableReadsAndWritesFinder(ast.RopeNodeVisitor):
             self.written.add(node.id)
         if not isinstance(node.ctx, ast.Store):
             self.read.add(node.id)
+
+    def _alias(self, node):
+        self.written.add(node.asname or node.name.split(".")[0])
 
     def _FunctionDef(self, node):
         self.written.add(node.name)
