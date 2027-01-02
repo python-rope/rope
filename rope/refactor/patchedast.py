@@ -407,7 +407,10 @@ class _PatchingASTWalker:
         if node.format_spec:
             children.append(":")
             for val in node.format_spec.values:
-                children.append(val.value)
+                if isinstance(val, ast.FormattedValue):
+                    children.append(val)
+                else:
+                    children.append(val.value)
         children.append("}")
         self._handle(node, children)
 
