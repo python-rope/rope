@@ -925,6 +925,73 @@ class MoveRefactoringTest(unittest.TestCase):
         """)
         self.assertEqual(expected, self.mod4.read())
 
+    @testutils.only_for("3.15")
+    def test_moving_module_with_lazy_import(self) -> None:
+        self.origin_module.write(dedent("""\
+            lazy import pkg.mod4
+            print(pkg.mod4)
+        """))
+        self._move(self.mod4, None, self.destination_pkg_root)
+        self.assertEqual(
+            dedent("""\
+                lazy import destination_pkg_root.mod4
+                print(destination_pkg_root.mod4)
+            """),
+            self.origin_module.read(),
+        )
+
+    @testutils.only_for("3.15")
+    def test_moving_module_with_lazy_from_import(self) -> None:
+        self.origin_module.write(dedent("""\
+            lazy from pkg import mod4, mod5
+            print(mod4, mod5)
+        """))
+        self._move(self.mod4, None, self.destination_pkg_root)
+        self.assertEqual(
+            dedent("""\
+                lazy from pkg import mod5
+                lazy from destination_pkg_root import mod4
+                print(mod4, mod5)
+            """),
+            self.origin_module.read(),
+        )
+
+    @testutils.only_for("3.15")
+    def test_moving_module_with_lazy_from_import_next_to_eager_import(self) -> None:
+        testutils.create_module(self.project, "other", self.destination_pkg_root)
+        self.origin_module.write(dedent("""\
+            from destination_pkg_root import other
+            lazy from pkg import mod4
+            print(other, mod4)
+        """))
+        self._move(self.mod4, None, self.destination_pkg_root)
+        self.assertEqual(
+            dedent("""\
+                from destination_pkg_root import other
+                lazy from destination_pkg_root import mod4
+                print(other, mod4)
+            """),
+            self.origin_module.read(),
+        )
+
+    @testutils.only_for("3.15")
+    def test_moving_module_with_lazy_import_of_member(self) -> None:
+        self.mod4.write("mod4 = 1\n")
+        self.origin_module.write(dedent("""\
+            import pkg
+            lazy from pkg.mod4 import mod4
+            print(pkg, mod4)
+        """))
+        self._move(self.mod4, None, self.destination_pkg_root)
+        self.assertEqual(
+            dedent("""\
+                import pkg
+                lazy from destination_pkg_root.mod4 import mod4
+                print(pkg, mod4)
+            """),
+            self.origin_module.read(),
+        )
+
     def test_moving_package_with_from_and_normal_imports(self) -> None:
         code = dedent("""\
             from pkg import mod4

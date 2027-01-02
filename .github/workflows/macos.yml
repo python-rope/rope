@@ -1,6 +1,8 @@
-# Keep in sync with main.yml. The macOS jobs are in their own workflow
+# Keep the steps in sync with main.yml. The macOS tests are optional and
+# run only on the latest released Python. They are in their own workflow
 # because hosted macOS runners are often short of capacity, and a job
-# which never gets a runner fails its whole workflow.
+# which never gets a runner fails its whole workflow, even with
+# `continue-on-error`.
 name: Run tests (macOS)
 
 on:
@@ -17,10 +19,11 @@ jobs:
     name: Test - ${{ matrix.python-version }} - ${{matrix.os}}
     runs-on: ${{matrix.os}}
     timeout-minutes: 20
+    continue-on-error: true
 
     strategy:
       matrix:
-        python-version: ['3.10', '3.11', '3.12', '3.13', '3.14', '3.15.0-rc.1']
+        python-version: ['3.15']
         os: [macos-latest]
       fail-fast: false
     steps:
