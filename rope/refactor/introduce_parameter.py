@@ -1,3 +1,5 @@
+import ast
+
 import rope.base.change  # Use fully qualified names for clarity.
 from rope.base import codeanalyze, evaluate, exceptions, worder
 from rope.refactor import functionutils, occurrences, sourceutils
@@ -55,6 +57,25 @@ class IntroduceParameter:
         word_finder = worder.Worder(self.resource.read())
         return word_finder.get_primary_at(self.offset)
 
+    def _get_default(self):
+        primary = self._get_primary()
+        if primary:
+            # A default is evaluated where the function is defined, so no name
+            # bound inside the function can be used in it, not just a bare one:
+            # `a.var` is as unevaluable there as `a` is.
+            local_names = self.pyfunction.get_scope().get_names()
+            try:
+                expression = ast.parse("(%s)" % primary, mode="eval")
+            except SyntaxError:
+                return primary
+            for node in ast.walk(expression):
+                if isinstance(node, ast.Name) and node.id in local_names:
+                    raise exceptions.RefactoringError(
+                        "Cannot use <%s> as a default, because <%s> is bound "
+                        "inside the function" % (primary, node.id)
+                    )
+        return primary
+
     def _get_name_and_pyname(self):
         return (
             worder.get_name_at(self.resource, self.offset),
@@ -69,7 +90,9 @@ class IntroduceParameter:
             replaced=self.pyname,
         )
         definition_info = functionutils.DefinitionInfo.read(self.pyfunction)
-        definition_info.args_with_defaults.append((new_parameter, self._get_primary()))
+        definition_info.args_with_defaults.append(
+            (new_parameter, self._get_default())
+        )
         collector = codeanalyze.ChangeCollector(self.resource.read())
         header_start, header_end = self._get_header_offsets()
         body_start, body_end = sourceutils.get_body_region(self.pyfunction)
