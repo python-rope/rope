@@ -1502,7 +1502,7 @@ class CodeAssistInProjectsTest(unittest.TestCase):
                 pass
         """))
         code = dedent("""\
-            import mod1
+            from . import mod1
             mod1.""")
         result = self._assist(code, resource=mod2)
         self.assert_completion_in_result("a_func", "imported", result)
@@ -1516,7 +1516,7 @@ class CodeAssistInProjectsTest(unittest.TestCase):
                 pass
         """))
         code = dedent("""\
-            import mod1
+            from . import mod1
             mod1.a_func
         """)
         result = get_definition_location(self.project, code, len(code) - 2, mod2)
@@ -1537,7 +1537,7 @@ class CodeAssistInProjectsTest(unittest.TestCase):
                 pass
         '''))
         code = dedent("""\
-            import mod1
+            from . import mod1
             mod1.a_func
         """)
         result = get_doc(self.project, code, len(code) - 2, mod2)
