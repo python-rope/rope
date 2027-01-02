@@ -28,6 +28,14 @@ class RestructureTest(unittest.TestCase):
         self.project.do(refactoring.get_changes())
         self.assertEqual("a = int(1)\nb = 1\n", self.mod.read())
 
+    def test_preserving_singleton_tuple_subscript(self):
+        refactoring = restructure.Restructure(
+            self.project, "old[${key}]", "new[${key}]"
+        )
+        self.mod.write("old[index,]\n")
+        self.project.do(refactoring.get_changes())
+        self.assertEqual("new[index,]\n", self.mod.read())
+
     def test_replacing_patterns_with_normal_names(self):
         refactoring = restructure.Restructure(
             self.project, "${a} = 1", "${a} = int(1)", args={"a": "exact"}
