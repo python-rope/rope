@@ -1,3 +1,4 @@
+import atexit
 import logging
 import os.path
 import shutil
@@ -12,6 +13,7 @@ from rope.contrib import generate
 logging.basicConfig(format="%(levelname)s:%(funcName)s:%(message)s", level=logging.INFO)
 
 RUN_TMP_DIR = tempfile.mkdtemp(prefix="ropetest-run-")
+atexit.register(shutil.rmtree, RUN_TMP_DIR, ignore_errors=True)
 
 
 def sample_project(foldername=None, **kwds):
