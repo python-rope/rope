@@ -68,7 +68,9 @@ class Finder:
 
     """
 
-    def __init__(self, project, name, filters=None, docs=False):
+    def __init__(
+        self, project, name, filters=None, docs=False, *, skipped_resources=None
+    ):
         if filters is None:
             filters = [lambda o: True]
         self.project = project
@@ -76,12 +78,24 @@ class Finder:
         self.docs = docs
         self.filters = filters
         self._textual_finder = _TextualFinder(name, docs=docs)
+        self._skipped_resources = skipped_resources
 
     def find_occurrences(self, resource=None, pymodule=None):
         """Generate `Occurrence` instances"""
         tools = _OccurrenceToolsCreator(
             self.project, resource=resource, pymodule=pymodule, docs=self.docs
         )
+        if self._skipped_resources is not None and tools.pymodule.has_errors:
+            resource = tools.resource
+            # The parsed module substitutes empty source on error. Search the
+            # original text without tokenizing it, since tokenization can fail too.
+            if (
+                resource is not None
+                and next(self._textual_finder._normal_search(resource.read()), None)
+                is not None
+            ):
+                self._skipped_resources.add(resource)
+            return
         for offset in self._textual_finder.find_offsets(tools.source_code):
             occurrence = Occurrence(tools, offset)
             for filter in self.filters:
@@ -104,6 +118,8 @@ def create_finder(
     instance=None,
     in_hierarchy=False,
     keywords=True,
+    *,
+    skipped_resources=None,
 ):
     """A factory for `Finder`
 
@@ -132,7 +148,9 @@ def create_finder(
             filters.append(InHierarchyFilter(pyname))
     if unsure:
         filters.append(UnsureFilter(unsure))
-    return Finder(project, name, filters=filters, docs=docs)
+    return Finder(
+        project, name, filters=filters, docs=docs, skipped_resources=skipped_resources
+    )
 
 
 class Occurrence:
