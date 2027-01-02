@@ -149,6 +149,47 @@ class PyCoreScopesTest(unittest.TestCase):
             ["e_var"],
         )
 
+    def test_comprehension_scope_inside_return(self):
+        code = dedent("""\
+            def a_func(e_var):
+                return [b_var + d_var for b_var, c_var in e_var]
+        """)
+        scope = libutils.get_string_scope(self.project, code)
+
+        func_scope = scope.get_scopes()[0]
+        self.assertEqual(1, len(func_scope.get_scopes()))
+        self.assertEqual(
+            list(sorted(func_scope.get_scopes()[0].get_defined_names())),
+            ["b_var", "c_var"],
+        )
+
+    def test_comprehension_scope_inside_yield(self):
+        code = dedent("""\
+            def a_func(e_var):
+                yield {b_var: d_var for b_var, c_var in e_var}
+        """)
+        scope = libutils.get_string_scope(self.project, code)
+
+        func_scope = scope.get_scopes()[0]
+        self.assertEqual(1, len(func_scope.get_scopes()))
+        self.assertEqual(
+            list(sorted(func_scope.get_scopes()[0].get_defined_names())),
+            ["b_var", "c_var"],
+        )
+
+    def test_inline_assignment_inside_return(self):
+        code = dedent("""\
+            def a_func(b_var):
+                return (a_var := b_var) + a_var
+        """)
+        scope = libutils.get_string_scope(self.project, code)
+
+        func_scope = scope.get_scopes()[0]
+        self.assertEqual(
+            list(sorted(func_scope.get_names())),
+            ["a_var", "b_var"],
+        )
+
     def test_simple_class_scope(self):
         code = dedent("""\
             class SampleClass(object):

@@ -1415,6 +1415,23 @@ class InlineTest(unittest.TestCase):
         refactored = self._inline(code, code.index("start"))
         self.assertEqual("print(1 <= 2)\n", refactored)
 
+    def test_inlining_variables_skips_comprehension_variables_in_return(self):
+        code = dedent("""\
+            def a_func(values):
+                item = 0
+                print(item)
+                return [item for item in values]
+        """)
+        refactored = self._inline(code, code.index("item"))
+        self.assertEqual(
+            dedent("""\
+                def a_func(values):
+                    print(0)
+                    return [item for item in values]
+            """),
+            refactored,
+        )
+
     def test_inlining_variables_in_other_modules(self):
         self.mod.write("myvar = 1\n")
         self.mod2.write(dedent("""\
