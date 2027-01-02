@@ -264,6 +264,19 @@ class StatementEvaluator(ast.RopeNodeVisitor):
             pyobject=rope.base.builtins.get_dict(keys, values)
         )
 
+    def _Set(self, node):
+        holding = None
+        if node.elts:
+            first = node.elts[0]
+            if isinstance(first, ast.Starred):
+                iterable = eval_node(self.scope, first.value)
+                holding = rope.base.builtins._infer_sequence_for_pyname(iterable)
+            else:
+                holding = self._get_object_for_node(first)
+        self.result = rope.base.pynames.UnboundName(
+            pyobject=rope.base.builtins.get_set(holding)
+        )
+
     def _List(self, node):
         holding = None
         if node.elts:
