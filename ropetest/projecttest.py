@@ -504,15 +504,32 @@ class ProjectTest(unittest.TestCase):
         sample_file.write(contents)
         self.assertEqual(contents, sample_file.read())
 
-    # XXX: supporting utf_8_sig
-    def xxx_test_file_encoding_reading_for_notepad_styles(self):
-        sample_file = self.project.root.create_file("my_file.txt")
-        contents = "#\N{LATIN SMALL LETTER I WITH DIAERESIS}\n"
-        file = open(sample_file.real_path, "w")
-        # file.write('\xef\xbb\xbf')
-        file.write(contents.encode("utf-8-sig"))
-        file.close()
+    def test_utf8_bom_is_hidden_on_read_and_preserved_on_write(self):
+        sample_file = self.project.root.create_file("with_bom.py")
+        contents = "# \N{LATIN SMALL LETTER I WITH DIAERESIS}\n"
+        sample_file.write(contents.encode("utf-8-sig"))
         self.assertEqual(contents, sample_file.read())
+        sample_file.write(contents + "x = 1\n")
+        self.assertEqual(
+            (contents + "x = 1\n").encode("utf-8-sig"), sample_file.read_bytes()
+        )
+
+    def test_utf8_bom_is_used_when_an_encoding_cookie_conflicts(self):
+        sample_file = self.project.root.create_file("with_bom.txt")
+        contents = "# coding: latin-1\n# \N{LATIN SMALL LETTER R WITH CARON}\n"
+        sample_file.write(contents.encode("utf-8-sig"))
+        self.assertEqual(contents, sample_file.read())
+        sample_file.write(contents + "x = 1\n")
+        self.assertEqual(
+            (contents + "x = 1\n").encode("utf-8-sig"), sample_file.read_bytes()
+        )
+
+    def test_null_characters_are_written(self):
+        sample_file = self.project.root.create_file("my_file.txt")
+        sample_file.write("a\0b\n")
+        self.assertEqual(b"a\0b\n", sample_file.read_bytes())
+        sample_file.write(sample_file.read() + "c\n")
+        self.assertEqual(b"a\0b\nc\n", sample_file.read_bytes())
 
     def test_using_project_get_file(self):
         myfile = self.project.get_file(self.sample_file)
