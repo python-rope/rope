@@ -29,7 +29,9 @@ class RestructureTest(unittest.TestCase):
         self.assertEqual("a = int(1)\nb = 1\n", self.mod.read())
 
     def test_preserving_singleton_tuple_subscript(self):
-        refactoring = restructure.Restructure(self.project, "old[${key}]", "new[${key}]")
+        refactoring = restructure.Restructure(
+            self.project, "old[${key}]", "new[${key}]"
+        )
         self.mod.write("old[index,]\n")
         self.project.do(refactoring.get_changes())
         self.assertEqual("new[index,]\n", self.mod.read())
