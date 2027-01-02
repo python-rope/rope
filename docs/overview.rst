@@ -725,6 +725,23 @@ Organize imports sorts imports, too.  It does that according to
   [the rest of module]
 
 
+Keeping Intentional Imports
+---------------------------
+
+To keep an import used for side effects or re-exported for callers,
+add ``# noqa: F401`` or a bare ``# noqa`` to the import::
+
+  import signals  # noqa: F401
+  from .api import Client  # noqa: F401, F403
+
+Organize Imports preserves the whole statement, including the comment,
+when removing unused imports.  On a multiline import the marker can
+appear on the opening line, beside any of the names, or on the closing
+line.  Put names that should still be cleaned up in a separate import.
+The marked statement can move when sorted, but is not split or merged
+with another import.
+
+
 Handling Long Imports
 ---------------------
 

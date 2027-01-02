@@ -1,7 +1,19 @@
+import re
 from typing import List, Union
 
 from rope.base import ast, evaluate, exceptions, pynames, pynamesdef, pyobjects, utils
 from rope.refactor.importutils import actions, importinfo
+
+
+def _keep_unused(statement):
+    """Recognize bare noqa or an explicit F401 in an import comment."""
+    for marker in re.finditer(
+        r"#[ \t]*noqa\b([^#\n]*)", statement or "", re.IGNORECASE
+    ):
+        codes = marker[1].strip()
+        if not codes.startswith(":") or "F401" in re.split(r"[,\s]+", codes[1:]):
+            return True
+    return False
 
 
 class ModuleImports:
@@ -11,6 +23,7 @@ class ModuleImports:
         self.separating_lines = 0
         self.filter = import_filter
         self.sorted = False
+        self._preserved = set()
 
     @property
     @utils.saveit
@@ -100,7 +113,15 @@ class ModuleImports:
                 assignments.append(assignment.right)
         return result
 
+    def _organizable_imports(self):
+        # Keep marked statements intact when splitting or merging imports.
+        # Sorting still moves the original statement together with its comment.
+        return [stmt for stmt in self.imports if stmt not in self._preserved]
+
     def remove_unused_imports(self):
+        self._preserved = {
+            stmt for stmt in self.imports if _keep_unused(stmt.main_statement)
+        }
         can_select = _OneTimeSelector(
             self._get_unbound_names(self.pymodule)
             | self._get_all_star_list(self.pymodule)
@@ -109,7 +130,7 @@ class ModuleImports:
         visitor = actions.RemovingVisitor(
             self.project, self._current_folder(), can_select
         )
-        for import_statement in self.imports:
+        for import_statement in self._organizable_imports():
             import_statement.accept(visitor)
 
     def get_used_imports(self, defined_pyobject):
@@ -207,7 +228,7 @@ class ModuleImports:
         visitor = actions.AddingVisitor(
             self.project, [import_info], match_lazy_status=match_lazy_status
         )
-        for import_statement in self.imports:
+        for import_statement in self._organizable_imports():
             if import_statement.accept(visitor):
                 break
         else:
@@ -244,7 +265,7 @@ class ModuleImports:
 
     def remove_duplicates(self):
         added_imports = []
-        for import_stmt in self.imports:
+        for import_stmt in self._organizable_imports():
             visitor = actions.AddingVisitor(
                 self.project, [import_stmt.import_info], match_lazy_status=True
             )
@@ -256,7 +277,7 @@ class ModuleImports:
 
     def force_single_imports(self):
         """force a single import per statement"""
-        for import_stmt in self.imports[:]:
+        for import_stmt in self._organizable_imports():
             import_info = import_stmt.import_info
             if import_info.is_empty() or import_stmt.readonly:
                 continue

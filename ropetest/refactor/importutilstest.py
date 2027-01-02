@@ -1252,6 +1252,55 @@ class ImportUtilsTest(unittest.TestCase):
         pymod = self.project.get_pymodule(self.mod1)
         self.assertEqual("", self.import_tools.organize_imports(pymod))
 
+    def test_organizing_imports_keeps_noqa_with_the_import_when_sorting(self):
+        self.mod.write(dedent("""\
+            import pkg1.mod1  # noqa: F401
+            import sys  # noqa: F4010
+            import os  # noqa
+            import pkg2  # noqa: E501
+            from pkg2 import mod3 as exported  # noqa: E501, F401
+        """))
+        pymod = self.project.get_pymodule(self.mod)
+        self.assertEqual(
+            dedent("""\
+                import os  # noqa
+
+                import pkg1.mod1  # noqa: F401
+                from pkg2 import mod3 as exported  # noqa: E501, F401
+            """),
+            self.import_tools.organize_imports(pymod),
+        )
+
+    def test_organizing_imports_preserves_noqa_in_multiline_imports(self):
+        source = dedent("""\
+            from os import (
+                path,
+            )  # noqa: F401
+
+            from pkg1 import (  # noqa: F401
+                mod1,
+            )
+            from pkg2 import (
+                mod2, mod3,  # noqa: F401
+            )
+        """)
+        self.mod.write(source)
+        self.project.prefs["split_imports"] = True
+        pymod = self.project.get_pymodule(self.mod)
+        self.assertEqual(source, self.import_tools.organize_imports(pymod))
+
+    def test_organizing_imports_does_not_merge_into_noqa_import(self):
+        source = dedent("""\
+            from pkg2 import mod2  # noqa: F401
+            from pkg2 import mod3
+
+
+            print(mod3)
+        """)
+        self.mod.write(source)
+        pymod = self.project.get_pymodule(self.mod)
+        self.assertEqual(source, self.import_tools.organize_imports(pymod))
+
     def test_organizing_imports_without_deduplication(self):
         contents = dedent("""\
             from pkg2 import mod2
