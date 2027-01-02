@@ -901,6 +901,25 @@ class MoveRefactoringTest(unittest.TestCase):
         )
 
     @testutils.only_for("3.15")
+    def test_moving_module_with_only_a_lazy_aliased_import(self) -> None:
+        self.origin_module.write("lazy import pkg.mod4 as q\nprint(q)\n")
+        self._move(self.mod4, None, self.destination_pkg_root)
+        self.assertEqual(
+            "lazy import destination_pkg_root.mod4 as q\nprint(q)\n",
+            self.origin_module.read(),
+        )
+
+    @testutils.only_for("3.15")
+    def test_moving_module_with_only_a_lazy_import_of_member(self) -> None:
+        self.mod4.write("x = 1\n")
+        self.origin_module.write("lazy from pkg.mod4 import x\nprint(x)\n")
+        self._move(self.mod4, None, self.destination_pkg_root)
+        self.assertEqual(
+            "lazy from destination_pkg_root.mod4 import x\nprint(x)\n",
+            self.origin_module.read(),
+        )
+
+    @testutils.only_for("3.15")
     def test_moving_module_with_lazy_from_import(self) -> None:
         self.origin_module.write(dedent("""\
             lazy from pkg import mod4, mod5

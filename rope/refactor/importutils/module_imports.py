@@ -370,7 +370,7 @@ class ModuleImports:
             if not import_statement.readonly:
                 import_statement.accept(visitor)
         for import_info in visitor.new_imports:
-            self.add_import(import_info)
+            self.add_import(import_info, match_lazy_status=True)
         return visitor.to_be_renamed
 
     def remove_pyname(self, pyname):

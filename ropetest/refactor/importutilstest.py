@@ -1703,6 +1703,29 @@ class ImportUtilsTest(unittest.TestCase):
             self.import_tools.handle_long_imports(pymod, maxdots=2),
         )
 
+    @testutils.only_for("3.15")
+    def test_handling_long_lazy_import(self):
+        self.mod.write("lazy import p1.p2.p3.m1\n\n\nm = p1.p2.p3.m1\n")
+        pymod = self.project.get_pymodule(self.mod)
+        self.assertEqual(
+            "lazy from p1.p2.p3 import m1\n\n\nm = m1\n",
+            self.import_tools.handle_long_imports(pymod, maxdots=2),
+        )
+
+    @testutils.only_for("3.15")
+    def test_handling_long_imports_keeps_lazy_and_eager_imports_separate(self):
+        for first, second in (("lazy ", ""), ("", "lazy ")):
+            with self.subTest(first=first, second=second):
+                existing = f"{first}from pkg2 import mod2\n"
+                self.mod.write(
+                    existing + f"{second}import pkg2.mod3\n\n\nprint(mod2, pkg2.mod3)\n"
+                )
+                pymod = self.project.get_pymodule(self.mod)
+                self.assertEqual(
+                    existing + f"{second}from pkg2 import mod3\n\n\nprint(mod2, mod3)\n",
+                    self.import_tools.handle_long_imports(pymod, maxdots=0),
+                )
+
     def test_handling_long_imports_for_many_dots(self):
         self.mod.write(dedent("""\
             import p1.p2.p3.m1
