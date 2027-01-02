@@ -335,6 +335,7 @@ class _ExtractCollector:
         self.matches = None
         self.replacements = None
         self.definition_location = None
+        self.matches_default = False
 
 
 class _ExtractPerformer:
@@ -421,10 +422,43 @@ class _ExtractPerformer:
                     last_match_end = end
         collector.matches = matches
 
+    def _in_sibling_default(self, match, scope):
+        if (
+            self.info.variable
+            or not self.info.one_line
+            or scope.get_kind() != "Function"
+            or scope.parent is not self.info.new_name_scope
+            or scope.parent.get_kind() == "Class"
+        ):
+            return False
+
+        def contains(node):
+            if node is match.ast:
+                return True
+            # Don't bypass a name check across a nested expression scope.
+            if isinstance(
+                node,
+                (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp),
+            ):
+                return False
+            return any(contains(child) for child in ast.iter_child_nodes(node))
+
+        args = scope.pyobject.get_ast().args
+        return any(
+            contains(default)
+            for default in chain(args.defaults, args.kw_defaults)
+            if default is not None
+        )
+
     def _check_new_name_in_matches(self, collector):
         for match in collector.matches:
             lineno = self.info.lines.get_line_number(match.get_region()[0])
             scope = self.info.global_scope.get_inner_scope_for_line(lineno)
+            # Defaults run when the def statement executes, before its
+            # parameters exist. The body can start on the very same line.
+            if self._in_sibling_default(match, scope):
+                collector.matches_default = True
+                scope = scope.parent
             self.info.check_new_name_not_hidden(scope)
 
     @staticmethod
@@ -454,8 +488,16 @@ class _ExtractPerformer:
             else:
                 if self.info.variable:
                     return [self.info.scope_region]
-                else:
-                    return [self.info._get_scope_region(self.info.scope.parent)]
+                parent = self.info.scope.parent
+                start, end = self.info._get_scope_region(parent)
+                if parent.get_kind() == "Function":
+                    # A helper nested in this function cannot be called
+                    # from the function's own parameter defaults.
+                    header_end = self.info.logical_lines.logical_line_in(
+                        parent.get_start()
+                    )[1]
+                    start = self.info.lines.get_line_start(header_end + 1)
+                return [(start, end)]
         else:
             return [self.info.region]
 
@@ -466,10 +508,14 @@ class _ExtractPerformer:
             start_line = self.info.logical_lines.logical_line_in(start)[0]
             matched_lines.append(start_line)
         location_finder = _DefinitionLocationFinder(self.info, matched_lines)
-        collector.definition_location = (
-            location_finder.find_lineno(),
-            location_finder.find_indents(),
-        )
+        if collector.matches_default:
+            collector.definition_location = location_finder.before_first_match()
+            collector.definition = collector.definition.rstrip("\n") + "\n\n"
+        else:
+            collector.definition_location = (
+                location_finder.find_lineno(),
+                location_finder.find_indents(),
+            )
 
     def _find_definition(self, collector):
         if self.info.variable:
@@ -489,6 +535,17 @@ class _DefinitionLocationFinder:
         # This only happens when subexpressions cannot be matched
         if not matched_lines:
             self.matched_lines.append(self.info.region_lines[0])
+
+    def before_first_match(self):
+        # A default can call the helper as soon as its def runs. Insert it
+        # before the containing statement, including any decorators.
+        first = min(self.matched_lines)
+        body = self.info.new_name_scope.pyobject.get_ast().body
+        statement = next(stmt for stmt in body if stmt.end_lineno >= first)
+        decorators = getattr(statement, "decorator_list", [])
+        start = min(node.lineno for node in [statement, *decorators])
+        lineno = self.info.logical_lines.logical_line_in(start)[0]
+        return lineno, sourceutils.get_indents(self.info.lines, lineno)
 
     def find_lineno(self):
         if self.info.variable and not self.info.make_global:
