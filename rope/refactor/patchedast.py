@@ -693,7 +693,12 @@ class _PatchingASTWalker:
 
     def _Tuple(self, node):
         if node.elts:
-            self._handle(node, self._child_nodes(node.elts, ","), eat_parens=True)
+            children = self._child_nodes(node.elts, ",")
+            # In a subscript like a[key,], the comma makes the key a tuple.
+            _, end = self.ast_adapter[node]
+            if self.source[end - 1] == ",":
+                children.append(",")
+            self._handle(node, children, eat_parens=True)
         else:
             empty_tuple = self.ast_adapter.get_source_segment(node)
             self._handle(node, [empty_tuple])
