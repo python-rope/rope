@@ -1,3 +1,4 @@
+import unicodedata
 from operator import itemgetter
 from typing import Optional, Tuple
 
@@ -55,6 +56,11 @@ def eval_str2(holding_scope, name):
     return eval_node2(holding_scope, node)
 
 
+def _normalized(name: str) -> str:
+    """Return a name from the source as Python and `ast` have it (PEP 3131)"""
+    return unicodedata.normalize("NFKC", name)
+
+
 class ScopeNameFinder:
     def __init__(self, pymodule):
         self.module_scope = pymodule.get_scope()
@@ -95,7 +101,7 @@ class ScopeNameFinder:
         holding_scope = self.module_scope.get_inner_scope_for_offset(offset)
         # function keyword parameter
         if self.worder.is_function_keyword_parameter(offset):
-            keyword_name = self.worder.get_word_at(offset)
+            keyword_name = _normalized(self.worder.get_word_at(offset))
             pyobject = self.get_enclosing_function(offset)
             if isinstance(pyobject, pyobjectsdef.PyFunction):
                 parameter_name = pyobject.get_parameters().get(keyword_name, None)
@@ -108,14 +114,14 @@ class ScopeNameFinder:
             class_scope = holding_scope
             if lineno == holding_scope.get_start():
                 class_scope = holding_scope.parent
-            name = self.worder.get_primary_at(offset).strip()
+            name = _normalized(self.worder.get_primary_at(offset).strip())
             try:
                 return (None, class_scope.pyobject[name])
             except rope.base.exceptions.AttributeNotFoundError:
                 return (None, None)
         # function header
         if self._is_function_name_in_function_header(holding_scope, offset, lineno):
-            name = self.worder.get_primary_at(offset).strip()
+            name = _normalized(self.worder.get_primary_at(offset).strip())
             return (None, holding_scope.parent[name])
         # module in a from statement or an imported name that is aliased
         if self.worder.is_from_statement_module(

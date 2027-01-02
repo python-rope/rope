@@ -1,3 +1,4 @@
+import unicodedata
 import warnings
 from keyword import iskeyword
 
@@ -49,6 +50,8 @@ class Rename:
                 self.old_name = resource.name
             else:
                 self.old_name = resource.name[:-3]
+        # `ast` and the scopes have names in NFKC form
+        self.old_name = unicodedata.normalize("NFKC", self.old_name)
 
     def get_old_name(self):
         return self.old_name
