@@ -114,6 +114,42 @@ class ChangeSignatureTest(unittest.TestCase):
             self.mod.read(),
         )
 
+    def test_removing_argument_preserves_assignment_expression_default(self):
+        self.mod.write(dedent("""\
+            def a_func(unused, value=(saved := 1)):
+                pass
+        """))
+        signature = change_signature.ChangeSignature(
+            self.project, self.mod, self.mod.read().index("a_func")
+        )
+        self.project.do(signature.get_changes([change_signature.ArgumentRemover(0)]))
+        self.assertEqual(
+            dedent("""\
+                def a_func(value=(saved := 1)):
+                    pass
+            """),
+            self.mod.read(),
+        )
+
+    def test_normalizing_keeps_parentheses_required_in_keyword_values(self):
+        for expression in ("saved := 1", "yield 1", "yield from items"):
+            with self.subTest(expression=expression):
+                code = dedent(f"""\
+                    def a_func(first=None, second=None):
+                        pass
+
+                    def caller(items):
+                        a_func(second=({expression}))
+                """)
+                self.mod.write(code)
+                signature = change_signature.ChangeSignature(
+                    self.project, self.mod, code.index("a_func")
+                )
+                self.project.do(
+                    signature.get_changes([change_signature.ArgumentNormalizer()])
+                )
+                self.assertEqual(code, self.mod.read())
+
     def test_normalizing_call_preserves_non_ascii_arguments(self):
         self.mod.write(dedent("""\
             def a_func(label, value):

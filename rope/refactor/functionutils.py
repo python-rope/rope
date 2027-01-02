@@ -232,6 +232,10 @@ class _BaseFunctionParser:
     def _get_source_range(self, tree: ast.AST) -> str:
         source = self._lines.get_source_segment(tree)
         assert source is not None
+        # AST spans omit the parentheses required around these expressions
+        # in defaults and keyword arguments.
+        if isinstance(tree, (ast.NamedExpr, ast.Yield, ast.YieldFrom)):
+            return f"({source})"
         return source
 
 
