@@ -40,6 +40,17 @@ class BrokenFilesTest(unittest.TestCase):
         self.assertEqual(HELPER, dest.read())
         self.assertEqual(BROKEN, self.broken.read())
 
+    def test_move_indented_global(self):
+        only = "import sys\nif sys:\n    def helper():\n        return 1\n"
+        dest = testutils.create_module(self.project, "dest")
+        source = testutils.create_module(self.project, "source")
+        for code in [only, only.replace("    def", "    y = 1\n    def")]:
+            with self.subTest(code=code):
+                source.write(code)
+                mover = create_move(self.project, source, code.index("helper"))
+                with self.assertRaises(exceptions.ModuleSyntaxError):
+                    mover.get_changes(dest)
+
     def test_move_broken_module(self):
         pkg = testutils.create_package(self.project, "pkg")
         mover = create_move(self.project, self.broken)

@@ -122,9 +122,7 @@ class MoveMethod:
             import_tools = importutils.ImportTools(self.project)
             new_imports = self._get_used_imports(import_tools)
             if new_imports:
-                goal_pymodule = libutils.get_string_module(
-                    self.project, result, resource2
-                )
+                goal_pymodule = _get_string_module(self.project, result, resource2)
                 result = _add_imports_to_module(
                     import_tools, goal_pymodule, new_imports
                 )
@@ -201,7 +199,7 @@ class MoveMethod:
     def _get_body(self, host="host"):
         self_name = self._get_self_name()
         body = self_name + " = None\n" + self._get_unchanged_body()
-        pymodule = libutils.get_string_module(self.project, body)
+        pymodule = _get_string_module(self.project, body)
         finder = occurrences.create_finder(self.project, self_name, pymodule[self_name])
         result = rename.rename_in_module(finder, host, pymodule=pymodule)
         if result is None:
@@ -391,10 +389,10 @@ class MoveGlobal:
         start, end = self._get_moving_region()
         renamer = ModuleSkipRenamer(occurrence_finder, self.source, handle, start, end)
         source = renamer.get_changed_module()
-        pymodule = libutils.get_string_module(self.project, source, self.source)
+        pymodule = _get_string_module(self.project, source, self.source)
         source = self.import_tools.organize_imports(pymodule, sort=False)
         if handle.occurred:
-            pymodule = libutils.get_string_module(self.project, source, self.source)
+            pymodule = _get_string_module(self.project, source, self.source)
             # Adding new import
             source, imported = importutils.add_import(
                 self.project, pymodule, self._new_modname(dest), self.old_name
@@ -433,10 +431,10 @@ class MoveGlobal:
 
         # Organizing imports
         source = result
-        pymodule = libutils.get_string_module(self.project, source, dest)
+        pymodule = _get_string_module(self.project, source, dest)
         source = self.import_tools.organize_imports(pymodule, sort=False, unused=False)
         # Remove unused imports of the old module
-        pymodule = libutils.get_string_module(self.project, source, dest)
+        pymodule = _get_string_module(self.project, source, dest)
         source = self.import_tools.organize_imports(
             pymodule,
             sort=False,
@@ -452,7 +450,7 @@ class MoveGlobal:
         )
 
     def _get_module_with_imports(self, source_code, resource):
-        pymodule = libutils.get_string_module(self.project, source_code, resource)
+        pymodule = _get_string_module(self.project, source_code, resource)
         return self.import_tools.module_imports(pymodule)
 
     def _get_moving_element(self):
@@ -494,7 +492,7 @@ class MoveGlobal:
             return pymodule, False
         else:
             resource = pymodule.get_resource()
-            pymodule = libutils.get_string_module(self.project, source, resource)
+            pymodule = _get_string_module(self.project, source, resource)
             return pymodule, True
 
 
@@ -758,9 +756,7 @@ class _MoveTools:
 
     def new_pymodule(self, pymodule, source):
         if source is not None:
-            return libutils.get_string_module(
-                self.project, source, pymodule.get_resource()
-            )
+            return _get_string_module(self.project, source, pymodule.get_resource())
         return pymodule
 
     def new_source(self, pymodule, source):
@@ -772,6 +768,12 @@ class _MoveTools:
         return _add_imports_to_module(self.import_tools, pymodule, new_imports)
 
 
+def _get_string_module(project, source, resource=None):
+    # The parsed source ends up in the changed files; ignoring its syntax
+    # errors would erase it.
+    return libutils.get_string_module(project, source, resource, force_errors=True)
+
+
 def _add_imports_to_module(import_tools, pymodule, new_imports):
     module_with_imports = import_tools.module_imports(pymodule)
     for new_import in new_imports:
@@ -781,7 +783,7 @@ def _add_imports_to_module(import_tools, pymodule, new_imports):
 
 def moving_code_with_imports(project, resource, source):
     import_tools = importutils.ImportTools(project)
-    pymodule = libutils.get_string_module(project, source, resource)
+    pymodule = _get_string_module(project, source, resource)
 
     # Strip comment prefix, if any. These need to stay before the moving
     # section, but imports would be added between them.
@@ -790,7 +792,7 @@ def moving_code_with_imports(project, resource, source):
     while start < lines.length() and lines.get_line(start).startswith("#"):
         start += 1
     moving_prefix = source[: lines.get_line_start(start)]
-    pymodule = libutils.get_string_module(
+    pymodule = _get_string_module(
         project, source[lines.get_line_start(start) :], resource
     )
 
@@ -802,12 +804,12 @@ def moving_code_with_imports(project, resource, source):
     imports.append(import_tools.get_from_import(resource, back_names))
 
     source = _add_imports_to_module(import_tools, pymodule, imports)
-    pymodule = libutils.get_string_module(project, source, resource)
+    pymodule = _get_string_module(project, source, resource)
 
     source = import_tools.relatives_to_absolutes(pymodule)
-    pymodule = libutils.get_string_module(project, source, resource)
+    pymodule = _get_string_module(project, source, resource)
     source = import_tools.organize_imports(pymodule, selfs=False)
-    pymodule = libutils.get_string_module(project, source, resource)
+    pymodule = _get_string_module(project, source, resource)
 
     # extracting imports after changes
     module_imports = import_tools.module_imports(pymodule)
