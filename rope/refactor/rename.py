@@ -1,3 +1,4 @@
+import itertools
 import warnings
 from keyword import iskeyword
 
@@ -127,7 +128,11 @@ class Rename:
                 new_name,
                 resource=file_,
                 preserve_imports=self._get_preserved_imports(file_),
-                extra_ranges=() if docs else self._export_ranges(file_),
+                extra_ranges=()
+                if docs
+                else itertools.chain(
+                    self._export_ranges(file_), self._newtype_ranges(file_)
+                ),
             )
             if new_content is not None:
                 changes.add_change(ChangeContents(file_, new_content))
@@ -164,6 +169,69 @@ class Rename:
                 if literal.endswith(self.old_name):
                     stop = start + len(literal)
                     yield stop - len(self.old_name), stop
+
+    def _newtype_ranges(self, resource):
+        """Find ``NewType`` name strings bound to the name being renamed.
+
+        In ``MyType = NewType("MyType", int)`` the string repeats the name
+        that is assigned to, so the two are renamed together.
+        """
+        module = self.project.get_pymodule(resource)
+        source = module.source_code
+        if self.old_name not in source:
+            return
+
+        positions = codeanalyze.ASTLinesAdapter(source)
+        for node in ast.walk(module.get_ast()):
+            if isinstance(node, ast.Assign) and len(node.targets) == 1:
+                target = node.targets[0]
+            elif isinstance(node, ast.AnnAssign):
+                target = node.target
+            else:
+                continue
+            call = node.value
+            if not (
+                isinstance(target, ast.Name)
+                and target.id == self.old_name
+                and isinstance(call, ast.Call)
+                and call.args
+                and isinstance(call.args[0], ast.Constant)
+                and call.args[0].value == self.old_name
+            ):
+                continue
+            offset, _ = positions[target]
+            pyname = evaluate.eval_location(module, offset)
+            if not occurrences.same_pyname(self.old_pyname, pyname):
+                continue
+            if not self._is_external_newtype(module, call):
+                continue
+            start, end = positions[call.args[0]]
+            literal = source[start:end].rstrip("\"'")
+            if literal.endswith(self.old_name):
+                stop = start + len(literal)
+                yield stop - len(self.old_name), stop
+
+    def _is_external_newtype(self, module, call):
+        """Whether `call` calls ``NewType`` of a typing module.
+
+        The module has to be named ``typing`` or ``typing_extensions`` and
+        be outside the project, so that a module of the project with the
+        same name is left alone.
+        """
+        scope = module.get_scope().get_inner_scope_for_line(call.lineno)
+        pyname = evaluate.eval_node(scope, call.func)
+        pyobject = pyname.get_object() if pyname is not None else None
+        if not (
+            isinstance(pyobject, pyobjects.PyDefinedObject)
+            and pyobject.get_name() == "NewType"
+        ):
+            return False
+        resource = pyobject.get_module().get_resource()
+        if resource is None:
+            return False
+        if resource.project == self.project and not self.project.is_ignored(resource):
+            return False
+        return libutils.modname(resource) in ("typing", "typing_extensions")
 
     def _get_preserved_imports(self, resource):
         """Find imported names whose definitions are outside the project.
@@ -332,9 +400,10 @@ def rename_in_module(
 
     `extra_ranges` is an optional iterable of ``(start, end)`` offsets
     that are replaced with `new_name` in addition to the occurrences.
-    `Rename.get_changes()` passes the names in ``__all__``: they are
-    strings, so `occurrences_finder` does not find them.  A range must
-    not overlap an occurrence.
+    `Rename.get_changes()` passes the names in ``__all__`` and the name
+    strings of ``NewType`` calls: they are strings, so
+    `occurrences_finder` does not find them.  A range must not overlap an
+    occurrence.
     """
     if resource is not None:
         source_code = resource.read()
