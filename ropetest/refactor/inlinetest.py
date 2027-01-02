@@ -1589,6 +1589,59 @@ class InlineTest(unittest.TestCase):
 
         self.assertEqual(expected, refactored)
 
+    def test_inlining_string_into_format_string_with_same_quotes(self):
+        code = dedent("""\
+            msg = "hello"
+            print(f"foo: {msg}")
+            print(f'foo: {msg}')
+            print(msg)
+        """)
+        expected = dedent("""\
+            print(f"foo: {'hello'}")
+            print(f'foo: {"hello"}')
+            print("hello")
+        """)
+
+        refactored = self._inline(code, code.index("msg"))
+
+        self.assertEqual(expected, refactored)
+
+    def test_inlining_into_format_string_keeps_grouping_and_quotes(self):
+        code = dedent("""\
+            a = b + "c"
+            print(f"{a * 2}")
+        """)
+
+        refactored = self._inline(code, code.index("a"))
+
+        self.assertEqual("""print(f"{(b + 'c') * 2}")\n""", refactored)
+
+    def test_inlining_string_into_same_quoted_format_string_in_other_module(self):
+        self.mod.write('msg = "hello"\n')
+        self.mod2.write(dedent("""\
+            import mod
+            print(f"foo: {mod.msg}")
+        """))
+        self._inline2(self.mod, self.mod.read().index("msg"))
+        self.assertEqual(
+            dedent("""\
+                import mod
+                print(f"foo: {'hello'}")
+            """),
+            self.mod2.read(),
+        )
+
+    def test_inlining_string_with_a_broken_unrelated_module(self):
+        self.project.prefs["ignore_syntax_errors"] = True
+        self.mod.write(dedent("""\
+            msg = "hello"
+            print(f"foo: {msg}")
+        """))
+        self.mod2.write("x = (1\n")
+        self._inline2(self.mod, self.mod.read().index("msg"))
+        self.assertEqual("print(f\"foo: {'hello'}\")\n", self.mod.read())
+        self.assertEqual("x = (1\n", self.mod2.read())
+
     def test_parameters_with_the_same_name_as_passed_with_type_hints(self):
         self.mod.write(dedent("""\
             def a_func(var: int):
