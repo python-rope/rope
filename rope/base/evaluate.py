@@ -284,24 +284,65 @@ class StatementEvaluator(ast.RopeNodeVisitor):
             pyobject=rope.base.builtins.get_iterator(pyobject)
         )
 
+    def _SetComp(self, node):
+        pyobject = self._what_does_comprehension_hold(node)
+        self.result = rope.base.pynames.UnboundName(
+            pyobject=rope.base.builtins.get_set(pyobject)
+        )
+
+    def _DictComp(self, node):
+        scope = self._make_comprehension_scope(node)
+        if node.value is None:
+            # ``{**mapping for ...}`` takes its keys and values from the mapping
+            key, value = self._get_mapping_types(scope, node.key)
+        else:
+            key = self._get_object_in_scope(scope, node.key)
+            value = self._get_object_in_scope(scope, node.value)
+        self.result = rope.base.pynames.UnboundName(
+            pyobject=rope.base.builtins.get_dict(key, value)
+        )
+
+    def _get_mapping_types(self, scope, node):
+        mapping = self._get_object_in_scope(scope, node)
+        mapping_type = mapping.get_type() if mapping is not None else None
+        if isinstance(mapping_type, rope.base.builtins.Dict):
+            return mapping_type.keys, mapping_type.values
+        return None, None
+
     def _what_does_comprehension_hold(self, node):
         scope = self._make_comprehension_scope(node)
         if isinstance(node.elt, ast.Starred):
             iterable = eval_node(scope, node.elt.value)
             return rope.base.builtins._infer_sequence_for_pyname(iterable)
-        pyname = eval_node(scope, node.elt)
+        return self._get_object_in_scope(scope, node.elt)
+
+    @staticmethod
+    def _get_object_in_scope(scope, node):
+        pyname = eval_node(scope, node)
         return pyname.get_object() if pyname is not None else None
 
     def _make_comprehension_scope(self, node):
         scope = self.scope
         module = scope.pyobject.get_module()
         names = {}
-        for comp in node.generators:
+        comprehension_scope = rope.base.pyscopes.TemporaryScope(
+            scope.pycore, scope, names
+        )
+        for index, comp in enumerate(node.generators):
+            # As in Python, the first iterable is evaluated in the enclosing
+            # scope (which may belong to an outer comprehension) and the
+            # others see the targets of the comprehension itself.
+            iterable_scope = scope if index == 0 else comprehension_scope
             new_names = _get_evaluated_names(
-                comp.target, comp.iter, module, ".__iter__().next()", node.lineno
+                comp.target,
+                comp.iter,
+                module,
+                ".__iter__().next()",
+                node.lineno,
+                iterable_scope,
             )
             names.update(new_names)
-        return rope.base.pyscopes.TemporaryScope(scope.pycore, scope, names)
+        return comprehension_scope
 
     def _Tuple(self, node):
         objects = []
@@ -362,10 +403,12 @@ class StatementEvaluator(ast.RopeNodeVisitor):
         )
 
 
-def _get_evaluated_names(targets, assigned, module, evaluation, lineno):
+def _get_evaluated_names(targets, assigned, module, evaluation, lineno, scope=None):
     result = {}
     for name, levels in nameanalyze.get_name_levels(targets):
-        assignment = rope.base.pynames.AssignmentValue(assigned, levels, evaluation)
+        assignment = rope.base.pynames.AssignmentValue(
+            assigned, levels, evaluation, scope=scope
+        )
         # XXX: this module should not access `rope.base.pynamesdef`!
         pyname = rope.base.pynamesdef.AssignedName(lineno, module)
         pyname.assignments.append(assignment)
