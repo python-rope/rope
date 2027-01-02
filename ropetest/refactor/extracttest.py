@@ -880,6 +880,63 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
+    def test_extract_method_with_receiver_hidden_by_comprehension(self):
+        code = dedent("""\
+            class Builder:
+                def build(builder, items):
+                    return [item + (1 + 2) for item, builder in items]
+        """)
+        start = code.index("1 + 2")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_method(code, start, start + len("1 + 2"), "ext")
+
+    def test_extract_method_with_receiver_hidden_in_second_iterable(self):
+        code = dedent("""\
+            class Builder:
+                def build(self):
+                    return [self for item in [0] for self in range(1 + 2)]
+        """)
+        start = code.index("1 + 2")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_method(code, start, start + len("1 + 2"), "ext")
+
+    def test_extract_method_with_receiver_hidden_in_earlier_filter(self):
+        code = dedent("""\
+            class Builder:
+                def build(self):
+                    return [self for item in [0] if 1 + 2 for self in [1]]
+        """)
+        start = code.index("1 + 2")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_method(code, start, start + len("1 + 2"), "ext")
+
+    def test_extract_method_with_receiver_hidden_in_similar_lambda(self):
+        code = dedent("""\
+            class Builder:
+                def build(self):
+                    return 1 + 2, lambda self: 1 + 2
+        """)
+        start = code.index("1 + 2")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_method(
+                code, start, start + len("1 + 2"), "ext", similar=True
+            )
+
+    def test_extract_method_in_lambda_default_and_first_iterable(self):
+        code = dedent("""\
+            class Builder:
+                def build(self):
+                    return lambda self=1 + 2: self
+                def other(self):
+                    return [self for self in range(1 + 2)]
+        """)
+        start = code.index("1 + 2")
+        result = self.do_extract_method(
+            code, start, start + len("1 + 2"), "ext", similar=True
+        )
+        self.assertIn("lambda self=self.ext(): self", result)
+        self.assertIn("[self for self in range(self.ext())]", result)
+
     def test_extract_variable_to_an_existing_parameter_name(self):
         code = dedent("""\
             def a_func(a, b):
