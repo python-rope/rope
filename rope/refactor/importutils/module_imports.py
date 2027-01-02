@@ -398,6 +398,9 @@ def _count_blank_lines(get_line, start, end, step=1):
     return count
 
 
+_DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+
 class _OneTimeSelector:
     def __init__(self, names):
         self.names = names
@@ -422,9 +425,79 @@ class _OneTimeSelector:
         return False
 
 
+def _walk_scope(node):
+    """Walk `node` without the bodies of the functions and classes in it"""
+    yield node
+    if not isinstance(node, _DEFINITIONS):
+        for child in ast.iter_child_nodes(node):
+            yield from _walk_scope(child)
+
+
+def _get_bound_names(node):
+    """Find the names that `node` can bind in its own scope, except imports"""
+    annotations = _get_annotated_names(node)
+    for child in _walk_scope(node):
+        if isinstance(child, _DEFINITIONS):
+            yield child.name
+        elif isinstance(child, ast.Name) and isinstance(child.ctx, ast.Store):
+            if child not in annotations:
+                yield child.id
+        else:
+            # ``except E as name`` and the patterns of ``match``
+            for field in ("name", "rest"):
+                name = getattr(child, field, None)
+                if isinstance(name, str) and not isinstance(child, ast.alias):
+                    yield name
+
+
+def _get_annotated_names(node):
+    """Find the names in `node` with an annotation but without a value
+
+    Such an annotation does not bind the name.
+    """
+    return [
+        child.target
+        for child in _walk_scope(node)
+        if isinstance(child, ast.AnnAssign)
+        and child.value is None
+        and isinstance(child.target, ast.Name)
+    ]
+
+
+def _get_deleted_names(node):
+    for child in _walk_scope(node):
+        if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Del):
+            yield child.id
+
+
+def _is_compound(statement):
+    """Whether `statement` has blocks that may not run, or only partly"""
+    has_blocks = hasattr(statement, "body") or hasattr(statement, "cases")
+    return has_blocks and not isinstance(statement, _DEFINITIONS)
+
+
 class _UnboundNameFinder(ast.RopeNodeVisitor):
+    parent = None
+
     def __init__(self, pyobject):
         self.pyobject = pyobject
+        # Names of this scope that may not be bound at the current statement
+        self.later_names = set()
+
+    def _visit_statements(self, statements):
+        """Visit the body of a module or a class, which runs from top to bottom
+
+        In ``date: date`` or ``json = json`` the second name is not the one of
+        this scope, because that one does not exist yet.
+        """
+        for statement in statements:
+            self.later_names.update(_get_bound_names(statement))
+            self.later_names.update(name.id for name in _get_annotated_names(statement))
+        for statement in statements:
+            self.visit(statement)
+            if not _is_compound(statement):
+                self.later_names.difference_update(_get_bound_names(statement))
+            self.later_names.update(_get_deleted_names(statement))
 
     def _visit_child_scope(self, node):
         pyobject = (
@@ -434,8 +507,11 @@ class _UnboundNameFinder(ast.RopeNodeVisitor):
             .pyobject
         )
         visitor = _LocalUnboundNameFinder(pyobject, self)
-        for child in ast.iter_child_nodes(node):
-            visitor.visit(child)
+        if isinstance(node, ast.ClassDef):
+            visitor._visit_statements(node.body)
+        else:
+            for child in ast.iter_child_nodes(node):
+                visitor.visit(child)
 
     def _FunctionDef(self, node):
         # Signature annotations resolve outside the function's local scope.
@@ -450,12 +526,20 @@ class _UnboundNameFinder(ast.RopeNodeVisitor):
                 self._visit_annotation(argument.annotation)
         self._visit_annotation(node.returns)
         self._visit_type_params(node)
+        # So do its decorators and default values.
+        for child in node.decorator_list + arguments.defaults + arguments.kw_defaults:
+            if child is not None:
+                self.visit(child)
         self._visit_child_scope(node)
 
     _AsyncFunctionDef = _FunctionDef
 
     def _ClassDef(self, node):
         self._visit_type_params(node)
+        # Only the body belongs to the scope of the class.
+        type_params = getattr(node, "type_params", [])
+        for child in node.decorator_list + type_params + node.bases + node.keywords:
+            self.visit(child)
         self._visit_child_scope(node)
 
     def _AnnAssign(self, node):
@@ -520,8 +604,17 @@ class _UnboundNameFinder(ast.RopeNodeVisitor):
         return getattr(node, "id", getattr(node, "attr", None))
 
     def _Name(self, node):
-        if self._get_root()._is_node_interesting(node) and not self.is_bound(node.id):
-            self.add_unbound(node.id)
+        self._check_name(node, node.id)
+
+    def _check_name(self, node, primary):
+        if not self._get_root()._is_node_interesting(node):
+            return
+        if isinstance(node.ctx, ast.Load) and node.id in self.later_names:
+            is_bound = self.parent and self.parent.is_bound(primary, propagated=True)
+        else:
+            is_bound = self.is_bound(primary)
+        if not is_bound:
+            self.add_unbound(primary)
 
     def _Attribute(self, node):
         result = []
@@ -530,11 +623,7 @@ class _UnboundNameFinder(ast.RopeNodeVisitor):
             node = node.value
         if isinstance(node, ast.Name):
             result.append(node.id)
-            primary = ".".join(reversed(result))
-            if self._get_root()._is_node_interesting(node) and not self.is_bound(
-                primary
-            ):
-                self.add_unbound(primary)
+            self._check_name(node, ".".join(reversed(result)))
         else:
             self.visit(node)
 
@@ -559,6 +648,9 @@ class _GlobalUnboundNameFinder(_UnboundNameFinder):
         wanted_scope = wanted_pyobject.get_scope()
         self.start = wanted_scope.get_start()
         self.end = wanted_scope.get_end() + 1
+
+    def _Module(self, node):
+        self._visit_statements(node.body)
 
     def _get_root(self):
         return self
