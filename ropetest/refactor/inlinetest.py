@@ -184,6 +184,45 @@ class InlineTest(unittest.TestCase):
             refactored,
         )
 
+    def test_refuses_to_move_statements_out_of_loop_or_elif_condition(self):
+        for condition in ["while g():\n    pass\n", "if 0:\n    pass\nelif g():\n    pass\n"]:
+            code = dedent("""\
+                def g():
+                    print()
+                    return 0
+
+
+            """) + condition
+            with self.assertRaises(rope.base.exceptions.RefactoringError):
+                self._inline(code, code.index("g()"))
+
+    def test_inlining_expression_function_into_loop_condition(self):
+        code = dedent("""\
+            def g():
+                return 0
+
+
+            while g():
+                pass
+        """)
+        self.assertEqual("while 0:\n    pass\n", self._inline(code, code.index("g()")))
+
+    def test_inlining_commented_bare_return_into_elif_condition(self):
+        code = dedent("""\
+            def g():
+                return  # no match
+
+
+            if 0:
+                pass
+            elif g() is None:
+                pass
+        """)
+        refactored = self._inline(code, code.index("g() is"))
+        self.assertIn("# no match", refactored)
+        self.assertIn("elif None is None:", refactored)
+        compile(refactored, "<refactored>", "exec")
+
     def test_inlining_at_the_end_of_input(self):
         code = dedent("""\
             a = 1
