@@ -443,6 +443,23 @@ class PatchedASTTest(unittest.TestCase):
         checker.check_children("JoinedStr", ['f"', "one ", "FormattedValue", "", '"'])
         checker.check_region("JoinedStr", 4, len('a = f"one {b}"'))
 
+    def test_handling_format_strings_with_nested_triple_quoted_string(self):
+        source = "f\"{'''abc'''}\"\n"
+        ast_frag = patchedast.get_patched_ast(source, True)
+        checker = _ResultChecker(self, ast_frag)
+        checker.check_region("JoinedStr", 0, len(source) - 1)
+        checker.check_children("JoinedStr", ['f"', "", "FormattedValue", "", '"'])
+        checker.check_children("FormattedValue", ["{", "", "Str", "", "}"])
+
+    def test_handling_format_strings_after_triple_quoted_string(self):
+        source = "'''abc''' f\"{a}\"\n"
+        ast_frag = patchedast.get_patched_ast(source, True)
+        checker = _ResultChecker(self, ast_frag)
+        checker.check_region("JoinedStr", 0, len(source) - 1)
+        checker.check_children(
+            "JoinedStr", ["'", "''abc''' f\"", "FormattedValue", "", '"']
+        )
+
     def test_handling_format_strings_with_format_spec(self):
         source = 'f"abc{a:01}"\n'
         ast_frag = patchedast.get_patched_ast(source, True)
