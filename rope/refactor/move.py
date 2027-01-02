@@ -209,6 +209,9 @@ class MoveMethod:
         return result[result.index("\n") + 1 :]
 
     def _get_self_name(self):
+        posonly_args = self.pyfunction.get_ast().args.posonlyargs
+        if posonly_args:
+            return posonly_args[0].arg
         return self.pyfunction.get_param_names()[0]
 
     def _get_new_header(self, name):
@@ -222,16 +225,18 @@ class MoveMethod:
         return header + "):"
 
     def _get_passed_arguments_string(self):
-        result = ""
+        parameters = self.pyfunction.get_ast().args
+        passed = [arg.arg for arg in parameters.posonlyargs + parameters.args]
+        if parameters.vararg is not None:
+            passed.append("*" + parameters.vararg.arg)
+        passed.extend(f"{arg.arg}={arg.arg}" for arg in parameters.kwonlyargs)
+        if parameters.kwarg is not None:
+            passed.append("**" + parameters.kwarg.arg)
+        # The first one is `self`, which the new method gets as `host`.
+        del passed[0]
         if self._is_host_used():
-            result = "self"
-        definition_info = functionutils.DefinitionInfo.read(self.pyfunction)
-        others = definition_info.arguments_to_string(1)
-        if others:
-            if result:
-                result += ", "
-            result += others
-        return result
+            passed.insert(0, "self")
+        return ", ".join(passed)
 
     def _is_host_used(self):
         return self._get_body("__old_self") != self._get_unchanged_body()
