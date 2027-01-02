@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import subprocess
+import sys
 import unittest
 from textwrap import dedent
 from typing import TYPE_CHECKING, Union
@@ -66,6 +68,17 @@ class MoveRefactoringTest(unittest.TestCase):
         assert isinstance(mover, move.MoveMethod)
         changes = mover.get_changes(dest_attr, new_name=new_name)
         self.project.do(changes)
+
+    def _assert_runtime_output(self, source: str, expected: str) -> None:
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", source],
+            cwd=self.project.address,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(expected, result.stdout)
 
     def test_move_constant(self) -> None:
         self.origin_module.write("foo = 123\n")
@@ -841,6 +854,139 @@ class MoveRefactoringTest(unittest.TestCase):
                 return m2.do()
         """)
         self.assertEqual(expected, self.mod1.read())
+
+    def test_moving_module_used_through_a_local_import(self) -> None:
+        self.mod1.write(dedent("""\
+            def use_mod2():
+                import mod2
+                result = mod2.VALUE
+
+                def read_again():
+                    return mod2.VALUE
+
+                return result, read_again()
+
+
+            INITIAL_VALUE = 42
+        """))
+        self.mod2.write(dedent("""\
+            from mod1 import INITIAL_VALUE
+
+            VALUE = INITIAL_VALUE
+        """))
+        self._move(self.mod2, None, self.destination_pkg_root)
+
+        self._assert_runtime_output("import mod1; print(mod1.use_mod2())", "(42, 42)\n")
+
+        expected = dedent("""\
+            def use_mod2():
+                import destination_pkg_root.mod2
+                result = destination_pkg_root.mod2.VALUE
+
+                def read_again():
+                    return destination_pkg_root.mod2.VALUE
+
+                return result, read_again()
+
+
+            INITIAL_VALUE = 42
+        """)
+        self.assertEqual(expected, self.mod1.read())
+
+    def test_moving_module_keeps_import_needed_by_another_scope(self) -> None:
+        self.mod1.write(dedent("""\
+            import pkg
+
+            result = pkg.mod4.VALUE
+
+
+            def use_mod4():
+                import pkg.mod4
+                return pkg.mod4.VALUE
+        """))
+        self.mod4.write("VALUE = 42\n")
+        self._move(self.mod4, None, self.destination_pkg_root)
+
+        expected = dedent("""\
+            import pkg
+            import destination_pkg_root.mod4
+
+            result = destination_pkg_root.mod4.VALUE
+
+
+            def use_mod4():
+                import destination_pkg_root.mod4
+                return destination_pkg_root.mod4.VALUE
+        """)
+        self.assertEqual(expected, self.mod1.read())
+
+    def test_moving_module_keeps_import_needed_by_function_default(self) -> None:
+        self.pkg.get_child("__init__.py").write("from . import mod4\n")
+        self.mod4.write("VALUE = 42\n")
+        self.mod1.write(dedent("""\
+            import pkg
+
+            def use_mod4(value=pkg.mod4.VALUE):
+                import pkg.mod4
+                return value, pkg.mod4.VALUE
+        """))
+
+        self._move(self.mod4, None, self.destination_pkg_root)
+
+        self._assert_runtime_output("import mod1; print(mod1.use_mod4())", "(42, 42)\n")
+
+    def test_moving_module_keeps_import_needed_by_default_comprehension(self) -> None:
+        self.pkg.get_child("__init__.py").write("from . import mod4\n")
+        self.mod4.write("VALUE = 42\n")
+        self.mod1.write(dedent("""\
+            import pkg
+
+            def use_mod4(values=[pkg.mod4.VALUE for _ in (0,)]):
+                import pkg.mod4
+                return values[0]
+        """))
+
+        self._move(self.mod4, None, self.destination_pkg_root)
+
+        self._assert_runtime_output("import mod1; print(mod1.use_mod4())", "42\n")
+
+    def test_moving_module_keeps_import_needed_by_class_lambda(self) -> None:
+        self.pkg.get_child("__init__.py").write("from . import mod4\n")
+        self.mod4.write("VALUE = 42\n")
+        self.mod1.write(dedent("""\
+            import pkg
+
+            class Reader:
+                import pkg.mod4
+                read = lambda self: pkg.mod4.VALUE
+        """))
+
+        self._move(self.mod4, None, self.destination_pkg_root)
+
+        self._assert_runtime_output("import mod1; print(mod1.Reader().read())", "42\n")
+
+    def test_moving_module_uses_enclosing_import_in_class_header(self) -> None:
+        self.mod4.write(dedent("""\
+            from mod1 import INITIAL_VALUE
+
+            class Base:
+                value = INITIAL_VALUE
+        """))
+        self.mod1.write(dedent("""\
+            def use_mod4():
+                import pkg.mod4
+
+                class Reader(pkg.mod4.Base):
+                    import pkg.mod4
+
+                return Reader.value
+
+            INITIAL_VALUE = 42
+        """))
+
+        self._move(self.mod4, None, self.destination_pkg_root)
+
+        self._assert_runtime_output("import mod1; print(mod1.use_mod4())", "42\n")
 
     def test_moving_package_module_with_local_import(self) -> None:
         pkg2 = testutils.create_package(self.project, "pkg2")
