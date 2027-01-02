@@ -82,9 +82,9 @@ class ChangeSignature:
     def get_args(self):
         """Get function arguments.
 
-        Return a list of ``(name, default)`` tuples for all but star
-        and double star arguments.  For arguments that don't have a
-        default, `None` will be used.
+        Return a list of ``(name, default)`` tuples for all but star,
+        double star and keyword-only arguments.  For arguments that
+        don't have a default, `None` will be used.
         """
         return self._definfo().args_with_defaults
 
@@ -214,7 +214,21 @@ class ArgumentNormalizer(_ArgumentChanger):
 
 class ArgumentRemover(_ArgumentChanger):
     def __init__(self, index):
+        """Construct an `ArgumentRemover`
+
+        `index` counts all parameters in the order of the function
+        header, including ``*args``, keyword-only parameters and
+        ``**kwargs``.  A bare ``*`` is not counted.
+
+        """
         self.index = index
+
+    def _get_kwonly_index(self, definition_info):
+        return (
+            self.index
+            - len(definition_info.args_with_defaults)
+            - (definition_info.args_arg is not None)
+        )
 
     def change_definition_info(self, call_info):
         if self.index < len(call_info.args_with_defaults):
@@ -224,22 +238,26 @@ class ArgumentRemover(_ArgumentChanger):
             and call_info.args_arg is not None
         ):
             call_info.args_arg = None
-        elif (
-            self.index == len(call_info.args_with_defaults)
-            and call_info.args_arg is None
-            and call_info.keywords_arg is not None
-        ) or (
-            self.index == len(call_info.args_with_defaults) + 1
-            and call_info.args_arg is not None
-            and call_info.keywords_arg is not None
-        ):
-            call_info.keywords_arg = None
+        else:
+            kwonly_index = self._get_kwonly_index(call_info)
+            if kwonly_index < len(call_info.kwonly_args_with_defaults):
+                del call_info.kwonly_args_with_defaults[kwonly_index]
+            elif kwonly_index == len(call_info.kwonly_args_with_defaults):
+                call_info.keywords_arg = None
 
     def change_argument_mapping(self, definition_info, mapping):
         if self.index < len(definition_info.args_with_defaults):
             name = definition_info.args_with_defaults[0]
             if name in mapping.param_dict:
                 del mapping.param_dict[name]
+            return
+        kwonly_args = definition_info.kwonly_args_with_defaults
+        kwonly_index = self._get_kwonly_index(definition_info)
+        if 0 <= kwonly_index < len(kwonly_args):
+            removed = kwonly_args[kwonly_index][0]
+            mapping.keyword_args = [
+                (name, value) for name, value in mapping.keyword_args if name != removed
+            ]
 
 
 class ArgumentAdder(_ArgumentChanger):
@@ -250,7 +268,10 @@ class ArgumentAdder(_ArgumentChanger):
         self.value = value
 
     def change_definition_info(self, definition_info):
-        for pair in definition_info.args_with_defaults:
+        for pair in (
+            *definition_info.args_with_defaults,
+            *definition_info.kwonly_args_with_defaults,
+        ):
             if pair[0] == self.name:
                 raise rope.base.exceptions.RefactoringError(
                     "Adding duplicate parameter: <%s>." % self.name
@@ -268,6 +289,10 @@ class ArgumentDefaultInliner(_ArgumentChanger):
         self.remove = False
 
     def change_definition_info(self, definition_info):
+        if self.index >= len(definition_info.args_with_defaults):
+            raise rope.base.exceptions.RefactoringError(
+                "Cannot inline the default of a star or keyword-only parameter."
+            )
         if self.remove:
             definition_info.args_with_defaults[self.index] = (
                 definition_info.args_with_defaults[self.index][0],
@@ -305,6 +330,10 @@ class ArgumentReorderer(_ArgumentChanger):
 
     def change_definition_info(self, definition_info):
         new_args = list(definition_info.args_with_defaults)
+        if max(self.new_order, default=-1) >= len(new_args):
+            raise rope.base.exceptions.RefactoringError(
+                "Cannot reorder star or keyword-only parameters."
+            )
         for new_index, index in enumerate(self.new_order):
             new_args[new_index] = definition_info.args_with_defaults[index]
         seen_default = False

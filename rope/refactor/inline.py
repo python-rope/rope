@@ -488,6 +488,7 @@ class _DefinitionGenerator:
         paramdict = dict([pair for pair in definition_info.args_with_defaults])
         if (
             definition_info.args_arg is not None
+            or definition_info.kwonly_args_with_defaults
             or definition_info.keywords_arg is not None
         ):
             raise exceptions.RefactoringError(

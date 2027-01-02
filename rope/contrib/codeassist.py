@@ -336,7 +336,10 @@ class NamedParamProposal(CompletionProposal):
         Returns None if there is no default value for this param.
         """
         definfo = functionutils.DefinitionInfo.read(self._function)
-        for arg, default in definfo.args_with_defaults:
+        for arg, default in (
+            *definfo.args_with_defaults,
+            *definfo.kwonly_args_with_defaults,
+        ):
             if self.argname == arg:
                 return default
         return None
