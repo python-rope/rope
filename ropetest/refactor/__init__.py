@@ -582,13 +582,16 @@ class IntroduceFactoryTest(unittest.TestCase):
                     return C()
         """)
         mod.write(code)
-        self._introduce_factory(mod, mod.read().index("C"), "create_c", True)
+        self._introduce_factory(mod, mod.read().index("C"), "create_c", global_factory=True)
         expected = dedent("""\
             class C(object):
                 def create(self):
                     return create_c()
+
+            def create_c(*args, **kwds):
+                return C(*args, **kwds)
         """)
-        self.assertTrue(mod.read().startswith(expected))
+        self.assertEqual(expected, mod.read())
 
     def _transform_module_to_package(self, resource):
         self.project.do(
@@ -1035,6 +1038,14 @@ class LocalToFieldTest(unittest.TestCase):
         self._perform_convert_local_variable_to_field(
             self.mod, self.mod.read().rindex("var") + 1
         )
+        expected = dedent("""\
+            class A(object):
+                def __init__(self):
+                    self.var = 1
+                def a_func(self):
+                    self.var = 10
+        """)
+        self.assertEqual(expected, self.mod.read())
 
     def test_local_to_field_with_self_renamed(self):
         code = dedent("""\
@@ -1105,7 +1116,6 @@ class IntroduceParameterTest(unittest.TestCase):
         offset = self.mod.read().rindex("var")
         with self.assertRaises(RefactoringError):
             self._introduce_parameter(offset, "p1")
-            self.assertEqual("def f(p1=var):\n    b = p1 + c\n", self.mod.read())
 
     def test_refusing_an_existing_parameter_name(self):
         code = dedent("""\

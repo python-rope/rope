@@ -5,7 +5,7 @@ import unittest
 from textwrap import dedent
 from unittest.mock import patch
 
-from rope.base.exceptions import ResourceNotFoundError, RopeError
+from rope.base.exceptions import ModuleSyntaxError, ResourceNotFoundError, RopeError
 from rope.base.fscommands import FileSystemCommands
 from rope.base.libutils import path_to_resource
 from rope.base.project import NoProject, Project, _realpath
@@ -231,16 +231,20 @@ class ProjectTest(unittest.TestCase):
             folderPath == children[0].path or folderPath == children[1].path
         )
 
+    @testutils.skipNotPOSIX()
+    @unittest.skipIf(
+        hasattr(os, "geteuid") and os.geteuid() == 0,
+        "root ignores directory permissions",
+    )
     def test_does_not_fail_for_permission_denied(self):
-        with tempfile.TemporaryDirectory(suffix="bad_dir") as bad_dir:
-            os.chmod(bad_dir, 0o000)
-            try:
-                parent = self.project.get_resource(self.sample_folder)
-
-                parent.get_children()
-
-            finally:
-                os.chmod(bad_dir, 0o755)
+        bad_dir = os.path.join(self.project.address, self.sample_folder, "bad_dir")
+        os.mkdir(bad_dir)
+        os.chmod(bad_dir, 0o000)
+        try:
+            folder = self.project.get_resource(self.sample_folder + "/bad_dir")
+            self.assertEqual([], folder.get_children())
+        finally:
+            os.chmod(bad_dir, 0o755)
 
     def test_getting_files(self):
         files = self.project.root.get_files()
@@ -394,10 +398,7 @@ class ProjectTest(unittest.TestCase):
 
     def test_file_encoding_reading(self):
         sample_file = self.project.root.create_file("my_file.txt")
-        contents = (
-            b"# -*- coding: utf-8 -*-\n"
-            + br"#\N{LATIN SMALL LETTER I WITH DIAERESIS}\n"
-        ).decode("utf8")
+        contents = "# -*- coding: utf-8 -*-\n#\N{LATIN SMALL LETTER I WITH DIAERESIS}\n"
         file = open(sample_file.real_path, "wb")
         file.write(contents.encode("utf-8"))
         file.close()
@@ -405,15 +406,13 @@ class ProjectTest(unittest.TestCase):
 
     def test_file_encoding_writing(self):
         sample_file = self.project.root.create_file("my_file.txt")
-        contents = (
-            b"# -*- coding: utf-8 -*-\n" + br"\N{LATIN SMALL LETTER I WITH DIAERESIS}\n"
-        ).decode("utf8")
+        contents = "# -*- coding: utf-8 -*-\n\N{LATIN SMALL LETTER I WITH DIAERESIS}\n"
         sample_file.write(contents)
         self.assertEqual(contents, sample_file.read())
 
     def test_using_utf8_when_writing_in_case_of_errors(self):
         sample_file = self.project.root.create_file("my_file.txt")
-        contents = br"\n\N{LATIN SMALL LETTER I WITH DIAERESIS}\n".decode("utf8")
+        contents = "\n\N{LATIN SMALL LETTER I WITH DIAERESIS}\n"
         sample_file.write(contents)
         self.assertEqual(contents, sample_file.read())
 
@@ -504,15 +503,18 @@ class ProjectTest(unittest.TestCase):
         sample_file.write(contents)
         self.assertEqual(contents, sample_file.read())
 
-    # XXX: supporting utf_8_sig
-    def xxx_test_file_encoding_reading_for_notepad_styles(self):
-        sample_file = self.project.root.create_file("my_file.txt")
-        contents = "#\N{LATIN SMALL LETTER I WITH DIAERESIS}\n"
-        file = open(sample_file.real_path, "w")
-        # file.write('\xef\xbb\xbf')
-        file.write(contents.encode("utf-8-sig"))
-        file.close()
-        self.assertEqual(contents, sample_file.read())
+    def test_writing_keeps_the_utf8_bom(self):
+        # Files saved by some Windows tools start with a UTF-8 BOM.
+        # File.read() keeps it, so that writing a changed text back (as
+        # every refactoring does) does not silently remove it.
+        sample_file = self.project.root.create_file("my_file.py")
+        with open(sample_file.real_path, "wb") as file:
+            file.write("a = '\N{LATIN SMALL LETTER I WITH DIAERESIS}'\n".encode("utf-8-sig"))
+        sample_file.write(sample_file.read().replace("a = ", "b = "))
+        self.assertEqual(
+            "b = '\N{LATIN SMALL LETTER I WITH DIAERESIS}'\n".encode("utf-8-sig"),
+            sample_file.read_bytes(),
+        )
 
     def test_using_project_get_file(self):
         myfile = self.project.get_file(self.sample_file)
@@ -533,9 +535,9 @@ class ProjectTest(unittest.TestCase):
         self.assertTrue(myfolder.is_folder())
 
     def test_exception_when_creating_twice(self):
+        myfile = self.project.get_file("myfile.txt")
+        myfile.create()
         with self.assertRaises(RopeError):
-            myfile = self.project.get_file("myfile.txt")
-            myfile.create()
             myfile.create()
 
     def test_exception_when_parent_does_not_exist(self):
@@ -1096,6 +1098,8 @@ class RopeFolderTest(unittest.TestCase):
         myfile = self.project.get_file("myfile.txt")
         myfile.create()
         self.assertEqual("create_file ", fscommands.log)
+        with self.assertWarnsRegex(DeprecationWarning, "should implement read"):
+            self.assertEqual("", myfile.read())
 
     def test_ignored_resources_and_prefixes(self):
         self.project = testutils.sample_project(ignored_resources=[".hg"])
@@ -1217,7 +1221,11 @@ class RopeFolderTest(unittest.TestCase):
         )
         mod = testutils.create_module(self.project, "mod")
         mod.write("xyz print")
-        pymod = self.project.get_pymodule(mod)  # noqa
+        pymod = self.project.get_pymodule(mod)
+        self.assertTrue(pymod.has_errors)
+        self.project.prefs.set("ignore_syntax_errors", False)
+        with self.assertRaises(ModuleSyntaxError):
+            self.project.get_pymodule(mod)
 
     def test_compressed_history(self):
         self.project = testutils.sample_project(compress_history=True)

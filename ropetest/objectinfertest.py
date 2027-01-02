@@ -162,9 +162,8 @@ class ObjectInferTest(unittest.TestCase):
             a_var = [Sample()]
         """)
         scope = libutils.get_string_scope(self.project, src)
-        sample_class = scope["Sample"].get_object()
         a_var = scope["a_var"].get_object()
-        self.assertNotEqual(sample_class, a_var.get_type())
+        self.assertIsInstance(a_var.get_type(), rope.base.builtins.List)
 
     def test_attributed_object_inference(self):
         src = dedent("""\

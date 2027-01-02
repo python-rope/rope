@@ -31,7 +31,7 @@ class AutoImportTest(unittest.TestCase):
         self.assertEqual([], self.importer.import_assist("myva"))
 
     def test_module_with_syntax_errors(self):
-        self.mod1.write("this is a syntax error\n")
+        self.mod1.write("myvar = None\nthis is a syntax error\n")
         self.importer.update_resource(self.mod1)
         self.assertEqual([], self.importer.import_assist("myva"))
 

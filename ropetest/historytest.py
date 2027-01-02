@@ -162,9 +162,11 @@ class IsolatedHistoryTest(unittest.TestCase):
             self.history.redo()
 
     def test_dropping_undone_changes(self):
-        self.file1.write("1")
+        self.history.do(rope.base.change.ChangeContents(self.file1, "1"))
+        self.history.undo(drop=True)
+        self.assertEqual("", self.file1.read())
+        self.assertEqual([], self.history.redo_list)
         with self.assertRaises(exceptions.HistoryError):
-            self.history.undo(drop=True)
             self.history.redo()
 
     def test_undoing_chosen_changes(self):

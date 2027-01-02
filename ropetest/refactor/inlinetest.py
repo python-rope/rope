@@ -1070,7 +1070,6 @@ class InlineTest(unittest.TestCase):
         """))
         self._inline2(self.mod, self.mod.read().index("a_func") + 1)
         self.assertEqual(
-            "a = 1\\\n    + 2\n",
             dedent("""\
                 a = 1\\
                     + 2
@@ -1194,8 +1193,15 @@ class InlineTest(unittest.TestCase):
             pkg.mod3.f()
         """))
         self._inline2(self.mod, self.mod.read().index("f(") + 1)
-        # Cannot determine the exact import
-        self.assertTrue("\n\nprint(mod4.var)\n" in self.mod.read())
+        self.assertEqual(
+            dedent("""\
+                import pkg.mod3
+                from pkg import mod4
+
+                print(mod4.var)
+            """),
+            self.mod.read(),
+        )
 
     def test_adding_needed_imports_for_elements_in_source(self):
         self.mod.write(dedent("""\

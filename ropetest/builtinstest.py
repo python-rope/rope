@@ -434,7 +434,7 @@ class BuiltinTypesTest(unittest.TestCase):
         self.mod.write("a_var = (lambda: None)()\n")
         pymod = self.project.get_pymodule(self.mod)
         a_var = pymod["a_var"].get_object()
-        self.assertTrue(a_var is not None)
+        self.assertEqual(pyobjects.get_unknown(), a_var)
 
     def test_builtin_zip_function(self):
         self.mod.write(dedent("""\

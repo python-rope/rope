@@ -19,19 +19,29 @@ class ExtractMethodTest(unittest.TestCase):
         testutils.remove_project(self.project)
         super().tearDown()
 
+    def _assert_compiles(self, refactored):
+        try:
+            compile(refactored, "<refactored>", "exec")
+        except SyntaxError as e:
+            self.fail(f"refactoring produced invalid Python ({e}):\n{refactored}")
+
     def do_extract_method(self, source_code, start, end, extracted, **kwds):
         testmod = testutils.create_module(self.project, "testmod")
         testmod.write(source_code)
         extractor = extract.ExtractMethod(self.project, testmod, start, end)
         self.project.do(extractor.get_changes(extracted, **kwds))
-        return testmod.read()
+        refactored = testmod.read()
+        self._assert_compiles(refactored)
+        return refactored
 
     def do_extract_variable(self, source_code, start, end, extracted, **kwds):
         testmod = testutils.create_module(self.project, "testmod")
         testmod.write(source_code)
         extractor = extract.ExtractVariable(self.project, testmod, start, end)
         self.project.do(extractor.get_changes(extracted, **kwds))
-        return testmod.read()
+        refactored = testmod.read()
+        self._assert_compiles(refactored)
+        return refactored
 
     def _convert_line_range_to_offset(self, code, start, end):
         lines = rope.base.codeanalyze.SourceLinesAdapter(code)

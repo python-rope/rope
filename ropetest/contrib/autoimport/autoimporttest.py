@@ -205,6 +205,8 @@ def test_setup_db_metadata_table_is_missing(autoimport):
 def test_setup_db_metadata_table_is_outdated(autoimport):
     conn = autoimport.connection
     data = ("outdated", "", "2020-01-01T00:00:00")  # (version_hash, hash_data, created_at)
+    # _setup_db() only looks at the first row, so drop the current one
+    autoimport._execute(models.Metadata.objects.delete_from())
     autoimport._execute(models.Metadata.objects.insert_into(), data)
 
     with assert_database_is_reset(conn), \

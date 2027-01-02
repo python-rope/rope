@@ -133,6 +133,8 @@ class PythonFileRunnerTest(unittest.TestCase):
         file_resource = self.project.get_resource(file_path)
         runner = self.pycore.run_module(file_resource)
         runner.kill_process()
+        runner.process.wait(timeout=10)
+        self.assertNotEqual(0, runner.process.returncode)
         self.assertEqual("", self.get_output_file_content(file_path))
 
     def test_running_nested_files(self):
