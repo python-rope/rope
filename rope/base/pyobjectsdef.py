@@ -126,6 +126,19 @@ class PyComprehension(pyobjects.PyComprehension):
         return "Comprehension"
 
 
+class PyTypeAlias(pyobjects.PyTypeAlias):
+    def __init__(self, pycore, ast_node, parent):
+        self.visitor_class = _TypeAliasVisitor
+        rope.base.pyobjects.PyObject.__init__(self, type_="TypeAlias")
+        rope.base.pyobjects.PyDefinedObject.__init__(self, pycore, ast_node, parent)
+
+    def _create_scope(self):
+        return rope.base.pyscopes.TypeAliasScope(self.pycore, self, _TypeAliasVisitor)
+
+    def get_kind(self):
+        return "TypeAlias"
+
+
 class PyClass(pyobjects.PyClass):
     def __init__(self, pycore, ast_node, parent):
         self.visitor_class = _ClassVisitor
@@ -464,6 +477,8 @@ class _ScopeVisitor(_ExpressionVisitor):
 
     def _TypeAlias(self, node):
         _AssignVisitor(self).visit(node)
+        if node.type_params:
+            self.defineds.append(PyTypeAlias(self.pycore, node, self.owner_object))
 
     def _AugAssign(self, node):
         pass
@@ -610,6 +625,19 @@ class _ComprehensionVisitor(_ScopeVisitor):
 
     def _get_pyobject(self, node):
         return pynamesdef.AssignedName(lineno=node.lineno, module=self.get_module())
+
+
+class _TypeAliasVisitor(_ScopeVisitor):
+    def _TypeVar(self, node):
+        self.names[node.name] = pynamesdef.AssignedName(
+            lineno=node.lineno, module=self.get_module()
+        )
+
+    def _TypeVarTuple(self, node):
+        self._TypeVar(node)
+
+    def _ParamSpec(self, node):
+        self._TypeVar(node)
 
 
 class _GlobalVisitor(_ScopeVisitor):

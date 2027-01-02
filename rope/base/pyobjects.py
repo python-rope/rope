@@ -277,6 +277,11 @@ class PyComprehension(PyDefinedObject, PyObject):
         return "<comprehension>"
 
 
+class PyTypeAlias(PyDefinedObject, PyObject):
+    def get_name(self):
+        return self.get_ast().name.id
+
+
 class PyClass(PyDefinedObject, AbstractClass):
     pass
 

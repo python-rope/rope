@@ -24,7 +24,7 @@ TODO:
 
 """
 
-from rope.base import ast, evaluate, pyobjects
+from rope.base import ast, evaluate, pyobjects, pyscopes
 
 
 def find_errors(project, resource):
@@ -73,6 +73,10 @@ class _BadAccessFinder(ast.RopeNodeVisitor):
             self.errors.append(error)
 
     def _is_defined_after(self, scope, pyname, lineno):
+        if isinstance(scope, pyscopes.TypeAliasScope):
+            scope = scope.parent
+            if pyname not in scope.get_names().values():
+                return False
         location = pyname.get_definition_location()
         if location is not None and location[1] is not None:
             if (

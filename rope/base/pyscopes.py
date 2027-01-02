@@ -199,6 +199,15 @@ class ComprehensionScope(Scope):
         return self.get_start()
 
 
+class TypeAliasScope(ComprehensionScope):
+    """The scope of the type parameters of a generic ``type`` statement"""
+
+    def get_region(self):
+        """Return the region after the alias name, which is in the parent scope"""
+        end = super().get_region()[1]
+        return patchedast.node_region(self.pyobject.get_ast().name)[1], end
+
+
 class FunctionScope(Scope):
     def __init__(self, pycore, pyobject, visitor):
         super().__init__(pycore, pyobject, pyobject.parent.get_scope())

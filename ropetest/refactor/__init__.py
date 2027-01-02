@@ -1156,6 +1156,30 @@ class IntroduceParameterTest(unittest.TestCase):
         """)
         self.assertEqual(expected, self.mod.read())
 
+    @testutils.only_for_versions_higher("3.12")
+    def test_introducing_parameters_in_generic_type_alias(self):
+        code = dedent("""\
+            class D:
+                b = 1
+
+
+            def f(a):
+                type A[T] = dict[T, D.b]
+                return D.b
+        """)
+        self.mod.write(code)
+        self._introduce_parameter(code.index("D.b]") + 2, "nn")
+        expected = dedent("""\
+            class D:
+                b = 1
+
+
+            def f(a, nn=D.b):
+                type A[T] = dict[T, nn]
+                return nn
+        """)
+        self.assertEqual(expected, self.mod.read())
+
     def test_introducing_parameters_for_methods(self):
         code = dedent("""\
             var = 1
