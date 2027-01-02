@@ -3119,6 +3119,200 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
+    def _extract_lines(self, code, first, last, **kwargs):
+        testmod = self.project.get_file("testmod.py")
+        if testmod.exists():
+            testmod.remove()
+        start, end = self._convert_line_range_to_offset(code, first, last)
+        return self.do_extract_method(code, start, end, "new_f", **kwargs)
+
+    def test_extract_refuses_augmented_assignment_of_a_never_assigned_variable(self):
+        cases = {
+            "never assigned": (
+                3,
+                3,
+                "def f():\n    for dummy in range(10):\n        i += 1\n",
+            ),
+            "conditional": (2, 3, "def f(flag):\n    if flag:\n        i += 1\n"),
+            "bound in a nested function": (
+                5,
+                6,
+                "def f():\n    def g():\n        i = 0\n        return i\n    for dummy in range(10):\n        i += 1\n",
+            ),
+            "nested parameter": (
+                4,
+                4,
+                "def f():\n    def g(i):\n        return i\n    i += 1\n",
+            ),
+            "class attribute": (
+                4,
+                4,
+                "def f():\n    class C:\n        i = 0\n    i += 1\n",
+            ),
+            "comprehension target": (
+                3,
+                3,
+                "def f():\n    [i * i for i in range(3)]\n    i += 1\n",
+            ),
+            "walrus in a lambda body": (
+                3,
+                3,
+                "def f():\n    [lambda: (i := n) for n in range(3)]\n    i += 1\n",
+            ),
+        }
+        for case, (first, last, code) in cases.items():
+            with self.subTest(case=case):
+                with self.assertRaisesRegex(
+                    rope.base.exceptions.RefactoringError,
+                    "'i' is augmented but never assigned",
+                ):
+                    self._extract_lines(code, first, last)
+                self.assertEqual(code, self.project.get_file("testmod.py").read())
+
+    def test_extract_refusal_names_every_unbound_variable(self):
+        code = "def f():\n    a += 1\n    b += 1\n"
+        with self.assertRaisesRegex(
+            rope.base.exceptions.RefactoringError, "'a', 'b' are augmented"
+        ):
+            self._extract_lines(code, 2, 3)
+
+    def test_extract_next_to_augmented_assignment_with_non_ascii_text(self):
+        code = "def f():\n    i += ('éééé' +\n          g)\n    x = 2\n"
+        self.assertIn("def new_f", self._extract_lines(code, 4, 4))
+
+    def test_extract_refuses_augmented_assignment_in_method_with_non_ascii_text(
+        self,
+    ):
+        code = "class C:\n    def f(self):\n        s = 'é'; i += 'é'\n"
+        with self.assertRaisesRegex(
+            rope.base.exceptions.RefactoringError,
+            "'i' is augmented but never assigned",
+        ):
+            self._extract_lines(code, 3, 3)
+
+    def test_extract_augmented_assignment_of_a_bound_variable(self):
+        cases = {
+            "assigned before": (
+                3,
+                3,
+                "def f():\n    i = 0\n    i += 1\n    return i\n",
+            ),
+            "parameter": (2, 2, "def f(i):\n    i += 1\n    return i\n"),
+            "global": (4, 4, "i = 0\ndef f():\n    global i\n    i += 1\n"),
+            "nonlocal": (
+                5,
+                5,
+                "def f():\n    i = 0\n    def g():\n        nonlocal i\n        i += 1\n    return g\n",
+            ),
+            "import": (
+                3,
+                3,
+                'def f():\n    from os import sep as i\n    i += "/"\n    return i\n',
+            ),
+            "assigned later in a loop": (
+                3,
+                4,
+                "def f(items):\n    for item in items:\n        if item:\n            i += 1\n        i = 0\n",
+            ),
+            "assigned in the selection": (
+                2,
+                3,
+                "def f():\n    i = 0\n    i += 1\n    return i\n",
+            ),
+            "augmented in a nested function": (
+                2,
+                6,
+                "def f():\n    i = 0\n    def g():\n        nonlocal i\n        i += 1\n    g()\n    return i\n",
+            ),
+            "walrus in a comprehension": (
+                3,
+                3,
+                "def f():\n    [(i := n) for n in range(3)]\n    i += 1\n",
+            ),
+            "walrus in a lambda default": (
+                3,
+                3,
+                "def f():\n    [(lambda a=(i := 1): a) for n in range(3)]\n    i += 1\n    return i\n",
+            ),
+            "attribute": (2, 2, "def f(obj):\n    obj.i += 1\n"),
+            "deleted and rebound": (
+                4,
+                4,
+                "def f(i):\n    del i\n    i = 0\n    i += 1\n",
+            ),
+        }
+        for case, (first, last, code) in cases.items():
+            with self.subTest(case=case):
+                self.assertIn("def new_f", self._extract_lines(code, first, last))
+
+    def test_extract_augmented_assignment_passes_and_returns_the_variable(self):
+        code = "def f():\n    i = 0\n    i += 1\n    return i\n"
+        expected = dedent("""\
+            def f():
+                i = 0
+                i = new_f(i)
+                return i
+
+            def new_f(i):
+                i += 1
+                return i
+        """)
+        self.assertEqual(expected, self._extract_lines(code, 3, 3))
+
+    def test_extract_augmented_assignment_keeps_the_declaration(self):
+        cases = {
+            "global i": (4, "i = 0\ndef f():\n    global i\n    i += 1\n"),
+            "nonlocal i": (
+                5,
+                "def f():\n    i = 0\n    def g():\n        nonlocal i\n"
+                "        i += 1\n    return g\n",
+            ),
+        }
+        for declaration, (line, code) in cases.items():
+            with self.subTest(declaration=declaration):
+                refactored = self._extract_lines(code, line, line)
+                self.assertIn(declaration, refactored.split("def new_f():")[1])
+
+    def test_extract_augmented_assignment_keeps_runtime_behaviour(self):
+        code = dedent("""\
+            def f():
+                [(lambda a=(i := 1): a) for dummy in range(3)]
+                i += 1
+                return i
+        """)
+        refactored = self._extract_lines(code, 3, 3)
+        result = {}
+        exec(compile(refactored, "<extracted>", "exec", dont_inherit=True), result)
+        self.assertEqual(2, result["f"]())
+
+    @testutils.only_for_versions_higher("3.12")
+    def test_extract_refuses_when_the_name_is_only_a_type_parameter(self):
+        code = "def f():\n    type A[i] = int\n    i += 1\n"
+        with self.assertRaisesRegex(
+            rope.base.exceptions.RefactoringError, "'i' is augmented but never"
+        ):
+            self._extract_lines(code, 3, 3)
+
+    def test_extract_expression_on_augmented_assignment_line(self):
+        cases = (
+            ("a", "def f(a):\n    if a: i += 1\n"),
+            ("g(1)", "def f():\n    i += g(1)\n"),
+        )
+        for selected, code in cases:
+            with self.subTest(selected=selected):
+                testmod = self.project.get_file("testmod.py")
+                if testmod.exists():
+                    testmod.remove()
+                start = code.rindex(selected)
+                refactored = self.do_extract_method(
+                    code, start, start + len(selected), "new_f"
+                )
+                self.assertIn("def new_f", refactored)
+
+    def test_extract_augmented_assignment_of_unbound_variable_at_module_level(self):
+        code = "for dummy in range(10):\n    i += 1\n"
+        self.assertIn("def new_f", self._extract_lines(code, 2, 2, global_=True))
+
     def test_extract_method_and_augmented_assignment_in_try_block(self):
         code = dedent("""\
             def f():

@@ -736,7 +736,23 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
         body = self.info.source[self.info.scope_region[0] : self.info.scope_region[1]]
         node = _parse_text(body)
         info_collector.visit(node)
+        if not self.info.global_:
+            self._check_for_unbound_augmented_assignments(
+                node, self.info._parsed_extracted
+            )
         return info_collector
+
+    @staticmethod
+    def _check_for_unbound_augmented_assignments(node, extracted):
+        names = _find_unbound_augmented_assignments(node, extracted)
+        if names:
+            raise RefactoringError(
+                "Cannot extract: {} {} augmented but never assigned in the "
+                "enclosing function".format(
+                    ", ".join(f"'{name}'" for name in names),
+                    "is" if len(names) == 1 else "are",
+                )
+            )
 
     def _get_function_definition(self):
         args = self._find_function_arguments()
@@ -1175,6 +1191,82 @@ class _FunctionInformationCollector(ast.RopeNodeVisitor):
             yield
         finally:
             self.loop_depth -= 1
+
+
+def _find_unbound_augmented_assignments(node, extracted):
+    """Find names that the selection only ever augments, never binds
+
+    Return the names that are the target of an augmented assignment
+    (``name += 1``) in the selected code, given parsed as `extracted`, and
+    that have no other binding in the function in `node`: no parameter,
+    assignment, import, ``global`` or ``nonlocal`` declaration and so on.
+    Such a name is always unbound when the augmented assignment runs, so
+    the scope of the variable cannot be determined and the selected code
+    cannot be extracted correctly.  Only the scope of the function itself
+    is considered: a binding made inside a nested function, class or
+    lambda does not bind the name in the function.
+    """
+    function = node.body[0]
+    if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return []
+    nodes = list(_walk_own_scope(function.body))
+    bound = _get_bound_names(nodes, _get_augmented_targets(nodes))
+    if "*" in bound:
+        return []
+    bound.update(_get_argnames(function.args))
+    selected = _get_augmented_targets(_walk_own_scope([extracted]))
+    return list(dict.fromkeys(t.id for t in selected if t.id not in bound))
+
+
+def _get_augmented_targets(nodes):
+    return [
+        node.target
+        for node in nodes
+        if isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name)
+    ]
+
+
+def _walk_own_scope(nodes):
+    """Yield the nodes which belong to the scope of the given nodes"""
+    for node in nodes:
+        yield node
+        if not isinstance(node, _SCOPE_NODES):
+            children = ast.iter_child_nodes(node)
+            if isinstance(node, ast.comprehension):
+                # the target is local to the comprehension
+                children = [node.iter, *node.ifs]
+        else:
+            # only these are evaluated in the enclosing scope
+            children = list(getattr(node, "decorator_list", []))
+            if isinstance(node, ast.ClassDef):
+                children += node.bases + [keyword.value for keyword in node.keywords]
+            else:
+                defaults = node.args.defaults + node.args.kw_defaults
+                children += [default for default in defaults if default is not None]
+        yield from _walk_own_scope(children)
+
+
+def _get_bound_names(nodes, augmented_targets):
+    """Return the names bound by `nodes`; "*" stands for a star import"""
+    bound = set()
+    type_param = getattr(ast, "type_param", ())  # Python 3.12+
+    for node in nodes:
+        if isinstance(node, type_param):
+            continue  # bound only in the scope of the type alias
+        if isinstance(node, ast.Name):
+            if not isinstance(node.ctx, ast.Load) and node not in augmented_targets:
+                bound.add(node.id)
+        elif isinstance(node, ast.alias):
+            bound.add(node.asname or node.name.split(".")[0])
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            bound.update(node.names)
+        else:
+            # definitions, ``except ... as`` and ``match`` patterns
+            for attribute in ("name", "rest"):
+                value = getattr(node, attribute, None)
+                if isinstance(value, str):
+                    bound.add(value)
+    return bound
 
 
 def _get_argnames(arguments):
