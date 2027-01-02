@@ -1437,6 +1437,33 @@ class _VariableReadsAndWritesFinder(ast.RopeNodeVisitor):
         return visitor.read
 
 
+class _ClassCellChecker(ast.RopeNodeVisitor):
+    """A function moved out of a class loses its implicit __class__ cell."""
+
+    def _Name(self, node):
+        if node.id == "__class__" and isinstance(node.ctx, ast.Load):
+            raise RefactoringError("Cannot extract a definition that uses __class__.")
+
+    def _Call(self, node):
+        if (
+            isinstance(node.func, ast.Name)
+            and node.func.id == "super"
+            and not node.args
+            and not node.keywords
+        ):
+            raise RefactoringError(
+                "Cannot extract a definition that needs __class__ for super()."
+            )
+        self.generic_visit(node)
+
+    def _ClassDef(self, node):
+        # A nested class supplies its own cell, but its bases and decorators
+        # are evaluated in the enclosing scope.
+        for child in ast.iter_child_nodes(node):
+            if child not in node.body:
+                self.visit(child)
+
+
 class _ClassBodyNamesFinder(ast.RopeNodeVisitor):
     """Find the names which code in a class body reads and binds in the class
 
@@ -1480,6 +1507,8 @@ class _ClassBodyNamesFinder(ast.RopeNodeVisitor):
         for child in ast.iter_child_nodes(node):
             if child not in node.body:
                 self.visit(child)
+            elif not isinstance(node, ast.ClassDef):
+                _ClassCellChecker().visit(child)
 
     def _AsyncFunctionDef(self, node):
         self._FunctionDef(node)
@@ -1488,6 +1517,7 @@ class _ClassBodyNamesFinder(ast.RopeNodeVisitor):
         self._FunctionDef(node)
 
     def _Lambda(self, node):
+        _ClassCellChecker().visit(node.body)
         self.visit(node.args)
 
     def _comp_exp(self, node):
