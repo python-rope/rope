@@ -2075,6 +2075,98 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
+    def test_extract_variable_from_class_body_skips_similar_in_nested_scopes(self):
+        code = dedent("""\
+            class AClass:
+                a = 1 + 2
+                def func(self, p=1 + 2):
+                    return 1 + 2
+                async def coroutine(self):
+                    return 1 + 2
+                class Inner:
+                    b = 1 + 2
+                c = lambda p=1 + 2: 1 + 2
+                d = [1 + 2 for x in range(1 + 2) for y in range(1 + 2) if 1 + 2]
+                e = {1 + 2: 1 + 2 for x in range(1 + 2)}
+                f = 1 + 2
+        """)
+        start = code.index("1 + 2")
+        refactored = self.do_extract_variable(
+            code, start, start + len("1 + 2"), "helper", similar=True
+        )
+        expected = dedent("""\
+            class AClass:
+                helper = 1 + 2
+                a = helper
+                def func(self, p=helper):
+                    return 1 + 2
+                async def coroutine(self):
+                    return 1 + 2
+                class Inner:
+                    b = 1 + 2
+                c = lambda p=helper: 1 + 2
+                d = [1 + 2 for x in range(helper) for y in range(1 + 2) if 1 + 2]
+                e = {1 + 2: 1 + 2 for x in range(helper)}
+                f = helper
+        """)
+        self.assertEqual(expected, refactored)
+        exec(refactored, {})
+
+    def test_extract_variable_from_class_body_with_similar_before_in_method(self):
+        code = dedent("""\
+            class AClass:
+                def func(self):
+                    return 1 + 2
+                a = 1 + 2
+        """)
+        start = code.rindex("1 + 2")
+        refactored = self.do_extract_variable(
+            code, start, start + len("1 + 2"), "helper", similar=True
+        )
+        expected = dedent("""\
+            class AClass:
+                def func(self):
+                    return 1 + 2
+                helper = 1 + 2
+                a = helper
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_global_variable_from_class_body_replaces_similar_in_methods(self):
+        code = dedent("""\
+            class AClass:
+                a = 1 + 2
+                def func(self):
+                    return 1 + 2
+        """)
+        start = code.index("1 + 2")
+        refactored = self.do_extract_variable(
+            code, start, start + len("1 + 2"), "helper", similar=True, global_=True
+        )
+        expected = dedent("""\
+            helper = 1 + 2
+            class AClass:
+                a = helper
+                def func(self):
+                    return helper
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_get_similar_occurrences_for_variable_in_class_body(self):
+        code = dedent("""\
+            class AClass:
+                a = 1 + 2
+                def func(self):
+                    return 1 + 2
+        """)
+        start = code.index("1 + 2")
+        resource = testutils.create_module(self.project, "mod")
+        resource.write(code)
+        extractor = extract.ExtractVariable(
+            self.project, resource, start, start + len("1 + 2")
+        )
+        self.assertEqual(1, extractor._get_similar_occurrences())
+
     def test_extract_method_in_staticmethods(self):
         code = dedent("""\
             class AClass(object):
