@@ -2775,6 +2775,61 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
+    def test_extract_method_definition_using_zero_argument_super(self):
+        code = dedent("""\
+            class A:
+                def f(self):
+                    return super().__repr__()
+        """)
+        start, end = self._convert_line_range_to_offset(code, 2, 3)
+        with self.assertRaisesRegex(rope.base.exceptions.RefactoringError, "__class__"):
+            self.do_extract_method(code, start, end, "extracted")
+
+    def test_extract_async_method_definition_using_class_cell(self):
+        code = dedent("""\
+            class A:
+                async def f(self):
+                    self.owner = __class__
+        """)
+        start, end = self._convert_line_range_to_offset(code, 2, 3)
+        with self.assertRaisesRegex(rope.base.exceptions.RefactoringError, "__class__"):
+            self.do_extract_method(code, start, end, "extracted")
+
+    def test_extract_lambda_using_class_cell(self):
+        code = dedent("""\
+            class A:
+                f = lambda self: __class__
+        """)
+        start, end = self._convert_line_range_to_offset(code, 2, 2)
+        with self.assertRaisesRegex(rope.base.exceptions.RefactoringError, "__class__"):
+            self.do_extract_method(code, start, end, "extracted")
+
+    def test_extract_definitions_not_using_outer_class_cell(self):
+        code = dedent("""\
+            class A:
+                def f(self):
+                    return super(A, self), self.__class__
+                class B:
+                    def g(self):
+                        return super(), __class__
+        """)
+        start, end = self._convert_line_range_to_offset(code, 2, 6)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+
+            def extracted():
+                def f(self):
+                    return super(A, self), self.__class__
+                class B:
+                    def g(self):
+                        return super(), __class__
+                return f, B
+
+            class A:
+                f, B = extracted()
+        """)
+        self.assertEqual(expected, refactored)
+
     def test_extract_match_in_class_body_returns_captured_names(self):
         code = dedent("""\
             class A:
