@@ -257,11 +257,13 @@ class Project(_Project):
 
         returns None if it can not be found
         """
-        for src in self.get_source_folders():
+        source_folders = self.get_source_folders()
+        for src in source_folders:
             module = _find_module_in_folder(src, modname)
             if module is not None:
                 return module
-        for src in self.get_python_path_folders():
+        other_folders = self.get_python_path_folders()
+        for src in other_folders:
             module = _find_module_in_folder(src, modname)
             if module is not None:
                 return module
@@ -269,7 +271,28 @@ class Project(_Project):
             module = _find_module_in_folder(folder, modname)
             if module is not None:
                 return module
-        return None
+            other_folders.append(folder)
+
+        # With only main/base.py and tests/test.py, source discovery finds
+        # main and tests but not their parent. Keep unqualified imports working
+        # and allow main.base as a last resort, without exposing data folders.
+        if self.root is None or self.root in source_folders:
+            return None
+        top, dot, _ = modname.partition(".")
+        if not top or not any(
+            src.path.partition("/")[0] == top for src in source_folders
+        ):
+            return None
+        module = _find_module_in_folder(self.root, modname)
+        if module is None or self.is_ignored(module):
+            return None
+        # A real module or package found earlier owns that name even if it
+        # does not contain the requested child.
+        if dot and any(
+            _owns_module_name(src, top) for src in source_folders + other_folders
+        ):
+            return None
+        return module
 
     def get_module(
         self,
@@ -486,6 +509,18 @@ def _realpath(path: str) -> str:
             path = "/cygdrive/" + path[0] + path[2:]
         return os.path.abspath(os.path.expanduser(path))
     return os.path.realpath(os.path.abspath(os.path.expanduser(path)))
+
+
+def _owns_module_name(folder: Folder, name: str) -> bool:
+    # A namespace directory (e.g. tests/main) can coexist with other
+    # portions of the same namespace, or even a main.py in this folder.
+    filename = name + ".py"
+    if folder.has_child(filename) and not folder.get_child(filename).is_folder():
+        return True
+    if not folder.has_child(name):
+        return False
+    candidate = folder.get_child(name)
+    return candidate.is_folder() and candidate.has_child("__init__.py")
 
 
 def _find_module_in_folder(folder: Folder, modname: str) -> Optional[Resource]:

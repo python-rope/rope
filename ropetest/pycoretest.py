@@ -303,6 +303,53 @@ class PyCoreTest(unittest.TestCase):
         found_module = self.project.find_module("samplepkg.samplemod")
         self.assertEqual(samplemod, found_module)
 
+    def test_find_root_namespace_without_top_level_python_files(self):
+        namespace = self.project.root.create_folder("tools_ns")
+        nested = namespace.create_folder("inner")
+        module = testutils.create_module(self.project, "worker", nested)
+        self.assertEqual([nested], self.project.get_source_folders())
+        self.assertEqual(namespace, self.project.find_module("tools_ns"))
+        self.assertEqual(module, self.project.find_module("tools_ns.inner.worker"))
+        self.assertEqual(module, self.project.find_module("worker"))
+
+    def test_root_namespace_does_not_shadow_a_module_on_the_search_path(self):
+        namespace = self.project.root.create_folder("tools_ns")
+        testutils.create_module(self.project, "worker", namespace)
+        src = self.project.root.create_folder("src")
+        module = testutils.create_module(self.project, "tools_ns", src)
+        self.assertEqual(module, self.project.find_module("tools_ns"))
+        self.assertIsNone(self.project.find_module("tools_ns.worker"))
+
+    def test_module_alongside_a_test_directory_still_owns_its_name(self):
+        namespace = self.project.root.create_folder("tools_ns")
+        testutils.create_module(self.project, "worker", namespace)
+        tests = self.project.root.create_folder("tests")
+        testutils.create_module(self.project, "tools_ns", tests)
+        tests.create_folder("tools_ns")
+        self.assertIsNone(self.project.find_module("tools_ns.worker"))
+
+    def test_root_namespace_does_not_extend_a_regular_package(self):
+        namespace = self.project.root.create_folder("tools_ns")
+        testutils.create_module(self.project, "worker", namespace)
+        tests = self.project.root.create_folder("tests")
+        testutils.create_module(self.project, "conftest", tests)
+        package = testutils.create_package(self.project, "tools_ns", tests)
+        self.assertEqual(package, self.project.find_module("tools_ns"))
+        self.assertIsNone(self.project.find_module("tools_ns.worker"))
+
+    def test_root_namespace_does_not_expose_unrelated_directories(self):
+        self.project.root.create_folder("data_only").create_file("readme.txt")
+        src = self.project.root.create_folder("src")
+        testutils.create_module(self.project, "worker", src)
+        self.assertIsNone(self.project.find_module("data_only"))
+
+    def test_root_namespace_skips_ignored_children(self):
+        namespace = self.project.root.create_folder("tools_ns")
+        testutils.create_module(self.project, "visible", namespace)
+        testutils.create_module(self.project, "ignored", namespace)
+        self.project.prefs.set("ignored_resources", ["ignored.py"])
+        self.assertIsNone(self.project.find_module("tools_ns.ignored"))
+
     def test_find_multiple_module(self):
         src = self.project.root.create_folder("src")
         samplemod1 = testutils.create_module(self.project, "samplemod", src)

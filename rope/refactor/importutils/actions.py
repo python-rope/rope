@@ -30,38 +30,37 @@ class RelativeToAbsoluteVisitor(ImportInfoVisitor):
         self.context = importinfo.ImportContext(project, current_folder)
 
     def visitNormalImport(self, import_stmt, import_info):
-        self.to_be_absolute.extend(self._get_relative_to_absolute_list(import_info))
         new_pairs = []
         for name, alias in import_info.names_and_aliases:
             resource = self.project.find_module(name, folder=self.folder)
-            if resource is None:
-                new_pairs.append((name, alias))
-                continue
-            absolute_name = libutils.modname(resource)
+            absolute_name = self._absolute_name(name, resource)
+            if alias is None and absolute_name != name:
+                self.to_be_absolute.append((name, absolute_name))
             new_pairs.append((absolute_name, alias))
         if not import_info._are_name_and_alias_lists_equal(
             new_pairs, import_info.names_and_aliases
         ):
             import_stmt.import_info = import_info._with_names(new_pairs)
 
-    def _get_relative_to_absolute_list(self, import_info):
-        result = []
-        for name, alias in import_info.names_and_aliases:
-            if alias is not None:
-                continue
-            resource = self.project.find_module(name, folder=self.folder)
-            if resource is None:
-                continue
-            absolute_name = libutils.modname(resource)
-            if absolute_name != name:
-                result.append((name, absolute_name))
-        return result
+    def _absolute_name(self, name, resource, level=0):
+        if resource is None:
+            return name
+        absolute_name = libutils.modname(resource)
+        # modname() stops at the first directory without __init__.py. Keep
+        # an absolute name that already resolves without the caller's folder.
+        if (
+            not level
+            and name != absolute_name
+            and self.project.find_module(name) == resource
+        ):
+            return name
+        return absolute_name
 
     def visitFromImport(self, import_stmt, import_info):
         resource = import_info.get_imported_resource(self.context)
-        if resource is None:
-            return None
-        absolute_name = libutils.modname(resource)
+        absolute_name = self._absolute_name(
+            import_info.module_name, resource, import_info.level
+        )
         if import_info.module_name != absolute_name:
             import_stmt.import_info = importinfo.FromImport(
                 absolute_name,
