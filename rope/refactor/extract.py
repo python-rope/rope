@@ -680,6 +680,29 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
                 raise RefactoringError(
                     "Cannot extract to staticmethod/classmethod outside class"
                 )
+        self._check_receiver_visible()
+
+    def _check_receiver_visible(self):
+        """Refuse to extract across a lambda or comprehension that hides the receiver
+
+        The call to the new method is written as ``self.ext()`` (or ``cls.ext()``).
+        If an enclosing lambda or comprehension rebinds that name, the call would
+        dispatch on the wrong object.
+        """
+        if self.info.make_global:
+            return
+        if not self._extracting_method() and not self._extracting_classmethod():
+            return
+        receiver = self._get_self_name()
+        if receiver is None:
+            return
+        node = patchedast.patch_ast(self.info.pymodule.get_ast(), self.info.source)
+        enclosing = _EnclosingNamesFinder.find_names(node, *self.info.region)
+        if receiver in enclosing:
+            raise RefactoringError(
+                "Cannot extract: the receiver '%s' is hidden by an enclosing "
+                "lambda or comprehension." % receiver
+            )
 
     def _extacting_from_staticmethod(self):
         return (
