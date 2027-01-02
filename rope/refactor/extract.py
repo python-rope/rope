@@ -1,4 +1,5 @@
 import re
+import sys
 from contextlib import contextmanager
 from itertools import chain
 from typing import Dict
@@ -644,7 +645,7 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
         But the functions and comprehensions in the class do not see them.
         """
         collector = self.info_collector
-        names = _ClassBodyNamesFinder()
+        names = _ClassBodyNamesFinder(self.info.pymodule.get_ast())
         names.visit(self.info._parsed_extracted)
         if names.unmovable:
             raise RefactoringError(
@@ -654,12 +655,17 @@ class _ExtractMethodParts(ast.RopeNodeVisitor):
         collector.written = names.written
         collector.maybe_written = names.maybe_written
         unsure = names.maybe_written - names.written
-        if unsure - collector.prewritten - collector.postread:
+        # A class-body read can fall back to a global. In the extracted
+        # function, only a local read before assignment becomes unbound.
+        implicit = ["__module__", "__qualname__"]
+        unassigned = unsure - collector.prewritten
+        local = unassigned - implicit - collector.globals_ - collector.nonlocals_
+        if unassigned - collector.postread or local & names.read_before_write:
             raise RefactoringError(
                 "Cannot extract class attributes which are assigned conditionally."
             )
         # These are always defined in a class body.
-        collector.prewritten |= ["__module__", "__qualname__"]
+        collector.prewritten |= implicit
         # `x = x + 1` can read a global name and create an attribute.
         collector.prewritten |= collector.read & names.written
         collector.prewritten &= names.read | unsure
@@ -1444,8 +1450,15 @@ class _ClassBodyNamesFinder(ast.RopeNodeVisitor):
     their own; only the parts evaluated outside of these are visited.
     """
 
-    def __init__(self):
+    def __init__(self, module):
+        self.deferred_annotations = sys.version_info >= (3, 14) or any(
+            isinstance(node, ast.ImportFrom)
+            and node.module == "__future__"
+            and any(alias.name == "annotations" for alias in node.names)
+            for node in module.body
+        )
         self.read = OrderedSet()
+        self.read_before_write = OrderedSet()
         self.written = OrderedSet()
         self.maybe_written = OrderedSet()
         self.conditional = False
@@ -1455,15 +1468,29 @@ class _ClassBodyNamesFinder(ast.RopeNodeVisitor):
         if name is not None:
             (self.maybe_written if self.conditional else self.written).add(name)
 
+    def _read(self, name):
+        self.read.add(name)
+        if name not in self.written and name not in self.maybe_written:
+            self.read_before_write.add(name)
+
     def _Name(self, node):
         if isinstance(node.ctx, ast.Store):
             self._bind(node.id)
         else:
-            self.read.add(node.id)
+            self._read(node.id)
+
+    def _Assign(self, node):
+        self.visit(node.value)
+        for target in node.targets:
+            self.visit(target)
+
+    def _NamedExpr(self, node):
+        self.visit(node.value)
+        self.visit(node.target)
 
     def _AugAssign(self, node):
         if isinstance(node.target, ast.Name):
-            self.read.add(node.target.id)
+            self._read(node.target.id)
         self.generic_visit(node)
 
     def _AnnAssign(self, node):
@@ -1475,10 +1502,44 @@ class _ClassBodyNamesFinder(ast.RopeNodeVisitor):
     def _alias(self, node):
         self._bind(node.asname or node.name.split(".")[0])
 
+    def _ExceptHandler(self, node):
+        if node.type is not None:
+            self.visit(node.type)
+        # The exception target is bound only inside the handler.
+        already_read = node.name in self.read_before_write
+        for stmt in node.body:
+            self.visit(stmt)
+        if not already_read:
+            self.read_before_write.discard(node.name)
+
+    def _visit_deferred(self, node):
+        # Keep reads for argument discovery, but they don't happen at definition.
+        previous, self.read_before_write = self.read_before_write, OrderedSet()
+        self.visit(node)
+        self.read_before_write = previous
+
+    def _TypeAlias(self, node):
+        self.visit(node.name)
+        for param in node.type_params:
+            self._visit_deferred(param)
+        self._visit_deferred(node.value)
+
+    def _arg(self, node):
+        if self.deferred_annotations and node.annotation is not None:
+            self._visit_deferred(node.annotation)
+        else:
+            self.generic_visit(node)
+
     def _FunctionDef(self, node):
         self._bind(node.name)
         for child in ast.iter_child_nodes(node):
-            if child not in node.body:
+            if child in node.body:
+                continue
+            if child in getattr(node, "type_params", ()) or (
+                self.deferred_annotations and child is getattr(node, "returns", None)
+            ):
+                self._visit_deferred(child)
+            else:
                 self.visit(child)
 
     def _AsyncFunctionDef(self, node):
@@ -1500,7 +1561,18 @@ class _ClassBodyNamesFinder(ast.RopeNodeVisitor):
         self.generic_visit(node)
         self.conditional = previous
 
-    _If = _For = _AsyncFor = _While = _Try = _TryStar = _Match = _conditional_node
+    _If = _While = _Try = _TryStar = _Match = _conditional_node
+
+    def _For(self, node):
+        previous, self.conditional = self.conditional, True
+        # The iterable is evaluated before the first binding of the loop target.
+        self.visit(node.iter)
+        self.visit(node.target)
+        for stmt in chain(node.body, node.orelse):
+            self.visit(stmt)
+        self.conditional = previous
+
+    _AsyncFor = _For
 
     def _MatchAs(self, node):
         self._bind(node.name)

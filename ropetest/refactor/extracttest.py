@@ -1,6 +1,7 @@
+import sys
 import unittest
 from pathlib import Path
-from textwrap import dedent
+from textwrap import dedent, indent
 
 import rope.base.codeanalyze
 import rope.base.exceptions
@@ -2636,6 +2637,214 @@ class ExtractMethodTest(unittest.TestCase):
         start, end = code.index(selected), code.index(selected) + len(selected)
         with self.assertRaisesRegex(rope.base.exceptions.RefactoringError, "assigned conditionally"):
             self.do_extract_method(code, start, end, "extracted")
+
+    def test_extract_conditional_assignment_shadowing_global_in_class_body(self):
+        code = dedent("""\
+            x = 1
+            class A:
+                if x > 5:
+                    x = 2
+                z = x
+        """)
+        start, end = self._convert_line_range_to_offset(code, 3, 4)
+        with self.assertRaisesRegex(
+            rope.base.exceptions.RefactoringError, "assigned conditionally"
+        ):
+            self.do_extract_method(code, start, end, "extracted")
+
+    def test_extract_named_expr_shadowing_global_in_class_body(self):
+        code = dedent("""\
+            x = 1
+            class A:
+                if (x := x + 1):
+                    pass
+                z = x
+        """)
+        start, end = self._convert_line_range_to_offset(code, 3, 4)
+        with self.assertRaisesRegex(
+            rope.base.exceptions.RefactoringError, "assigned conditionally"
+        ):
+            self.do_extract_method(code, start, end, "extracted")
+
+    def test_extract_for_loop_shadowing_global_in_class_body(self):
+        code = dedent("""\
+            x = [1]
+            class A:
+                for x in x:
+                    pass
+                z = x
+        """)
+        start, end = self._convert_line_range_to_offset(code, 3, 4)
+        with self.assertRaisesRegex(
+            rope.base.exceptions.RefactoringError, "assigned conditionally"
+        ):
+            self.do_extract_method(code, start, end, "extracted")
+
+    def test_extract_conditional_reassignment_shadowing_global_in_class_body(self):
+        code = dedent("""\
+            x = 1
+            class A:
+                x = 10
+                if x > 5:
+                    x = 2
+                z = x
+        """)
+        start, end = self._convert_line_range_to_offset(code, 4, 5)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            x = 1
+
+            def extracted(x):
+                if x > 5:
+                    x = 2
+                return x
+
+            class A:
+                x = 10
+                x = extracted(x)
+                z = x
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_conditional_update_of_declared_names_in_class_body(self):
+        code = dedent("""\
+            x = 1
+            def f():
+                y = 2
+                class A:
+                    global x
+                    nonlocal y
+                    if x < y:
+                        x, y = y, x
+                    z = x, y
+                return A
+        """)
+        start, end = self._convert_line_range_to_offset(code, 7, 8)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            x = 1
+            def f():
+                y = 2
+
+                def extracted():
+                    nonlocal y
+                    global x
+                    if x < y:
+                        x, y = y, x
+                    return x, y
+
+                class A:
+                    global x
+                    nonlocal y
+                    x, y = extracted()
+                    z = x, y
+                return A
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_conditional_update_of_implicit_names_in_class_body(self):
+        code = dedent("""\
+            class A:
+                if __module__ and __qualname__:
+                    __module__, __qualname__ = "pkg", "B"
+                z = __module__, __qualname__
+        """)
+        start, end = self._convert_line_range_to_offset(code, 2, 3)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+
+            def extracted(__module__, __qualname__):
+                if __module__ and __qualname__:
+                    __module__, __qualname__ = "pkg", "B"
+                return __module__, __qualname__
+
+            class A:
+                __module__, __qualname__ = extracted(__module__, __qualname__)
+                z = __module__, __qualname__
+        """)
+        self.assertEqual(expected, refactored)
+
+    def test_extract_both_branches_shadowing_global_in_class_body(self):
+        code = dedent("""\
+            x = 1
+            class A:
+                if any(x for x in range(2)):
+                    x = 2
+                else:
+                    x = 3
+                print(x)
+                z = x
+        """)
+        start, end = self._convert_line_range_to_offset(code, 3, 7)
+        refactored = self.do_extract_method(code, start, end, "extracted")
+        expected = dedent("""\
+            x = 1
+
+            def extracted():
+                if any(x for x in range(2)):
+                    x = 2
+                else:
+                    x = 3
+                print(x)
+                return x
+
+            class A:
+                x = extracted()
+                z = x
+        """)
+        self.assertEqual(expected, refactored)
+
+    def _check_before_conditional_assignment(self, before, returns, prefix=""):
+        selected = indent(
+            before + "\nif flag:\n    x = int\nelse:\n    x = str", "    "
+        )
+        code = f"{prefix}class A:\n{selected}\n    z = x\n"
+        if returns is None:
+            start = code.index(selected)
+            with self.assertRaisesRegex(
+                rope.base.exceptions.RefactoringError, "assigned conditionally"
+            ):
+                self.do_extract_method(code, start, start + len(selected), "extracted")
+            return
+        expected = (
+            f"{prefix}\ndef extracted():\n{selected}\n    return {returns}\n\n"
+            f"class A:\n    {returns} = extracted()\n    z = x\n"
+        )
+        self._check_extract_selected(code, selected, expected)
+
+    @testutils.only_for("3.12")
+    def test_extract_class_body_with_lazy_type_alias(self):
+        self._check_before_conditional_assignment("type Alias = x", "x, Alias")
+
+    def test_extract_class_body_with_future_annotations(self):
+        self._check_before_conditional_assignment(
+            "def f() -> x: pass", "x, f", "from __future__ import annotations\n"
+        )
+
+    def test_extract_class_body_with_return_annotation(self):
+        returns = "x, f" if sys.version_info >= (3, 14) else None
+        self._check_before_conditional_assignment(
+            "def f() -> x: pass", returns, "x = int\n"
+        )
+
+    def test_extract_class_body_with_eager_default(self):
+        self._check_before_conditional_assignment(
+            "def f(a=x) -> x: pass",
+            None,
+            "from __future__ import annotations\nx = int\n",
+        )
+
+    def test_extract_class_body_with_exception_target(self):
+        self._check_before_conditional_assignment(
+            "try:\n    1 / 0\nexcept ArithmeticError as x:\n    assert x", "x"
+        )
+
+    def test_extract_class_body_with_exception_type_read_before_binding(self):
+        self._check_before_conditional_assignment(
+            "try:\n    1 / 0\nexcept x as x:\n    assert x",
+            None,
+            "x = ArithmeticError\n",
+        )
 
     def test_extract_annotated_attribute_in_class_body_raises_exception(self):
         code = dedent("""\
