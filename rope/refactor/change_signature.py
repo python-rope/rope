@@ -304,6 +304,12 @@ class ArgumentReorderer(_ArgumentChanger):
         self.autodef = autodef
 
     def change_definition_info(self, definition_info):
+        if definition_info.is_method and self.new_order and self.new_order[0] != 0:
+            # The receiver is bound by the call, not passed by the caller, so
+            # it cannot leave the first position.
+            raise rope.base.exceptions.RefactoringError(
+                "Cannot move the receiver of a method out of the first position"
+            )
         new_args = list(definition_info.args_with_defaults)
         for new_index, index in enumerate(self.new_order):
             new_args[new_index] = definition_info.args_with_defaults[index]
