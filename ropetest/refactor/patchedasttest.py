@@ -1050,6 +1050,20 @@ class PatchedASTTest(unittest.TestCase):
             ["for", " ", "Name", " ", "in", " ", "Call", " ", "if", " ", "NameConstant"],
         )
 
+    def test_async_comprehension_region_includes_async(self):
+        source = dedent("""\
+            async def collect(stream):
+                return [item async for item in stream]
+        """)
+        checker = _ResultChecker(self, patchedast.get_patched_ast(source, True))
+        checker.check_region(
+            "comprehension", source.index("async for"), source.index("]")
+        )
+        checker.check_children(
+            "comprehension",
+            ["async", " ", "for", " ", "Name", " ", "in", " ", "Name"],
+        )
+
     def test_list_comp_node_with_multiple_comprehensions(self):
         source = "[i for i in range(1) for j in range(1) if True]\n"
         ast_frag = patchedast.get_patched_ast(source, True)
