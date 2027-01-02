@@ -113,7 +113,8 @@ class ImportTools:
                 import_stmt.import_info
             ):
                 import_stmt.import_info = NormalImport(
-                    ((import_stmt.import_info.module_name, None),)
+                    ((import_stmt.import_info.module_name, None),),
+                    is_lazy=import_stmt.import_info.is_lazy,
                 )
         module_imports.remove_duplicates()
         return module_imports.get_changed_source()
