@@ -694,6 +694,29 @@ class EncapsulateFieldTest(unittest.TestCase):
         self._encapsulate(self.mod, code.index("attr") + 1)
         self.assertEqual(self.encapsulated, self.mod.read())
 
+    def test_preserving_class_pattern_keyword_in_same_module(self):
+        pattern = dedent("""\
+            match A():
+                case A(attr=1, other=value):
+                    print(value)
+        """)
+        self.mod.write(self.a_class + pattern)
+        self._encapsulate(self.mod, self.a_class.index("attr"))
+        self.assertEqual(self.encapsulated + pattern, self.mod.read())
+
+    def test_preserving_class_pattern_keyword_in_other_module(self):
+        code = dedent("""\
+            from mod import A
+            match A():
+                case A(attr=1, other=value):
+                    print(value)
+        """)
+        self.mod.write(self.a_class)
+        self.mod1.write(code)
+        self._encapsulate(self.mod, self.a_class.index("attr"))
+        self.assertEqual(self.encapsulated, self.mod.read())
+        self.assertEqual(code, self.mod1.read())
+
     def test_changing_getters_in_other_modules(self):
         code = dedent("""\
             import mod
