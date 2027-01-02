@@ -11,6 +11,7 @@ from rope.base import (
     nameanalyze,
     pyobjects,
     pyobjectsdef,
+    pyscopes,
     worder,
 )
 
@@ -84,6 +85,43 @@ class ScopeNameFinder:
             and self.worder.is_a_class_or_function_name_in_header(offset)
         )
 
+    def _default_scope(self, scope, offset, lineno):
+        if scope.get_kind() != "Function" or lineno > scope.get_body_start():
+            return scope
+        args = scope.pyobject.get_ast().args
+        # AST columns count UTF-8 bytes, while rope offsets count characters.
+        prefix = self.lines.code[self.lines.get_line_start(lineno) : offset]
+        position = (lineno, len(prefix.encode("utf-8")))
+
+        def contains(node):
+            return (
+                (node.lineno, node.col_offset)
+                <= position
+                < (node.end_lineno, node.end_col_offset)
+            )
+
+        for default in (*args.defaults, *args.kw_defaults):
+            if default is None or not contains(default):
+                continue
+            parent = scope.parent
+            # A lambda's arguments are local to its body. Its own defaults
+            # still run in the defining scope, including a class body.
+            for node in ast.walk(default):
+                if isinstance(node, ast.Lambda) and contains(node):
+                    params = {
+                        arg.arg: rope.base.pynames.UnboundName()
+                        for arg in ast.iter_child_nodes(node.args)
+                        if isinstance(arg, ast.arg)
+                        and (contains(arg) or contains(node.body))
+                    }
+                    if params or contains(node.body):
+                        parent = pyscopes.TemporaryScope(parent.pycore, parent, params)
+            if parent.get_kind() == "Class":
+                names = parent.get_body_names_before(scope.get_start())
+                return pyscopes.TemporaryScope(parent.pycore, parent.parent, names)
+            return parent
+        return scope
+
     def get_pyname_at(self, offset):
         return self.get_primary_and_pyname_at(offset)[1]
 
@@ -128,6 +166,8 @@ class ScopeNameFinder:
             name = self.worder.get_from_aliased(offset)
         else:
             name = self.worder.get_primary_at(offset)
+        # Default expressions are evaluated in the defining scope.
+        holding_scope = self._default_scope(holding_scope, offset, lineno)
         return eval_str2(holding_scope, name)
 
     def get_enclosing_function(self, offset):

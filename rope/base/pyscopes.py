@@ -258,6 +258,43 @@ class ClassScope(Scope):
     def get_kind(self):
         return "Class"
 
+    def get_body_names_before(self, lineno):
+        """Names bound in the class body before a method definition.
+
+        The usual class scope also includes inherited and instance attributes,
+        neither of which is visible while evaluating method defaults.
+        """
+        bound = set()
+
+        def collect(node):
+            if getattr(node, "lineno", 0) >= lineno:
+                return True
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                bound.add(node.name)
+                return True
+            if isinstance(
+                node,
+                (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp),
+            ):
+                return True
+            if isinstance(node, ast.AnnAssign) and node.value is None:
+                return True
+            if isinstance(node, ast.Name):
+                if isinstance(node.ctx, ast.Store):
+                    bound.add(node.id)
+                elif isinstance(node.ctx, ast.Del):
+                    bound.discard(node.id)
+            if isinstance(node, ast.alias):
+                bound.add(node.asname or node.name.split(".")[0])
+
+        for statement in self.pyobject.get_ast().body:
+            ast.call_for_nodes(statement, collect)
+        return {
+            name: value
+            for name, value in self.get_defined_names().items()
+            if name in bound
+        }
+
     def get_propagated_names(self):
         return {}
 

@@ -1054,6 +1054,130 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
             mod2.read(),
         )
 
+    def test_renaming_class_attribute_in_method_defaults(self):
+        mod = testutils.create_module(self.project, "mod")
+        mod.write(dedent("""\
+            class Example:
+                value = 1
+                def method(self, café, value=value, *, other=value):
+                    return value, other
+        """))
+
+        self._rename(mod, mod.read().index("value"), "default_value")
+        self.assertEqual(
+            dedent("""\
+                class Example:
+                    default_value = 1
+                    def method(self, café, value=default_value, *, other=default_value):
+                        return value, other
+            """),
+            mod.read(),
+        )
+
+    def test_renaming_global_in_default_shadowed_by_instance_attribute(self):
+        mod = testutils.create_module(self.project, "mod")
+        code = dedent("""\
+            limit = 1
+            class W:
+                def __init__(self, n=limit):
+                    self.limit = n
+        """)
+        mod.write(code)
+        self._rename(mod, 0, "size")
+        self.assertEqual(code.replace("limit", "size", 2), mod.read())
+
+    def test_renaming_instance_attribute_preserves_global_default(self):
+        mod = testutils.create_module(self.project, "mod")
+        code = dedent("""\
+            limit = 1
+            class W:
+                def __init__(self, n=limit):
+                    self.limit = n
+        """)
+        mod.write(code)
+        self._rename(mod, code.rindex("limit"), "size")
+        self.assertEqual(code.replace("self.limit", "self.size"), mod.read())
+
+    def test_renaming_imported_attribute_in_default(self):
+        helper = testutils.create_module(self.project, "helper")
+        helper.write("LIMIT = 1\n")
+        mod = testutils.create_module(self.project, "mod")
+        code = dedent("""\
+            import helper
+            class W:
+                def __init__(self, n=helper.LIMIT):
+                    self.helper = n
+        """)
+        mod.write(code)
+        self._rename(helper, 0, "SIZE")
+        self.assertEqual(code.replace("helper.LIMIT", "helper.SIZE"), mod.read())
+
+    def test_renaming_global_in_default_shadowed_by_inherited_attribute(self):
+        mod = testutils.create_module(self.project, "mod")
+        code = dedent("""\
+            v = 1
+            class Base:
+                v = 2
+            class W(Base):
+                def f(self, x=v):
+                    pass
+        """)
+        mod.write(code)
+        self._rename(mod, 0, "size")
+        self.assertEqual(code.replace("v = 1", "size = 1").replace("x=v", "x=size"), mod.read())
+
+    def test_renaming_global_preserves_lambda_parameter_in_default(self):
+        mod = testutils.create_module(self.project, "mod")
+        code = dedent("""\
+            a = 1
+            def f(a, k=lambda a: a):
+                pass
+        """)
+        mod.write(code)
+        self._rename(mod, 0, "size")
+        self.assertEqual(code.replace("a = 1", "size = 1"), mod.read())
+
+    def test_renaming_global_in_default_before_class_assignment(self):
+        code = dedent("""\
+            limit = 1
+            class W:
+                limit: int
+                def f(self, x=limit):
+                    pass
+                limit = 2
+        """)
+        self.assertEqual(
+            self._local_rename(code, 0, "size"),
+            code.replace("limit = 1", "size = 1").replace("x=limit", "x=size"),
+        )
+
+    def test_renaming_global_keeps_earlier_class_binding_in_default(self):
+        code = dedent("""\
+            limit = 1
+            class W:
+                def __init__(self):
+                    self.limit = 0
+                limit = 2
+                def f(self, x=limit):
+                    pass
+        """)
+        self.assertEqual(
+            self._local_rename(code, 0, "size"), code.replace("limit = 1", "size = 1")
+        )
+
+    def test_renaming_global_in_lambda_body_but_not_its_default(self):
+        code = dedent("""\
+            limit = 1
+            class W:
+                limit = 2
+                def f(self, x=lambda n=limit: n + limit):
+                    pass
+        """)
+        self.assertEqual(
+            self._local_rename(code, 0, "size"),
+            code.replace("limit = 1", "size = 1").replace("n + limit", "n + size"),
+        )
+
     def test_renaming_class_attributes(self):
         mod1 = testutils.create_module(self.project, "mod1")
         mod1.write(dedent("""\
