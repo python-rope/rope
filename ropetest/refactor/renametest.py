@@ -241,6 +241,48 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
             refactored,
         )
 
+    def test_renaming_comprehension_loop_variables_in_return(self):
+        code = dedent("""\
+            def a_func(d_var):
+                return [b_var for b_var, c_var in d_var if b_var == c_var]
+        """)
+        refactored = self._local_rename(code, code.index("b_var") + 1, "new_var")
+        self.assertEqual(
+            dedent("""\
+                def a_func(d_var):
+                    return [new_var for new_var, c_var in d_var if new_var == c_var]
+            """),
+            refactored,
+        )
+
+    def test_renaming_comprehension_loop_variables_in_yield(self):
+        code = dedent("""\
+            def a_func(d_var):
+                yield [b_var for b_var in d_var]
+        """)
+        refactored = self._local_rename(code, code.index("b_var") + 1, "new_var")
+        self.assertEqual(
+            dedent("""\
+                def a_func(d_var):
+                    yield [new_var for new_var in d_var]
+            """),
+            refactored,
+        )
+
+    def test_renaming_inline_assignment_in_return(self):
+        code = dedent("""\
+            def a_func(b_var):
+                return (a_var := b_var) + a_var
+        """)
+        refactored = self._local_rename(code, code.index("a_var") + 1, "new_var")
+        self.assertEqual(
+            dedent("""\
+                def a_func(b_var):
+                    return (new_var := b_var) + new_var
+            """),
+            refactored,
+        )
+
     def test_renaming_inline_assignment(self):
         code = dedent("""\
             while a_var := next(foo):
@@ -1917,6 +1959,21 @@ class RenameRefactoringTest(RenameTestMixin, unittest.TestCase):
         expected = dedent("""\
             new_var = 1
             compr = [some_var for some_var in range(10)]
+        """)
+        self.assertEqual(refactored, expected)
+
+    def test_rename_outside_list_comprehension_in_return(self):
+        code = dedent("""\
+            some_var = 1
+            def a_func():
+                return [some_var for some_var in range(10)]
+        """)
+        offset = code.index("some_var")
+        refactored = self._local_rename(code, offset, "new_var")
+        expected = dedent("""\
+            new_var = 1
+            def a_func():
+                return [some_var for some_var in range(10)]
         """)
         self.assertEqual(refactored, expected)
 

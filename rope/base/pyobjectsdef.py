@@ -637,10 +637,13 @@ class _FunctionVisitor(_ScopeVisitor):
 
     def _Return(self, node):
         if node.value is not None:
+            # the value can hold comprehensions and assignment expressions
+            self.visit(node.value)
             self.returned_asts.append(node.value)
 
     def _Yield(self, node):
         if node.value is not None:
+            self.visit(node.value)
             self.returned_asts.append(node.value)
         self.generator = True
 
