@@ -598,6 +598,47 @@ class ProjectTest(unittest.TestCase):
         self.assertEqual(1, len(source_folders))
         self.assertTrue(src in source_folders)
 
+    def test_src_is_searched_after_root_when_both_contain_packages(self):
+        root_package = testutils.create_package(self.project, "shared")
+        src = self.project.root.create_folder("src")
+        testutils.create_package(self.project, "shared", src)
+        src_package = testutils.create_package(self.project, "src_only", src)
+        docs = self.project.root.create_folder("docs")
+        docs.create_file("conf.py")
+
+        self.assertEqual([self.project.root, src], self.project.get_source_folders())
+        self.assertEqual(root_package, self.project.find_module("shared"))
+        self.assertEqual(src_package, self.project.find_module("src_only"))
+
+    def test_root_package_does_not_make_other_siblings_source_folders(self):
+        testutils.create_package(self.project, "root_package")
+        docs = self.project.root.create_folder("docs")
+        docs.create_file("conf.py")
+
+        self.assertEqual([self.project.root], self.project.get_source_folders())
+
+    def test_src_package_is_not_also_a_source_folder(self):
+        testutils.create_package(self.project, "src")
+
+        self.assertEqual([self.project.root], self.project.get_source_folders())
+
+    def test_custom_source_folder_is_not_repeated_with_root_package(self):
+        testutils.create_package(self.project, "root_package")
+        src = self.project.root.create_folder("src")
+        testutils.create_package(self.project, "src_package", src)
+        project = Project(self.project.address, source_folders=["src"])
+
+        self.assertEqual(
+            [project.get_resource("src"), project.root], project.get_source_folders()
+        )
+
+    def test_custom_source_folder_is_not_repeated_without_root_package(self):
+        src = self.project.root.create_folder("src")
+        testutils.create_package(self.project, "src_package", src)
+        project = Project(self.project.address, source_folders=["src"])
+
+        self.assertEqual([project.get_resource("src")], project.get_source_folders())
+
     def test_multi_source_folders(self):
         src = self.project.root.create_folder("src")
         package = src.create_folder("package")

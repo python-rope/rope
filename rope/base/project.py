@@ -246,7 +246,7 @@ class Project(_Project):
             return []
         result = list(self._custom_source_folders)
         result.extend(self.pycore._find_source_folders(self.root))
-        return result
+        return list(dict.fromkeys(result))
 
     def find_module(
         self,
