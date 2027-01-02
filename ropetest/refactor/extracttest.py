@@ -717,6 +717,411 @@ class ExtractMethodTest(unittest.TestCase):
         with self.assertRaises(rope.base.exceptions.RefactoringError):
             self.do_extract_variable(code, start, end, "helper", global_=True)
 
+    def _extract_global_variable(self, code, selected):
+        testmod = self.project.get_file("testmod.py")
+        if not testmod.exists():
+            # A test can call this for several sources.
+            testmod.create()
+        testmod.write(code)
+        # The last occurrence is extracted.
+        start = code.rindex(selected)
+        extractor = extract.ExtractVariable(
+            self.project, testmod, start, start + len(selected)
+        )
+        self.project.do(extractor.get_changes("extracted", global_=True))
+        return testmod.read()
+
+    def _assert_global_variable_refused(self, code, selected, names):
+        with self.assertRaisesRegex(
+            rope.base.exceptions.RefactoringError, f"using local names: {names}\\.$"
+        ):
+            self._extract_global_variable(code, selected)
+
+    def test_global_extract_variable_using_a_class_attribute(self):
+        code = dedent("""\
+            class A:
+                q = 1
+                a = q + 2
+        """)
+        self._assert_global_variable_refused(code, "q + 2", "q")
+
+    def test_global_extract_variable_using_a_name_bound_in_the_class_body(self):
+        for statement in [
+            "import q",
+            "import q.r",
+            "from r import s as q",
+            "def q(): pass",
+            "class q: pass",
+            "q: int = 1",
+            "q += 1",
+            "s = (q := 1)",
+            "for q in r: pass",
+            "with r as q: pass",
+            "while r: q = 1",
+            "if r: q = 1",
+        ]:
+            with self.subTest(statement):
+                code = dedent(f"""\
+                    q = r = 5
+                    class A:
+                        {statement}
+                        a = q + 2
+                """)
+                self._assert_global_variable_refused(code, "q + 2", "q")
+
+    def test_global_extract_variable_in_an_except_block_in_the_class_body(self):
+        code = dedent("""\
+            class A:
+                try:
+                    import r
+                except ImportError as q:
+                    a = str(q)
+        """)
+        self._assert_global_variable_refused(code, "str(q)", "q")
+
+    def test_global_extract_variable_in_a_loop_in_the_class_body(self):
+        for loop in ["for i in range(2):", "while i := next(r):"]:
+            with self.subTest(loop):
+                code = dedent(f"""\
+                    q = 5
+                    class A:
+                        {loop}
+                            a = q + i
+                            q = 1
+                """)
+                self._assert_global_variable_refused(code, "q + i", "i, q")
+
+    def test_global_extract_variable_after_a_loop_in_the_class_body(self):
+        for loop in ["for i in r:", "while r:"]:
+            with self.subTest(loop):
+                code = dedent(f"""\
+                    q = 5
+                    class A:
+                        {loop}
+                            q = 1
+                        else:
+                            a = q + 2
+                """)
+                self._assert_global_variable_refused(code, "q + 2", "q")
+
+    def test_global_extract_variable_using_the_qualified_name_of_the_class(self):
+        code = dedent("""\
+            class A:
+                a = __module__ + __qualname__
+        """)
+        self._assert_global_variable_refused(
+            code, "__module__ + __qualname__", "__module__, __qualname__"
+        )
+
+    def test_global_extract_variable_from_an_annotation(self):
+        for future in ["", "from __future__ import annotations"]:
+            for statement in ["r: list[q] = []", "def r() -> list[q]: pass"]:
+                with self.subTest(statement, future=future):
+                    code = dedent(f"""\
+                        {future}
+                        def f():
+                            class q: pass
+                            {statement}
+                    """)
+                    self._assert_global_variable_refused(code, "list[q]", "q")
+
+    def test_global_extract_variable_from_the_annotation_of_the_same_name(self):
+        code = dedent("""\
+            class A:
+                q: list[q] = []
+        """)
+        self._assert_global_variable_refused(code, "list[q]", "q")
+
+    def test_global_extract_variable_in_a_module_with_a_byte_order_mark(self):
+        code = "\ufeff" + dedent("""\
+            def f(p):
+                return p + (1 + 2)
+        """)
+        self._assert_global_variable_refused(code, "p + (1 + 2)", "p")
+        expected = "\ufeff" + dedent("""\
+            def f(p):
+                return p + (extracted)
+            extracted = 1 + 2
+        """)
+        self.assertEqual(expected, self._extract_global_variable(code, "1 + 2"))
+
+    def test_global_extract_variable_next_to_code_the_compiler_refuses(self):
+        code = dedent("""\
+            q = 5
+            def f():
+                return q + 2
+            def g():
+                q = 1
+                global q
+        """)
+        expected = dedent("""\
+            q = 5
+            def f():
+                return extracted
+            extracted = q + 2
+            def g():
+                q = 1
+                global q
+        """)
+        self.assertEqual(expected, self._extract_global_variable(code, "q + 2"))
+
+    def test_global_extract_variable_from_code_the_compiler_refuses(self):
+        code = dedent("""\
+            def f():
+                q = 1
+                global q
+                return q + 2
+        """)
+        with self.assertRaisesRegex(
+            rope.base.exceptions.RefactoringError, "Cannot find out if"
+        ):
+            self._extract_global_variable(code, "q + 2")
+
+    def test_global_extract_variable_in_a_decorator(self):
+        code = dedent("""\
+            @(lambda r: 5)
+            @(lambda q: q or 2)
+            def f(): pass
+        """)
+        self._assert_global_variable_refused(code, "q or 2", "q")
+        expected = dedent("""\
+            extracted = 5
+            @(lambda r: extracted)
+            @(lambda q: q or 2)
+            def f(): pass
+        """)
+        self.assertEqual(expected, self._extract_global_variable(code, "5"))
+
+    def test_global_extract_variable_from_a_whole_line(self):
+        code = dedent("""\
+            q = 5
+            def f():
+                q + 2
+        """)
+        expected = dedent("""\
+            q = 5
+            def f():
+                extracted
+            extracted = q + 2
+        """)
+        self.assertEqual(expected, self._extract_global_variable(code, "    q + 2\n"))
+
+    def test_global_extract_variable_on_a_line_with_other_statements(self):
+        code = dedent("""\
+            q = 5
+            a = [
+                1
+            ]; b = q + 2
+        """)
+        refactored = self._extract_global_variable(code, "q + 2")
+        self.assertIn("extracted = q + 2\n", refactored)
+        self.assertIn("]; b = extracted\n", refactored)
+
+    def test_global_extract_variable_using_names_of_a_function(self):
+        code = dedent("""\
+            def f(p):
+                q = 1
+                return p + q
+        """)
+        self._assert_global_variable_refused(code, "p + q", "p, q")
+
+    def test_global_extract_variable_using_the_parameter_of_a_one_line_function(self):
+        code = dedent("""\
+            q = 5
+            def f(q): return q + 2
+        """)
+        self._assert_global_variable_refused(code, "q + 2", "q")
+
+    def test_global_extract_variable_using_names_of_an_enclosing_function(self):
+        code = dedent("""\
+            def f(p):
+                class A:
+                    q = 1
+                    def g(self):
+                        return self.q + p
+        """)
+        self._assert_global_variable_refused(code, "self.q + p", "p, self")
+
+    def test_global_extract_variable_using_names_of_a_lambda_or_comprehension(self):
+        for expression in [
+            "lambda q: q + 2",
+            "[q + 2 for q in r]",
+            "{1: q + 2 for q in r}",
+            "[s for q in r for s in q + 2]",
+        ]:
+            with self.subTest(expression):
+                code = dedent(f"""\
+                    q = r = 5
+                    a = {expression}
+                """)
+                self._assert_global_variable_refused(code, "q + 2", "q")
+
+    def test_global_extract_variable_using_a_local_name_in_a_nested_lambda(self):
+        code = dedent("""\
+            q = 5
+            def f(q):
+                return lambda: q
+        """)
+        self._assert_global_variable_refused(code, "lambda: q", "q")
+
+    def test_global_extract_variable_using_super_without_arguments(self):
+        code = dedent("""\
+            class A:
+                def f(self):
+                    return super().f()
+        """)
+        self._assert_global_variable_refused(code, "super().f()", "__class__")
+
+    def test_global_extract_variable_assigning_a_local_name(self):
+        code = dedent("""\
+            class A:
+                a = (q := 1)
+        """)
+        self._assert_global_variable_refused(code, "q := 1", "q")
+
+    def test_global_extract_variable_assigning_a_global_name(self):
+        code = "a = (q := 1)\n"
+        expected = dedent("""\
+            extracted = (q := 1)
+            a = (extracted)
+        """)
+        self.assertEqual(expected, self._extract_global_variable(code, "q := 1"))
+
+    def test_global_extract_variable_with_await_or_yield(self):
+        for function, expression in [
+            ("async def f():", "await q"),
+            ("async def f():", "[s async for s in q]"),
+            ("def f():", "(yield q)"),
+            ("def f():", "(yield from q)"),
+        ]:
+            with self.subTest(expression):
+                code = dedent(f"""\
+                    q = 5
+                    {function}
+                        a = {expression}
+                """)
+                with self.assertRaisesRegex(
+                    rope.base.exceptions.RefactoringError, "with await or yield"
+                ):
+                    self._extract_global_variable(code, expression)
+
+    def test_global_extract_variable_not_from_an_expression(self):
+        for statement, selected in [
+            ("a = q + 2", "a = q + 2"),
+            ("a = q.r.s", "r.s"),
+            ("a = 'the q'", "q"),
+        ]:
+            with self.subTest(statement):
+                code = dedent(f"""\
+                    q = 5
+                    def f():
+                        {statement}
+                """)
+                with self.assertRaisesRegex(
+                    rope.base.exceptions.RefactoringError, "a complete expression"
+                ):
+                    self._extract_global_variable(code, selected)
+
+    def test_global_extract_variable_not_using_the_class_attribute(self):
+        for expression in ["lambda: q", "[q for q in r]", "dict(q=r)", "r.q"]:
+            with self.subTest(expression):
+                code = dedent(f"""\
+                    q = r = 5
+                    class A:
+                        q: int
+                        s = q = 1
+                        a = {expression}
+                """)
+                expected = dedent(f"""\
+                    q = r = 5
+                    extracted = {expression}
+                    class A:
+                        q: int
+                        s = q = 1
+                        a = extracted
+                """)
+                refactored = self._extract_global_variable(code, expression)
+                self.assertEqual(expected, refactored)
+
+    def test_global_extract_variable_inside_a_nested_scope_in_the_class_body(self):
+        for statement in [
+            "a = [q + 2 for _ in range(3)]",
+            "a = lambda: q + 2",
+            "def a(self): return q + 2",
+            "class B: a = q + 2",
+        ]:
+            with self.subTest(statement):
+                code = dedent(f"""\
+                    q = 5
+                    class A:
+                        q = 1
+                        {statement}
+                """)
+                refactored = self._extract_global_variable(code, "q + 2")
+                self.assertIn("\nextracted = q + 2\n", refactored)
+                self.assertIn(statement.replace("q + 2", "extracted"), refactored)
+
+    def test_global_extract_variable_before_the_class_attribute_is_bound(self):
+        for statement in [
+            "q = q + 2",
+            "q += q + 2",
+            "q: int = q + 2",
+            "for q in q + 2: pass",
+            "class q(q + 2): pass",
+            "def q(self, r=q + 2): pass",
+        ]:
+            with self.subTest(statement):
+                code = dedent(f"""\
+                    q = 5
+                    class A:
+                        q: int
+                        {statement}
+                """)
+                expected = dedent(f"""\
+                    q = 5
+                    extracted = q + 2
+                    class A:
+                        q: int
+                        {statement.replace("q + 2", "extracted")}
+                """)
+                self.assertEqual(expected, self._extract_global_variable(code, "q + 2"))
+
+    def test_global_extract_variable_in_the_branch_not_binding_the_name(self):
+        code = dedent("""\
+            q = 5
+            class A:
+                if q == 1:
+                    q = 1
+                else:
+                    a = q + 2
+        """)
+        expected = dedent("""\
+            q = 5
+            extracted = q + 2
+            class A:
+                if q == 1:
+                    q = 1
+                else:
+                    a = extracted
+        """)
+        self.assertEqual(expected, self._extract_global_variable(code, "q + 2"))
+
+    def test_global_extract_variable_using_a_declared_global(self):
+        code = dedent("""\
+            q = 5
+            def f():
+                global q
+                return q + 2
+        """)
+        expected = dedent("""\
+            q = 5
+            def f():
+                global q
+                return extracted
+            extracted = q + 2
+        """)
+        self.assertEqual(expected, self._extract_global_variable(code, "q + 2"))
+
     def test_extract_method_in_class_body_to_the_name_of_an_attribute(self):
         code = dedent("""\
             class AClass(object):
