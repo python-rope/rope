@@ -136,11 +136,11 @@ class ModuleImports:
                 stmt.blank_lines = max(prev_stmt.blank_lines, stmt.blank_lines)
             prev_stmt = stmt
         # The new list of imports.
-        imports = [stmt for stmt in self.imports if not stmt.import_info.is_empty()]
+        imports = [stmt for stmt in self.imports if stmt.is_moved_to_top()]
 
         after_removing = self._remove_imports(self.imports)
         first_non_blank = self._first_non_blank_line(after_removing, 0)
-        first_import = self._first_import_line() - 1
+        first_import = self._first_import_line() - 1 + self._get_added_docstring_lines()
         result = []
         # Writing module docs
         result.extend(after_removing[first_non_blank:first_import])
@@ -149,7 +149,7 @@ class ModuleImports:
         for stmt in sorted_imports:
             if stmt != sorted_imports[0]:
                 result.append("\n" * stmt.blank_lines)
-            result.append(stmt.get_import_statement() + "\n")
+            result.append(stmt.get_line() + "\n")
         if sorted_imports and first_non_blank < len(after_removing):
             result.append("\n" * self.separating_lines)
 
@@ -178,14 +178,35 @@ class ModuleImports:
         for stmt in imports:
             start, end = stmt.get_old_location()
             blank_lines = 0
-            if start != first_import_line:
+            kept_line = self._get_kept_line(stmt)
+            if start != first_import_line and not kept_line:
                 blank_lines = _count_blank_lines(
                     lines.__getitem__, start - 2, last_index - 1, -1
                 )
             after_removing.extend(lines[last_index : start - 1 - blank_lines])
+            if kept_line:
+                after_removing.extend(f"{line}\n" for line in kept_line.split("\n"))
             last_index = end - 1
         after_removing.extend(lines[last_index:])
         return after_removing
+
+    def _get_added_docstring_lines(self):
+        """By how much a line with the docstring and imports gets longer
+
+        It gets shorter when an import on several lines is changed.
+        """
+        for stmt in self.imports:
+            line = stmt.shared_line
+            if line is not None and line.has_docstring:
+                return line.get_text().count("\n") - line.text.count("\n")
+        return 0
+
+    def _get_kept_line(self, stmt):
+        """What stays in place of `stmt` when imports are pulled to the top"""
+        line = stmt.shared_line
+        if line is None or stmt is not line.imports[0] or line.get_moved_import():
+            return ""
+        return line.get_text()
 
     def _rewrite_imports(self, imports):
         lines = self.pymodule.lines.get_lines_with_ends()
@@ -194,8 +215,12 @@ class ModuleImports:
         for stmt in imports:
             start, end = stmt.get_old_location()
             after_rewriting.extend(lines[last_index : start - 1])
-            if not stmt.import_info.is_empty():
-                after_rewriting.append(stmt.get_import_statement() + "\n")
+            if stmt.shared_line is None:
+                is_written = not stmt.import_info.is_empty()
+            else:
+                is_written = stmt is stmt.shared_line.imports[0]
+            if is_written and stmt.get_line():
+                after_rewriting.append(stmt.get_line() + "\n")
             last_index = end - 1
         after_rewriting.extend(lines[last_index:])
         return after_rewriting
@@ -295,10 +320,17 @@ class ModuleImports:
         else:
             sort_kwargs = dict(key=self._key_imports)
 
+        for import_statement in self.imports:
+            line = import_statement.shared_line
+            if line is not None and line.is_order_relevant():
+                self.separating_lines = 2
+                return
+
         # IDEA: Sort from import list
         visitor = actions.SortingVisitor(self.project, self._current_folder())
         for import_statement in self.imports:
-            import_statement.accept(visitor)
+            if import_statement.is_moved_to_top():
+                import_statement.accept(visitor)
         in_projects = sorted(visitor.in_project, **sort_kwargs)
         third_party = sorted(visitor.third_party, **sort_kwargs)
         standards = sorted(visitor.standard, **sort_kwargs)
@@ -315,7 +347,13 @@ class ModuleImports:
         nodes = self.pymodule.get_ast().body
         lineno = 0
         if self.pymodule.get_doc() is not None:
+            # Nothing is written before the line on which the docstring ends.
+            docstring_end = self.pymodule.logical_lines.logical_line_in(
+                nodes[0].end_lineno
+            )[1]
             lineno = 1
+            while lineno < len(nodes) and nodes[lineno].lineno <= docstring_end:
+                lineno += 1
         if len(nodes) > lineno:
             if isinstance(nodes[lineno], ast.Import) or isinstance(
                 nodes[lineno], ast.ImportFrom
@@ -609,19 +647,23 @@ class _GlobalImportFinder:
         self.pymodule = pymodule
         self.lines = self.pymodule.lines
 
-    def visit_import(self, node, end_line):
-        start_line = node.lineno
+    def visit_import(self, node, start_line, end_line):
+        import_info = importinfo.NormalImport(
+            self._get_names(node.names),
+            is_lazy=bool(getattr(node, "is_lazy", False)),
+        )
+        return self._add_statement(import_info, start_line, end_line)
+
+    def _add_statement(self, import_info, start_line, end_line):
         import_statement = importinfo.ImportStatement(
-            importinfo.NormalImport(
-                self._get_names(node.names),
-                is_lazy=bool(getattr(node, "is_lazy", False)),
-            ),
+            import_info,
             start_line,
             end_line,
             self._get_text(start_line, end_line),
             blank_lines=self._count_empty_lines_before(start_line),
         )
         self.imports.append(import_statement)
+        return import_statement
 
     def _count_empty_lines_before(self, lineno):
         return _count_blank_lines(self.lines.get_line, lineno - 1, 0, -1)
@@ -638,7 +680,7 @@ class _GlobalImportFinder:
         result = [self.lines.get_line(index) for index in range(start_line, end_line)]
         return "\n".join(result)
 
-    def visit_from(self, node, end_line):
+    def visit_from(self, node, start_line, end_line):
         level = 0
         if node.level:
             level = node.level
@@ -648,28 +690,70 @@ class _GlobalImportFinder:
             self._get_names(node.names),
             is_lazy=bool(getattr(node, "is_lazy", False)),
         )
-        start_line = node.lineno
-        self.imports.append(
-            importinfo.ImportStatement(
-                import_info,
-                node.lineno,
-                end_line,
-                self._get_text(start_line, end_line),
-                blank_lines=self._count_empty_lines_before(start_line),
-            )
-        )
+        return self._add_statement(import_info, start_line, end_line)
 
     def _get_names(self, alias_names):
         return [(alias.name, alias.asname) for alias in alias_names]
 
     def find_import_statements(self):
         nodes = self.pymodule.get_ast().body
-        for node in nodes:
-            if isinstance(node, (ast.Import, ast.ImportFrom)):
-                lines = self.pymodule.logical_lines
-                end_line = lines.logical_line_in(node.lineno)[1] + 1
-            if isinstance(node, ast.Import):
-                self.visit_import(node, end_line)
-            if isinstance(node, ast.ImportFrom):
-                self.visit_from(node, end_line)
+        is_first_block = True
+        # The next statement to look at, after the docstring
+        index = 0 if self.pymodule.get_doc() is None else 1
+        block_end = index
+        while index < len(nodes):
+            if not _is_import(nodes[index]):
+                index += 1
+                continue
+            start, end = self.pymodule.logical_lines.logical_line_in(
+                nodes[index].lineno
+            )
+            first = index
+            while first > 0 and nodes[first - 1].end_lineno >= start:
+                first -= 1
+            index += 1
+            while index < len(nodes) and nodes[index].lineno <= end:
+                index += 1
+            is_first_block = is_first_block and first <= block_end
+            block_end = index
+            if index - first == 1:
+                self._visit_statement(nodes[first], nodes[first].lineno, end + 1)
+            else:
+                self._visit_shared_line(
+                    nodes[first:index], start, end + 1, is_first_block
+                )
         return self.imports
+
+    def _visit_statement(self, node, start_line, end_line):
+        if isinstance(node, ast.Import):
+            return self.visit_import(node, start_line, end_line)
+        return self.visit_from(node, start_line, end_line)
+
+    def _visit_shared_line(self, nodes, start_line, end_line, is_first_block):
+        parts = []
+        for node in nodes:
+            source = ast.get_source_segment(self.pymodule.source_code, node)
+            if _is_import(node):
+                import_statement = self._visit_statement(node, start_line, end_line)
+                import_statement.main_statement = source
+                parts.append(import_statement)
+            else:
+                parts.append(source)
+        last_line = self.lines.get_line(nodes[-1].end_lineno).encode()
+        has_docstring = (
+            nodes[0] is self.pymodule.get_ast().body[0]
+            and self.pymodule.get_doc() is not None
+        )
+        importinfo.SharedLine(
+            self._get_text(start_line, end_line),
+            parts,
+            ending=last_line[nodes[-1].end_col_offset :].decode(),
+            # Other statements can depend on the code before their line
+            is_movable=not has_docstring
+            and (is_first_block or all(map(_is_import, nodes))),
+            has_docstring=has_docstring,
+        )
+
+
+def _is_import(node):
+    return isinstance(node, (ast.Import, ast.ImportFrom))
