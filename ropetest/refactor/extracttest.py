@@ -772,6 +772,72 @@ class ExtractMethodTest(unittest.TestCase):
         """)
         self.assertEqual(expected, refactored)
 
+    def test_extract_method_with_name_defined_in_subclass(self):
+        code = dedent("""\
+            class Base:
+                def f(self, a):
+                    return a * 2
+
+            class Child(Base):
+                def helper(self):
+                    return 0
+        """)
+        start = code.index("a * 2")
+        end = start + len("a * 2")
+        with self.assertRaisesRegex(rope.base.exceptions.RefactoringError, "Child"):
+            self.do_extract_method(code, start, end, "helper")
+
+    def test_extract_method_with_name_inherited_from_another_base(self):
+        code = dedent("""\
+            class Base:
+                def f(self, a):
+                    return a * 2
+
+            class Middle(Base):
+                pass
+
+            class Mixin:
+                def helper(self, a):
+                    return 0
+
+            class Child(Mixin, Middle):
+                pass
+        """)
+        start = code.index("a * 2")
+        end = start + len("a * 2")
+        with self.assertRaisesRegex(rope.base.exceptions.RefactoringError, "Child"):
+            self.do_extract_method(code, start, end, "helper")
+
+    def test_extract_method_to_global_with_name_defined_in_subclass(self):
+        code = dedent("""\
+            class Base:
+                def f(self, a):
+                    return a * 2
+
+            class Child(Base):
+                def helper(self):
+                    return 0
+        """)
+        start = code.index("a * 2")
+        end = start + len("a * 2")
+        refactored = self.do_extract_method(code, start, end, "helper", global_=True)
+        self.assertIn("return helper(a)", refactored)
+
+    def test_extract_private_method_with_name_defined_in_subclass(self):
+        code = dedent("""\
+            class Base:
+                def f(self, a):
+                    return a * 2
+
+            class Child(Base):
+                def __helper(self):
+                    return 0
+        """)
+        start = code.index("a * 2")
+        end = start + len("a * 2")
+        refactored = self.do_extract_method(code, start, end, "__helper")
+        self.assertIn("return self.__helper(a)", refactored)
+
     def test_extract_method_overriding_an_inherited_method(self):
         code = dedent("""\
             class Base(object):
