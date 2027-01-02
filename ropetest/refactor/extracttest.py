@@ -672,6 +672,143 @@ class ExtractMethodTest(unittest.TestCase):
         with self.assertRaises(rope.base.exceptions.RefactoringError):
             self.do_extract_method(code, start, end, "helper")
 
+    def test_extract_method_hidden_by_lambda_parameter(self):
+        code = dedent("""\
+            def f(a):
+                return (lambda ext: ext + (1 + 2))(a)
+        """)
+        start = code.index("1 + 2")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_method(code, start, start + len("1 + 2"), "ext")
+
+    def test_extract_method_hidden_by_assignment_in_lambda(self):
+        code = dedent("""\
+            def f():
+                return (lambda: [(ext := 1), 1 + 2])()
+        """)
+        start = code.index("1 + 2")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_method(code, start, start + len("1 + 2"), "ext")
+
+    def test_extract_variable_hidden_by_assignment_in_lambda(self):
+        code = dedent("""\
+            def f():
+                return (lambda: [(ext := 1), 1 + 2])()
+        """)
+        start = code.index("1 + 2")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_variable(code, start, start + len("1 + 2"), "ext")
+
+    def test_extract_method_hidden_by_assignment_in_nested_lambda_default(self):
+        code = dedent("""\
+            def f():
+                return lambda: [(lambda arg=(ext := 1): arg), 1 + 2]
+        """)
+        start = code.index("1 + 2")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_method(code, start, start + len("1 + 2"), "ext")
+
+    def test_extract_method_visible_outside_nested_lambda_assignment(self):
+        code = dedent("""\
+            def f():
+                return lambda: [(lambda: (ext := 1)), 1 + 2]
+        """)
+        start = code.index("1 + 2")
+        result = self.do_extract_method(code, start, start + len("1 + 2"), "ext")
+        self.assertIn("return lambda: [(lambda: (ext := 1)), ext()]", result)
+
+    def test_extract_method_hidden_in_dict_comprehension_value(self):
+        code = dedent("""\
+            def f(xs):
+                return {ext: 1 + 2 for ext in xs}
+        """)
+        start = code.index("1 + 2")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_method(code, start, start + len("1 + 2"), "ext")
+
+    def test_extract_method_hidden_by_comprehension_target(self):
+        code = dedent("""\
+            def f(xs):
+                return [ext + (1 + 2) for ext in xs]
+        """)
+        start = code.index("1 + 2")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_method(code, start, start + len("1 + 2"), "ext")
+
+    def test_extract_method_hidden_in_later_iterable(self):
+        code = dedent("""\
+            def f(xs):
+                return [x for x in xs for ext in range(1 + 2)]
+        """)
+        start = code.index("1 + 2")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_method(code, start, start + len("1 + 2"), "ext")
+
+    def test_extract_method_hidden_in_comprehension_assignment_target(self):
+        code = dedent("""\
+            def f(pairs, slots):
+                return [ext for ext, slots[1 + 2] in pairs]
+        """)
+        start = code.index("1 + 2")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_method(code, start, start + len("1 + 2"), "ext")
+
+    def test_extract_method_hidden_only_at_similar_expression(self):
+        code = dedent("""\
+            def f(xs):
+                first = 1 + 2
+                return [first + (1 + 2) for ext in xs]
+        """)
+        start = code.index("1 + 2")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_method(code, start, start + len("1 + 2"), "ext", similar=True)
+
+    def test_extract_variable_hidden_by_lambda_parameter(self):
+        code = dedent("""\
+            def f():
+                return lambda ext: ext + (1 + 2)
+        """)
+        start = code.index("1 + 2")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_variable(code, start, start + len("1 + 2"), "ext")
+
+    def test_extract_class_variable_hidden_by_lambda_parameter(self):
+        code = dedent("""\
+            class C:
+                f = lambda ext: ext + (1 + 2)
+        """)
+        start = code.index("1 + 2")
+        with self.assertRaises(rope.base.exceptions.RefactoringError):
+            self.do_extract_variable(code, start, start + len("1 + 2"), "ext")
+
+    def test_extract_method_in_default_outside_lambda_parameter_scope(self):
+        code = dedent("""\
+            def f():
+                return lambda ext=1 + 2: ext
+        """)
+        start = code.index("1 + 2")
+        result = self.do_extract_method(code, start, start + len("1 + 2"), "ext")
+        self.assertIn("lambda ext=ext(): ext", result)
+
+    def test_extract_method_in_first_iterable_outside_target_scope(self):
+        code = dedent("""\
+            def f(xs):
+                return [ext for ext in sorted(xs)]
+        """)
+        start = code.index("sorted(xs)")
+        result = self.do_extract_method(code, start, start + len("sorted(xs)"), "ext")
+        self.assertIn("[ext for ext in ext(xs)]", result)
+
+    def test_extract_method_attribute_visible_inside_lambda(self):
+        code = dedent("""\
+            class C:
+                def f(self):
+                    return lambda ext: ext + (1 + 2)
+        """)
+        start = code.index("1 + 2")
+        result = self.do_extract_method(code, start, start + len("1 + 2"), "ext")
+        self.assertIn("lambda ext: ext + (self.ext())", result)
+
     def test_extract_method_to_a_name_in_the_nested_function(self):
         code = dedent("""\
             def a_func():
